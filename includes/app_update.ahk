@@ -206,8 +206,10 @@ class AppUpdate {
     static PostState() {
         if !IsObject(Dashboard.window)
             return
+        installedVersion := A_IsCompiled ? this.Version() : ""
         json := '{"type":"typeMateUpdate","managed":' (this.IsManaged() ? "true" : "false")
-            . ',"busy":' (this.workerPid ? "true" : "false") ',"version":"' this.offeredVersion '"}'
+            . ',"busy":' (this.workerPid ? "true" : "false") ',"version":"' this.offeredVersion '"'
+            . ',"operation":"' this.operation '","installedVersion":"' Dashboard.JsonEscape(installedVersion) '"}'
         try Dashboard.window.PostWebMessageAsJson(json)
     }
 

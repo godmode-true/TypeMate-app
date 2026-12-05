@@ -1296,7 +1296,6 @@ class Dashboard {
         html := StrReplace(html, "__HOTKEYS_HTML__", this.HotkeysHtml())
         html := StrReplace(html, "__FIXED_HOTKEYS_HTML__", DashboardPanels.FixedHotkeysHtml())
         html := StrReplace(html, "__JOB_HTML__", this.JobPanelHtml())
-        html := StrReplace(html, "__WORKFLOW_TIPS_CHECKED__", WorkflowTips.Enabled() ? " checked" : "")
         html := StrReplace(html, "__MEDIA_HTML__", this.MediaPanelHtml())
         html := StrReplace(html, "__VSCODE_SETTINGS_HTML__", this.VSCodePanelHtml())
         html := StrReplace(html, "__DEPENDENCIES_HTML__", this.DependenciesHtml())

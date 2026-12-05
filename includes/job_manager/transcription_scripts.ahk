@@ -453,7 +453,7 @@ function Prepare-PlaybackBaseMedia() {
     }
 
     if (Test-OutputReady $preparedPlaybackPath) {
-        if ($mediaNeedsPlaybackConversion -and -not (Test-Path -LiteralPath $preparedPlaybackMarkerPath)) {
+        if ($mediaIsVideo -and $mediaNeedsPlaybackConversion -and -not (Test-Path -LiteralPath $preparedPlaybackMarkerPath)) {
             Write-Log 'Prepared playback video exists but was created before playback optimization; regenerating.'
             Remove-Item -LiteralPath $preparedPlaybackPath -Force -ErrorAction SilentlyContinue
         } else {
@@ -463,7 +463,7 @@ function Prepare-PlaybackBaseMedia() {
         }
     }
 
-    if ($mediaNeedsPlaybackConversion) {
+    if ($mediaIsVideo -and $mediaNeedsPlaybackConversion) {
         Write-ProgressState 0 'Готовлю MP4 для воспроизведения.' 'prepare_video'
         Write-Log 'Preparing optimized MP4 playback file from transport-stream video.'
         Remove-Item -LiteralPath $preparedPlaybackPath -Force -ErrorAction SilentlyContinue

@@ -196,6 +196,37 @@ class DashboardScriptSectionSearch {
                     dashboardSearchResults.hidden = true;
                 }
 
+                function handleDashboardSearchKeydown(event) {
+                    if (dashboardSearchResults.hidden || event.isComposing) return;
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        dashboardSearchInput.focus({ preventScroll: true });
+                        closeDashboardSearchResults();
+                        return;
+                    }
+                    var buttons = Array.from(dashboardSearchList.querySelectorAll('button'));
+                    if (!buttons.length) return;
+                    if (event.key === 'Enter' && event.target === dashboardSearchInput) {
+                        event.preventDefault();
+                        buttons[0].click();
+                    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        var index = buttons.indexOf(event.target);
+                        var next = event.key === 'ArrowDown'
+                            ? buttons[Math.min(index + 1, buttons.length - 1)]
+                            : (index === -1 ? buttons[buttons.length - 1] : buttons[index - 1]);
+                        (next || dashboardSearchInput).focus();
+                    }
+                }
+
+                function handleDashboardSearchFocusout(event) {
+                    var next = event.relatedTarget;
+                    if (!dashboardSearchRoot.contains(next) && !dashboardSearchResults.contains(next)) {
+                        closeDashboardSearchResults();
+                    }
+                }
+
                 function initDashboardSectionSearch() {
                     dashboardSearchSections.forEach(function (section) {
                         if (!section.placeholder) {
@@ -235,33 +266,9 @@ class DashboardScriptSectionSearch {
                     });
                     dashboardSearchInput.addEventListener('compositionend', renderDashboardSearchResults);
                     dashboardSearchInput.addEventListener('focus', renderDashboardSearchResults);
-                    dashboardSearchRoot.addEventListener('keydown', function (event) {
-                        if (dashboardSearchResults.hidden || event.isComposing) return;
-                        if (event.key === 'Escape') {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            dashboardSearchInput.focus({ preventScroll: true });
-                            closeDashboardSearchResults();
-                            return;
-                        }
-                        var buttons = Array.from(dashboardSearchList.querySelectorAll('button'));
-                        if (!buttons.length) return;
-                        if (event.key === 'Enter' && event.target === dashboardSearchInput) {
-                            event.preventDefault();
-                            buttons[0].click();
-                        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                            event.preventDefault();
-                            var index = buttons.indexOf(event.target);
-                            var next = event.key === 'ArrowDown'
-                                ? buttons[Math.min(index + 1, buttons.length - 1)]
-                                : (index === -1 ? buttons[buttons.length - 1] : buttons[index - 1]);
-                            (next || dashboardSearchInput).focus();
-                        }
-                    });
-                    dashboardSearchRoot.addEventListener('focusout', function (event) {
-                        if (!dashboardSearchRoot.contains(event.relatedTarget)) {
-                            closeDashboardSearchResults();
-                        }
+                    [dashboardSearchRoot, dashboardSearchResults].forEach(function (node) {
+                        node.addEventListener('keydown', handleDashboardSearchKeydown);
+                        node.addEventListener('focusout', handleDashboardSearchFocusout);
                     });
                 }
         )"

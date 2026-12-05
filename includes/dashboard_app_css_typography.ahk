@@ -59,7 +59,6 @@ class DashboardAppCssTypography {
                     line-height: var(--leading-heading);
                 }
 
-                .brand-subtitle,
                 .panel-intro,
                 .panel-section-note,
                 .page-heading > p,

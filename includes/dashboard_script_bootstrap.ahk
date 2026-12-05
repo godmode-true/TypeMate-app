@@ -182,17 +182,6 @@ class DashboardScriptBootstrap {
                 var openMediaOutputButton = document.getElementById('openMediaOutputButton');
                 var openMediaLogButton = document.getElementById('openMediaLogButton');
                 var stopMediaActionButton = document.getElementById('stopMediaActionButton');
-                var activeJobTitle = document.getElementById('activeJobTitle');
-                var activeJobState = document.getElementById('activeJobState');
-                var activeJobProgressWrap = document.getElementById('activeJobProgressWrap');
-                var activeJobProgress = document.getElementById('activeJobProgress');
-                var activeJobProgressFill = document.getElementById('activeJobProgressFill');
-                var activeJobProgressText = document.getElementById('activeJobProgressText');
-                var openActiveJobButton = document.getElementById('openActiveJobButton');
-                var stopActiveJobButton = document.getElementById('stopActiveJobButton');
-                var restartActiveJobButton = document.getElementById('restartActiveJobButton');
-                var polishActiveJobButton = document.getElementById('polishActiveJobButton');
-                var deleteActiveJobButton = document.getElementById('deleteActiveJobButton');
                 var jobList = document.getElementById('jobList');
                 var watchFolderValue = document.getElementById('watchFolderValue');
                 var transcriptStyleValue = document.getElementById('transcriptStyleValue');

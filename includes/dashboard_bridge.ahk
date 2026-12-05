@@ -99,9 +99,12 @@ class DashboardBridge {
             case "ready":
                 Dashboard.CompleteDocumentBoot(token)
                 AppUpdate.PostState()
+                this.PostUserConfigState()
             case "typeMateUpdate":
                 if AppUpdate.IsManaged()
                     SetTimer(() => AppUpdate.OnAction(), -1)
+                else
+                    Run("https://github.com/godmode-true/TypeMate-app/releases/latest")
             case "brandNames":
                 HotstringBrandSuggestions.PostDictionary(Dashboard.window)
             case "dependencies":
@@ -114,19 +117,38 @@ class DashboardBridge {
     }
 
     static HandleUserConfig(action, encodedQuery) {
-        if this.userConfigBusy
+        if this.userConfigBusy {
+            this.PostUserConfigState()
             return
+        }
         this.userConfigBusy := true
+        this.PostUserConfigState()
+        message := ""
+        ok := false
         try {
             result := action = "import" ? UserConfig.ImportFromFile() : UserConfig.ExportToFile()
-            if !result.HasOwnProp("canceled") || !result.canceled
-                this.PostHotstringEditorResult(HotstringEditor.DashboardJson(encodedQuery, result.ok, result.message))
+            if !result.HasOwnProp("canceled") || !result.canceled {
+                message := result.message
+                ok := result.ok
+                if (ok && action = "import")
+                    this.PostHotstringEditorResult(HotstringEditor.DashboardJson(encodedQuery, true, "", "userConfig"))
+            }
         } catch as err {
             AppErrorHandler.Report("DashboardBridge.HandleUserConfig", err)
-            this.PostHotstringEditorResult(HotstringEditor.DashboardJson(encodedQuery, false, "Не удалось обработать конфиг."))
+            message := "Не удалось обработать конфиг."
+            ok := false
         } finally {
             this.userConfigBusy := false
+            this.PostUserConfigState(message, ok)
         }
+    }
+
+    static PostUserConfigState(message := "", ok := true) {
+        if !Dashboard.HasWindow()
+            return
+        json := '{"type":"userConfigState","busy":' (this.userConfigBusy ? "true" : "false")
+            . ',"ok":' (ok ? "true" : "false") ',"message":"' Dashboard.JsonEscape(message) '"}'
+        try Dashboard.window.PostWebMessageAsJson(json)
     }
 
     static HandleFeatureMessage(id, value) {

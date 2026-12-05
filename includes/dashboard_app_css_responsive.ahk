@@ -39,10 +39,6 @@ class DashboardAppCssResponsive {
                         font-size: var(--text-page-title);
                     }
 
-                    .brand-subtitle {
-                        display: none;
-                    }
-
                     .tabs {
                         gap: var(--space-2);
                     }
@@ -380,43 +376,35 @@ class DashboardAppCssResponsive {
                         border-right: 0;
                         border-bottom: 1px solid var(--line);
                         padding: var(--space-3) var(--content-pad-x);
-                        overflow: visible;
+                        max-height: clamp(112px, 40vh, 280px);
+                        overflow-y: auto;
                     }
 
                     .brand {
                         margin-bottom: 0;
                     }
 
-                    .brand-subtitle {
-                        display: block;
-                    }
-
                     .global-progress {
                         margin: 0;
                     }
 
-                    .tabs {
-                        grid-template-columns: repeat(3, minmax(0, 1fr));
-                        align-items: start;
-                        gap: var(--space-1) var(--space-2);
-                        min-width: 0;
-                    }
-
                     .nav-primary {
-                        grid-column: 1 / -1;
-                        grid-template-columns: repeat(3, minmax(0, 1fr));
-                        column-gap: inherit;
+                        grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
                     }
 
                     .nav-group-label {
                         display: none;
                     }
 
-                    .nav-extras {
-                        grid-column: span 2;
+                    .nav-extras,
+                    .nav-utility {
                         margin: 0;
                         padding: 0;
                         border: 0;
+                    }
+
+                    .nav-utility {
+                        grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
                     }
 
                     .nav-extras-toggle {
@@ -426,21 +414,10 @@ class DashboardAppCssResponsive {
                     }
 
                     .nav-extras-links {
-                        display: grid;
-                        gap: var(--space-1);
-                        margin-top: var(--space-1);
-                    }
-
-                    .nav-extras-links > .nav-group {
                         display: flex;
                         flex-wrap: wrap;
                         gap: var(--space-1) var(--space-2);
-                    }
-
-                    .nav-extras-links > .nav-group + .nav-group {
-                        margin: 0;
-                        padding: 0;
-                        border: 0;
+                        margin-top: var(--space-1);
                     }
 
                     .nav-extras-links .tab {
@@ -450,12 +427,14 @@ class DashboardAppCssResponsive {
 
                     .tab,
                     .nav-extras-toggle {
+                        column-gap: var(--space-1);
+                        padding-block: var(--space-1);
                         padding-inline: var(--space-2);
                     }
 
-                    .tab .tab-label {
-                        line-height: var(--leading-ui);
+                    .tab-label {
                         white-space: normal;
+                        overflow-wrap: anywhere;
                     }
                 }
 
@@ -477,6 +456,21 @@ class DashboardAppCssResponsive {
 
                     .content {
                         padding-bottom: var(--space-5);
+                    }
+
+                    .dashboard-toolbar-row {
+                        display: grid;
+                    }
+
+                    .dashboard-toolbar-actions {
+                        align-items: stretch;
+                    }
+
+                    .dashboard-toolbar-actions > button {
+                        flex: 1 1 132px;
+                        padding: var(--space-2);
+                        line-height: var(--leading-ui);
+                        white-space: normal;
                     }
 
                     .page-header,
@@ -674,7 +668,6 @@ class DashboardAppCssResponsive {
                 }
 
                 @media (max-width: 420px) {
-                    .brand-subtitle,
                     .nav-group-label,
                     .tab kbd {
                         display: none;
@@ -682,6 +675,29 @@ class DashboardAppCssResponsive {
 
                     .tab {
                         min-width: 92px;
+                    }
+
+                    .job-card {
+                        grid-template-columns: minmax(0, 1fr);
+                    }
+
+                    .job-card-preview {
+                        width: 100%;
+                        height: auto;
+                        min-width: 0;
+                        min-height: 0;
+                        max-width: none;
+                        max-height: calc(var(--control-height) * 3);
+                        border-radius: calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px) 0 0;
+                    }
+
+                    .job-card-preview::after {
+                        border-radius: inherit;
+                        box-shadow: inset 0 -1px 0 var(--divider);
+                    }
+
+                    .job-card-more {
+                        margin-inline-start: auto;
                     }
 
                     .primary-button,

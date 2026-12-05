@@ -125,14 +125,6 @@ class DashboardAppCssAlignment {
                     line-height: var(--control-text-line);
                 }
 
-                .tab-label,
-                .tab > span:first-child:not(.tab-controls) {
-                    display: inline-flex;
-                    align-items: center;
-                    line-height: 1;
-                    transform: none;
-                }
-
                 .status-chip,
                 .status,
                 .setting-state,

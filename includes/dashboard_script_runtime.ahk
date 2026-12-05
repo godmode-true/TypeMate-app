@@ -65,11 +65,42 @@ class DashboardScriptRuntime {
                 initHotstringOptionsGroups();
                 syncHotstringGlobalSelectWidths();
                 refreshDashboardSelects();
-                document.querySelectorAll('[data-user-config]').forEach(function (button) {
+                var userConfigButtons = Array.from(document.querySelectorAll('[data-user-config]'));
+                var toolbarFeedback = document.getElementById('dashboardToolbarFeedback');
+                var toolbarMessage = document.getElementById('dashboardToolbarMessage');
+                var toolbarDismiss = document.getElementById('dashboardToolbarDismiss');
+                var configActionButton = null;
+
+                function setUserConfigBusy(busy) {
+                    userConfigButtons.forEach(function (button) {
+                        button.setAttribute('aria-disabled', String(busy));
+                    });
+                }
+
+                function showToolbarFeedback(message, isError) {
+                    toolbarFeedback.classList.toggle('has-message', !!message);
+                    toolbarDismiss.hidden = !message;
+                    setDashboardMessage(toolbarMessage, message, isError, { temporary: false });
+                }
+
+                userConfigButtons.forEach(function (button) {
                     button.addEventListener('click', function () {
+                        if (button.getAttribute('aria-disabled') === 'true') {
+                            return;
+                        }
+                        configActionButton = button;
+                        setUserConfigBusy(true);
+                        showToolbarFeedback('');
                         var query = hotstringGlobalSearch ? hotstringGlobalSearch.value.trim() : '';
                         chrome.webview.postMessage('userConfig|' + button.dataset.userConfig + '|' + encodeURIComponent(query));
                     });
+                });
+                toolbarDismiss.addEventListener('click', function () {
+                    var focusTarget = configActionButton && visibleElement(configActionButton)
+                        ? configActionButton
+                        : document.querySelector('[data-user-config="import"]');
+                    focusTarget.focus({ preventScroll: true });
+                    showToolbarFeedback('');
                 });
                 if (hotstringGlobalSearch) {
                     hotstringGlobalSearch.addEventListener('input', function () {
@@ -433,11 +464,17 @@ class DashboardScriptRuntime {
                 });
 
                 var typeMateUpdateButton = document.getElementById('typeMateUpdateButton');
-                if (typeMateUpdateButton) {
-                    typeMateUpdateButton.addEventListener('click', function () {
+                var typeMateUpdateLabel = document.getElementById('typeMateUpdateLabel');
+                var updateProgressLabels = {
+                    Check: 'Проверяем…',
+                    Prepare: 'Скачиваем…',
+                    Apply: 'Устанавливаем…'
+                };
+                typeMateUpdateButton.addEventListener('click', function () {
+                    if (typeMateUpdateButton.getAttribute('aria-disabled') !== 'true') {
                         chrome.webview.postMessage('dashboard|typeMateUpdate');
-                    });
-                }
+                    }
+                });
 
                 window.chrome.webview.addEventListener('message', function (event) {
                     var data = event.data;
@@ -445,12 +482,31 @@ class DashboardScriptRuntime {
                         return;
                     }
 
-                    if (data.type === 'typeMateUpdate' && typeMateUpdateButton) {
-                        typeMateUpdateButton.hidden = !data.managed;
-                        typeMateUpdateButton.disabled = !!data.busy;
-                        typeMateUpdateButton.textContent = data.version
-                            ? 'Обновить до ' + data.version
-                            : 'Проверить обновления';
+                    if (data.type === 'typeMateUpdate') {
+                        var canUpdate = !!(data.managed && data.version && !data.busy);
+                        var updateLabel = 'Выпуски TypeMate';
+                        if (data.managed) {
+                            if (data.busy) {
+                                updateLabel = updateProgressLabels[data.operation] || updateProgressLabels.Check;
+                            } else {
+                                updateLabel = canUpdate ? 'Обновить до ' + data.version : 'Проверить обновления';
+                            }
+                        }
+                        if (typeMateUpdateLabel.textContent !== updateLabel) {
+                            typeMateUpdateLabel.textContent = updateLabel;
+                        }
+                        typeMateUpdateButton.setAttribute('aria-disabled', String(!!data.busy));
+                        typeMateUpdateButton.classList.toggle('primary-button', canUpdate);
+                        typeMateUpdateButton.classList.toggle('secondary-button', !canUpdate);
+                        typeMateUpdateButton.title = data.installedVersion ? 'Текущая версия ' + data.installedVersion : updateLabel;
+                        return;
+                    }
+
+                    if (data.type === 'userConfigState') {
+                        setUserConfigBusy(!!data.busy);
+                        if (!data.busy) {
+                            showToolbarFeedback(data.message, !data.ok);
+                        }
                         return;
                     }
 

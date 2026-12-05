@@ -26,37 +26,6 @@ class DashboardScriptJobs {
 
                 function updateJobSummary(data) {
                     updateGlobalProgress(data);
-
-                    if (activeJobTitle) {
-                        activeJobTitle.textContent = data.title || 'Нет выбранного файла';
-                    }
-                    if (activeJobState) {
-                        activeJobState.textContent = data.state || '';
-                    }
-                    if (activeJobProgressWrap) {
-                        activeJobProgressWrap.classList.toggle('is-hidden', !data.progressVisible);
-                    }
-                    if (activeJobProgressText) {
-                        activeJobProgressText.textContent = data.progressText || '';
-                    }
-                    if (activeJobProgress) {
-                        updateProgressBar(activeJobProgress, activeJobProgressFill, data.progressMode || 'idle', jobProgressBarWidth(data));
-                    }
-                    if (openActiveJobButton) {
-                        openActiveJobButton.disabled = !data.hasActive;
-                    }
-                    if (stopActiveJobButton) {
-                        stopActiveJobButton.disabled = !data.canStop;
-                    }
-                    if (restartActiveJobButton) {
-                        restartActiveJobButton.disabled = !data.canRestart;
-                    }
-                    if (polishActiveJobButton) {
-                        polishActiveJobButton.disabled = !data.subtitlePath || !!data.polishRunning;
-                    }
-                    if (deleteActiveJobButton) {
-                        deleteActiveJobButton.disabled = !data.canDelete;
-                    }
                     pendingDeleteJobIds = {};
                     pendingDashboardDelete = false;
                     renderJobList(data.jobs || []);
@@ -689,9 +658,6 @@ class DashboardScriptJobs {
                     });
                 }
 
-                function openMediaSettingsFromJobs() {
-                    openSettingsSection('settingsMediaSection');
-                }
                 function normalizeSettingNumber(input) {
                     if (!input || String(input.value || '').trim() === '') {
                         return '';

@@ -1605,6 +1605,58 @@ test("AVCHD MTS and audio media are prepared as MP4 playback media", () => {
   );
 });
 
+test("audio jobs create and reuse black-screen playback", { skip: process.platform !== "win32" }, (t) => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../includes/job_manager/transcription_scripts.ahk"), "utf8");
+  const start = source.indexOf("function Prepare-PlaybackBaseMedia()");
+  const end = source.indexOf("function Prepare-EnhancedAudio()", start);
+  assert.ok(start >= 0 && end > start);
+
+  const temp = fs.realpathSync(os.tmpdir());
+  const directory = fs.mkdtempSync(path.join(temp, "typemate-audio-playback-"));
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(directory)), temp);
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const script = `
+$ErrorActionPreference = 'Stop'
+$media = Join-Path $PWD 'source.wav'
+$chunkDir = $PWD.Path
+$preparedPlaybackPath = Join-Path $PWD 'playback.mp4'
+$preparedPlaybackMarkerPath = $preparedPlaybackPath + '.playback-v2.done'
+$mediaIsVideo = $false
+$mediaNeedsPlaybackConversion = $true
+$durationSeconds = 10
+$ffmpeg = 'fixture'
+$script:ffmpegRuns = 0
+
+function Write-Log {}
+function Write-ProgressState {}
+function Append-FileToLog {}
+function Test-OutputReady($path) { return [IO.File]::Exists($path) }
+function Invoke-ToolWithFfmpegProgress($tool, $arguments) {
+    $script:ffmpegRuns++
+    # The original WAV has no video stream. FFmpeg needs a generated video input.
+    if ($arguments -notcontains 'lavfi') { return 1 }
+    [IO.File]::WriteAllText($arguments[-1], 'prepared playback')
+    return 0
+}
+
+${source.slice(start, end)}
+
+if ((Prepare-PlaybackBaseMedia) -ne $preparedPlaybackPath) {
+    throw 'Audio preparation failed to create a playback video.'
+}
+if ((Prepare-PlaybackBaseMedia) -ne $preparedPlaybackPath -or $script:ffmpegRuns -ne 1) {
+    throw 'Audio preparation regenerated an already prepared playback video.'
+}
+`;
+  const result = childProcess.spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
+  ], { cwd: directory, encoding: "utf8", timeout: 15_000, windowsHide: true });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
 test("TypeMate status bar shows pipeline stage progress without filename", () => {
   assert.equal(
     api.statusBarProgressText({
@@ -2086,7 +2138,6 @@ test("media dashboard actions use one job list and robust job process controls",
     dashboardSource,
     /\.job-card-active \{[\s\S]*?place-items:\s*center[\s\S]*?min-height:\s*var\(--chip-height\)/u,
   );
-  assert.match(dashboardSource, /openMediaSettingsFromJobs/u);
   assert.match(dashboardSource, /selectJob/u);
   assert.match(dashboardSource, /markJobActiveLocally\(jobId\)/u);
   assert.match(dashboardSource, /function markJobActiveLocally\(/u);
@@ -2099,7 +2150,6 @@ test("media dashboard actions use one job list and robust job process controls",
     /function renderJobList\(jobs\)\s*\{\s*currentJobs = orderJobsWithActiveFirst\(jobs\)/u,
   );
   assert.match(dashboardSource, /Загрузка записей/u);
-  assert.match(dashboardSource, /static JobCardHtml\(job\)[\s\S]*?return ""/u);
   assert.match(dashboardSource, /jobList\.addEventListener\('click', onJobActionClick\)/u);
   assert.match(dashboardSource, /\.job-card\.is-running:not\(\.is-active\)/u);
   assert.match(dashboardSource, /\.job-card\.is-complete:not\(\.is-active\):not\(\.is-running\)/u);

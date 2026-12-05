@@ -39,7 +39,7 @@ class HotstringEditor {
         return json
     }
 
-    static DashboardJson(encodedQuery := "", ok := true, message := "") {
+    static DashboardJson(encodedQuery := "", ok := true, message := "", source := "") {
         query := this.UrlDecode(encodedQuery)
         entries := this.AllEntries()
         searchEntries := this.SearchableEntries(entries)
@@ -47,6 +47,8 @@ class HotstringEditor {
 
         json := "{"
         json .= '"type":"hotstringDashboard",'
+        if (source != "")
+            json .= '"source":"' this.JsonEscape(source) '",'
         json .= '"ok":' (ok ? "true" : "false") ","
         json .= '"message":"' this.JsonEscape(message) '",'
         json .= '"featureEnabled":' (HotstringSettings.IsFeatureEnabled() ? "true" : "false") ","

@@ -450,21 +450,6 @@ class DashboardAppCssControls {
                     font: var(--control-font-weight) var(--control-font-size)/1 var(--font);
                 }
 
-                .feature-control.sidebar-tips {
-                    display: flex;
-                    width: 100%;
-                    justify-content: space-between;
-                    margin-block-start: var(--space-3);
-                    padding-inline: var(--sidebar-tab-pad-x);
-                    color: var(--text);
-                    white-space: nowrap;
-                }
-
-                .sidebar-tips:focus-within:not(:has(:focus-visible)),
-                .sidebar-tips .feature-switch:focus-within .feature-switch-track {
-                    box-shadow: none;
-                }
-
                 .feature-state {
                     display: flex;
                     align-items: center;

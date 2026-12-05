@@ -181,7 +181,7 @@ class DashboardPanels {
 
         static MediaPanelHtml() {
             summary := MediaActions.Summary()
-            html := "<p class='panel-intro'>Очистка убирает фоновый шум из записи. Ручные инструменты ниже сохраняют результат на рабочий стол. Автоматическая очистка перед расшифровкой включается в «Настройки» → «Медиа».</p>"
+            html := "<p class='panel-intro'>Очистка убирает фоновый шум из записи. Ручные инструменты ниже сохраняют результат на рабочий стол. Автоматическая очистка перед расшифровкой включается в «Настройки» → «Расшифровка».</p>"
             html .= "<div class='settings-section-title'>Очистка звука</div>"
             html .= "<p class='panel-section-note'>Для аудиозаписей — два варианта. Для видео — замена звуковой дорожки без перекодирования картинки.</p>"
             html .= DashboardPanels.MediaActionToolRow(
@@ -797,6 +797,12 @@ class DashboardPanels {
                 "Короткий сигнал при завершении обработки или сбое. Во время воспроизведения сигналы ждут паузы.",
                 NotificationSettings.TaskSoundsEnabled()
             )
+            everyday .= DashboardPanels.SettingToggleRow(
+                "workflowTipsEnabled",
+                "Подсказки по работе",
+                "Показывать короткие подсказки TypeMate в VS Code.",
+                WorkflowTips.Enabled()
+            )
             everyday .= DashboardPanels.VSCodeSettingsGroupClose()
             everyday .= DashboardPanels.SettingsCollapsibleGroupOpen("Расшифровка", true, "settingsMediaSection")
             everyday .= DashboardPanels.MediaSettingsHtml()
@@ -813,7 +819,6 @@ class DashboardPanels {
             html .= DashboardPanels.DependencyRow(
                 "webview2",
                 "WebView2 Runtime",
-                "Нужен для рабочей панели TypeMate и Google-окна. Обычно уже есть вместе с Microsoft Edge.",
                 statuses["webview2"],
                 DashboardPanels.DependencyActionButton("installWebView2", "Установить", "missing,failed", statuses["webview2"].mode)
             )
@@ -821,7 +826,6 @@ class DashboardPanels {
             html .= DashboardPanels.DependencyRow(
                 "vlc",
                 "VLC Player",
-                "Плеер для просмотра видео, таймкодов, паузы и перемотки.",
                 statuses["vlc"],
                 DashboardPanels.DependencyActionButton("installVlc", "Установить", "missing", statuses["vlc"].mode)
                 . DashboardPanels.DependencyActionButton("installVlc", "Переустановить", "warning,failed", statuses["vlc"].mode)
@@ -829,14 +833,12 @@ class DashboardPanels {
             html .= DashboardPanels.DependencyRow(
                 "deepFilter",
                 "Модуль очистки звука",
-                "Нейросеть DeepFilterNet: убирает фоновый шум перед автоматической расшифровкой. Скачивается при первой нужной записи или вручную здесь.",
                 statuses["deepFilter"],
                 DashboardPanels.DependencyActionButton("installDeepFilter", "Скачать", "missing,failed", statuses["deepFilter"].mode)
             )
             html .= DashboardPanels.DependencyRow(
                 "vibeModel",
                 "Модель распознавания",
-                "Модель Whisper для распознавания русской речи и других языков.",
                 statuses["vibeModel"],
                 DashboardPanels.DependencyActionButton("downloadVibeModel", "Скачать", "missing", statuses["vibeModel"].mode)
                 . DashboardPanels.DependencyActionButton("redownloadVibeModel", "Перекачать", "warning,failed", statuses["vibeModel"].mode
@@ -845,7 +847,6 @@ class DashboardPanels {
             html .= DashboardPanels.DependencyRow(
                 "vibe",
                 "Распознавание речи",
-                "Локальное распознавание аудио и видео на вашем компьютере.",
                 statuses["vibe"],
                 DashboardPanels.DependencyActionButton("installVibe", "Установить", "missing", statuses["vibe"].mode)
                 . DashboardPanels.DependencyActionButton("reinstallVibe", "Переустановить", "warning,failed", statuses["vibe"].mode)
@@ -855,14 +856,12 @@ class DashboardPanels {
             html .= DashboardPanels.DependencyRow(
                 "python",
                 "Python 3",
-                "Нужен для локальной нейросети Sage. При первом запуске TypeMate установит его автоматически.",
                 statuses["python"],
                 DashboardPanels.DependencyActionButton("installSage", "Установить", "missing,failed", statuses["python"].mode)
             )
             html .= DashboardPanels.DependencyRow(
                 "sage",
                 "Sage",
-                "Проверяет орфографию и пунктуацию на компьютере. Проверка запускается по вашей команде.",
                 statuses["sage"],
                 DashboardPanels.DependencyActionButton("installSage", "Установить", "missing,failed", statuses["sage"].mode)
                     . DashboardPanels.DependencyActionButton("reinstallSage", "Переустановить", "warning,failed", statuses["sage"].mode)
@@ -888,7 +887,7 @@ class DashboardPanels {
             return false
         }
 
-        static DependencyRow(id, title, description, status, actionsHtml) {
+        static DependencyRow(id, title, status, actionsHtml) {
             progressVisible := status.HasOwnProp("progressVisible") ? status.progressVisible : false
             progressPercent := status.HasOwnProp("progressPercent") ? status.progressPercent : -1
             progressHidden := progressVisible ? "" : " is-hidden"
@@ -1254,11 +1253,6 @@ class DashboardPanels {
 
         static JobListHtml() {
             return "<div class='job-list' id='jobList' aria-busy='true'><div class='job-empty' role='status'>Загрузка записей…</div></div>"
-        }
-
-        static JobCardHtml(job) {
-            ; Карточки рисует только dashboard_script_jobs (единый источник разметки).
-            return ""
         }
 
         static TranscriptStyleGroupHtml(entries := "", badgeText := "") {
@@ -2124,7 +2118,7 @@ class DashboardPanels {
                                 </div>
                                 <p>В меню TypeMate по правой кнопке на аудиофайле выберите «Сделать MP4 с чёрным экраном». Видео и копия найденных субтитров появятся рядом с аудио. Если VLC не подхватил субтитры, выберите в нём «Субтитры → Добавить файл субтитров…» и укажите файл рядом с MP4.</p>
                                 <p>В том же меню можно убрать шум из записи. Для видео также доступен пункт «Облегчить видео для VLC», когда тяжёлая запись тормозит при перемотке.</p>
-                                <p>Автоматическая очистка перед расшифровкой включается в «Настройки» → «Медиа».</p>
+                                <p>Чтобы включить автоматическую очистку перед распознаванием, откройте <a class='help-text-link' href='#settingsMediaSection' data-help-panel='settingsPanel' data-help-target='settingsMediaSection'>настройки расшифровки</a>.</p>
                                 <p>Обработка звука и подготовка для VLC сохраняют готовые файлы на рабочий стол. Блок статуса показывает ход работы и результат.</p>
                             </details>
 

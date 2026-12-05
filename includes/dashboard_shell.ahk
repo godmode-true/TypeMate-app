@@ -16,10 +16,7 @@ class DashboardShell {
                         <aside class='sidebar'>
                             <div class='brand'>
                                 __BRAND_MARK__
-                                <div>
-                                    <div class='brand-title'>TypeMate</div>
-                                    <div class='brand-subtitle'>Рабочая панель</div>
-                                </div>
+                                <div class='brand-title'>TypeMate</div>
                             </div>
                             __GLOBAL_PROGRESS_HTML__
                             <nav class='tabs' aria-label='Разделы'>
@@ -46,39 +43,33 @@ class DashboardShell {
                                 </div>
                                 <details class='nav-extras'>
                                     <summary class='nav-extras-toggle'>
-                                        <span class='tab-label'>Все инструменты</span>
+                                        <span class='tab-label'>Инструменты</span>
                                         <span class='disclosure-chevron' aria-hidden='true'></span>
                                     </summary>
-                                    <div class='nav-extras-links'>
-                                        <div class='nav-group'>
-                                            <div class='nav-group-label'>Инструменты</div>
-                                            <button class='tab' type='button' data-panel='mediaPanel' data-shortcut='4' aria-keyshortcuts='4'>
-                                                <span class='tab-label'>Очистка звука</span>
-                                                <span class='tab-controls'><kbd>4</kbd></span>
-                                            </button>
-                                            <button class='tab' type='button' data-panel='vscodePanel' data-shortcut='5' aria-keyshortcuts='5'>
-                                                <span class='tab-label'>Настройки VS Code</span>
-                                                <span class='tab-controls'><kbd>5</kbd></span>
-                                            </button>
-                                        </div>
-                                        <div class='nav-group'>
-                                            <div class='nav-group-label'>Система</div>
-                                            <button class='tab' type='button' data-panel='hotkeysPanel' data-shortcut='6' aria-keyshortcuts='6'>
-                                                <span class='tab-label'>Горячие клавиши</span>
-                                                <span class='tab-controls'><kbd>6</kbd></span>
-                                            </button>
-                                            <button class='tab' type='button' data-panel='dependenciesPanel' data-shortcut='7' aria-keyshortcuts='7'>
-                                                <span class='tab-label'>Компоненты</span>
-                                                <span class='tab-controls'><kbd>7</kbd></span>
-                                            </button>
-                                            <button class='tab' type='button' data-panel='settingsPanel' data-shortcut='8' aria-keyshortcuts='8'>
-                                                <span class='tab-label'>Настройки</span>
-                                                <span class='tab-controls'><kbd>8</kbd></span>
-                                            </button>
-                                        </div>
+                                    <div class='nav-group nav-extras-links'>
+                                        <button class='tab' type='button' data-panel='mediaPanel' data-shortcut='4' aria-keyshortcuts='4'>
+                                            <span class='tab-label'>Очистка звука</span>
+                                            <span class='tab-controls'><kbd>4</kbd></span>
+                                        </button>
+                                        <button class='tab' type='button' data-panel='vscodePanel' data-shortcut='5' aria-keyshortcuts='5'>
+                                            <span class='tab-label'>Настройки VS Code</span>
+                                            <span class='tab-controls'><kbd>5</kbd></span>
+                                        </button>
+                                        <button class='tab' type='button' data-panel='hotkeysPanel' data-shortcut='6' aria-keyshortcuts='6'>
+                                            <span class='tab-label'>Горячие клавиши</span>
+                                            <span class='tab-controls'><kbd>6</kbd></span>
+                                        </button>
+                                        <button class='tab' type='button' data-panel='dependenciesPanel' data-shortcut='7' aria-keyshortcuts='7'>
+                                            <span class='tab-label'>Компоненты</span>
+                                            <span class='tab-controls'><kbd>7</kbd></span>
+                                        </button>
                                     </div>
                                 </details>
-                                <div class='nav-group nav-guide'>
+                                <div class='nav-group nav-utility'>
+                                    <button class='tab' type='button' data-panel='settingsPanel' data-shortcut='8' aria-keyshortcuts='8'>
+                                        <span class='tab-label'>Настройки</span>
+                                        <span class='tab-controls'><kbd>8</kbd></span>
+                                    </button>
                                     <button class='tab' type='button' data-panel='quickStartPanel'>
                                         <span class='tab-label'>Быстрый старт</span>
                                     </button>
@@ -92,30 +83,36 @@ class DashboardShell {
                                     </button>
                                 </div>
                             </nav>
-                            <button class='secondary-button' id='typeMateUpdateButton' type='button' hidden>Проверить обновления</button>
-                            <label class='feature-control sidebar-tips' for='setting-workflowTipsEnabled' title='Короткие подсказки по работе в VS Code'>
-                                <span id='workflowTipsLabel'>Подсказки по работе</span>
-                                <span class='feature-switch'>
-                                    <input class='setting-checkbox feature-toggle' id='setting-workflowTipsEnabled' type='checkbox' role='switch' aria-labelledby='workflowTipsLabel' data-id='workflowTipsEnabled'__WORKFLOW_TIPS_CHECKED__>
-                                    <span class='feature-switch-track' aria-hidden='true'><span class='feature-switch-thumb'></span></span>
-                                </span>
-                            </label>
                         </aside>
 
                         <section class='workspace' aria-label='Рабочая область'>
-                            <section class='dashboard-wide-search' id='dashboardWideSearch' role='search' aria-label='Поиск по всем вкладкам'>
-                                <label class='dashboard-search-field'>
-                                    <span class='visually-hidden'>Поиск по всем вкладкам</span>
-                                    <template id='dashboardSearchIcon'><svg class='dashboard-search-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'>
-                                        <circle cx='10.8' cy='10.8' r='6.3'/><path d='m15.5 15.5 4.1 4.1'/>
-                                    </svg></template>
-                                    <input id='dashboardSearch' type='search' autocomplete='off' spellcheck='false' aria-controls='dashboardSearchResults' placeholder='Поиск по всем вкладкам'>
-                                </label>
-                                <div class='dashboard-search-results' id='dashboardSearchResults' hidden>
-                                    <p class='settings-search-empty' id='dashboardSearchStatus' role='status'></p>
-                                    <ul id='dashboardSearchList' aria-label='Результаты поиска по всем вкладкам'></ul>
+                            <header class='dashboard-toolbar'>
+                                <div class='dashboard-toolbar-row'>
+                                    <section class='dashboard-wide-search' id='dashboardWideSearch' role='search' aria-label='Поиск по всем вкладкам'>
+                                        <label class='dashboard-search-field'>
+                                            <span class='visually-hidden'>Поиск по всем вкладкам</span>
+                                            <template id='dashboardSearchIcon'><svg class='dashboard-search-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'>
+                                                <circle cx='10.8' cy='10.8' r='6.3'/><path d='m15.5 15.5 4.1 4.1'/>
+                                            </svg></template>
+                                            <input id='dashboardSearch' type='search' autocomplete='off' spellcheck='false' aria-controls='dashboardSearchResults' placeholder='Поиск по всем вкладкам'>
+                                        </label>
+                                    </section>
+                                    <div class='dashboard-search-results' id='dashboardSearchResults' hidden>
+                                        <p class='settings-search-empty' id='dashboardSearchStatus' role='status'></p>
+                                        <ul id='dashboardSearchList' aria-label='Результаты поиска по всем вкладкам'></ul>
+                                    </div>
+                                    <div class='dashboard-toolbar-actions action-bar' role='group' aria-label='Конфиг и обновления'>
+                                        <button class='secondary-button' type='button' data-user-config='import'>Загрузить конфиг</button>
+                                        <button class='secondary-button' id='typeMateUpdateButton' type='button'>
+                                            <span id='typeMateUpdateLabel' aria-live='polite'>Выпуски TypeMate</span>
+                                        </button>
+                                    </div>
                                 </div>
-                            </section>
+                                <div class='dashboard-toolbar-feedback' id='dashboardToolbarFeedback'>
+                                    <p id='dashboardToolbarMessage' role='status' aria-atomic='true'></p>
+                                    <button class='icon-button' id='dashboardToolbarDismiss' type='button' aria-label='Скрыть сообщение' title='Скрыть сообщение' hidden>×</button>
+                                </div>
+                            </header>
                             <div class='content' id='dashboardContent'>
                             <div class='panel is-hidden__HOTSTRINGS_FEATURE_PANEL_CLASS__' id='hotstringsPanel' tabindex='-1' data-feature='hotstrings'>
                                 <header class='page-header'>
@@ -138,6 +135,7 @@ class DashboardShell {
                                         </label>
                                         <button class='primary-button' id='hotstringGlobalAddToggle' type='button' data-quick-action='true' data-quick-action-key='q'>Добавить сокращение</button>
                                         <button class='secondary-button' id='createCategoryButton' type='button' data-quick-action='true' data-quick-action-key='w'>Создать категорию</button>
+                                        <button class='secondary-button' type='button' data-user-config='export'>Сохранить конфиг</button>
                                     </div>
                                 </header>
                                 <section class='hotstring-dashboard' aria-label='Поиск и добавление сокращений'>
@@ -146,10 +144,6 @@ class DashboardShell {
                                             <span class='hotstring-global-search-label'>Поиск по всем сокращениям</span>
                                             <input id='hotstringGlobalSearch' type='search' autocomplete='off' spellcheck='false' placeholder='__HOTSTRING_SEARCH_PLACEHOLDER__'>
                                         </label>
-                                        <div class='hotstring-config-actions' role='group' aria-label='Перенос настроек сокращений'>
-                                            <button class='secondary-button' type='button' data-user-config='import'>Загрузить конфиг</button>
-                                            <button class='secondary-button' type='button' data-user-config='export'>Сохранить конфиг</button>
-                                        </div>
                                     </div>
 
                                     <div class='hotstring-conflicts' id='hotstringConflictPanel'></div>

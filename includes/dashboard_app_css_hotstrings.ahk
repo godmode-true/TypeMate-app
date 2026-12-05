@@ -42,7 +42,7 @@ class DashboardAppCssHotstrings {
 
                 #hotstringsPanel.is-feature-disabled .hotstring-dashboard,
                 #hotstringsPanel.is-feature-disabled .topic-list,
-                #hotstringsPanel.is-feature-disabled .page-actions > :not(.feature-control),
+                #hotstringsPanel.is-feature-disabled .page-actions > :not(.feature-control, [data-user-config]),
                 #hotstringsPanel.is-feature-disabled .page-heading > p {
                     cursor: not-allowed;
                     opacity: var(--feature-disabled-opacity);
@@ -51,7 +51,7 @@ class DashboardAppCssHotstrings {
 
                 #hotstringsPanel.is-feature-disabled .hotstring-dashboard *,
                 #hotstringsPanel.is-feature-disabled .topic-list *,
-                #hotstringsPanel.is-feature-disabled .page-actions > :not(.feature-control) * {
+                #hotstringsPanel.is-feature-disabled .page-actions > :not(.feature-control, [data-user-config]) * {
                     cursor: not-allowed;
                 }
 
@@ -99,12 +99,6 @@ class DashboardAppCssHotstrings {
                     min-width: 0;
                     width: 100%;
                     display: block;
-                }
-
-                .hotstring-config-actions {
-                    display: flex;
-                    gap: 8px;
-                    flex-wrap: wrap;
                 }
 
                 .hotstring-global-search,

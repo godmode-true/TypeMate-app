@@ -976,7 +976,8 @@ class DashboardScriptHotstrings {
 
                     var disabled = !enabled;
                     Array.prototype.slice.call(hotstringsPanel.querySelectorAll('button, input, select, textarea, fieldset')).forEach(function (element) {
-                        if (element.closest('.feature-control') || element.classList.contains('feature-toggle')) {
+                        if (element.closest('.feature-control') || element.classList.contains('feature-toggle')
+                            || element.hasAttribute('data-user-config')) {
                             return;
                         }
                         element.disabled = disabled;
@@ -2589,6 +2590,11 @@ class DashboardScriptHotstrings {
                     }
 
                     syncHotstringGlobalSaveState();
+
+                    if (data.source === 'userConfig') {
+                        renderCategories(data.categories || []);
+                        return;
+                    }
 
                     if (pendingHotstringGlobalAction) {
                         pendingHotstringGlobalAction = null;
