@@ -1,0 +1,759 @@
+# Официальные варианты написания через |. После " / " идут поисковые варианты.
+# Казахстан
+2ГИС|2GIS / Дубльгис
+Air Astana / Эйр Астана|Аир Астана
+FlyArystan / Флай Арыстан
+SCAT / СКАТ
+Qazaq Air / Казак Эйр|Казах Эйр
+Vietjet Qazaqstan / Вьетджет Казахстан
+Kaspi.kz / Kaspi|Каспи
+Kaspi Gold / Каспи Голд
+Kaspi Travel / Каспи Тревел
+Kaspi Магазин / Каспи Магазин
+Halyk Bank / Халык Банк|Халык|Народный банк Казахстана
+Halyk Market / Халык Маркет
+ForteBank / Форте Банк|Фортебанк
+Freedom Bank Kazakhstan / Freedom Bank|Фридом Банк
+Alatau City Bank / Алатау Сити Банк
+Bank CenterCredit|Банк ЦентрКредит / БЦК
+Bereke Bank / Береке Банк
+Eurasian Bank|Евразийский банк / Евразийский банк Казахстана
+Magnum / Магнум
+Magnum Go / Магнум Гоу
+Small / Смолл
+Toimart / Тоймарт
+Galmart / Галмарт
+Sulpak / Сулпак
+Technodom / Технодом
+Mechta / Мечта
+Meloman|Меломан
+MARWIN / Марвин
+Arbuz.kz / Арбуз кз
+Aviata / Авиата
+Chocotravel / Чокотревел
+Chocofood / Чокофуд
+Kolesa.kz / Колёса кз|Колеса кз
+Krisha.kz / Крыша кз
+Krisha / Крыша
+Kcell / Кселл
+activ / Актив
+Altel / Алтел
+IZI / Изи
+Казахтелеком|Kazakhtelecom
+Казпочта|Kazpost / Казпост
+inDrive / Индрайв|InDriver
+Glovo / Глово
+Wolt / Волт|Вольт
+Flash Up Energy / Flash Up|Флеш Ап|Флэш Ап|Флэш Ап Энерджи
+Gorilla Energy / Горилла Энерджи
+RG Brands / РГ Брендс
+A'SU / АСУ
+Piala / Пиала
+DaDa / ДаДа
+Grizzly / Гризли
+TASSAY / Тассай
+Баян Сулу / Bayan Sulu|Баян Сұлу
+LOTTE Рахат / Рахат|LOTTE Rakhat
+ФудМастер|FoodMaster / Фудмастер
+Shin-Line / Шин-Лайн
+Raimbek Group / Райымбек Групп
+Qazaq Republic / Казак Репаблик
+BI Group / Би Ай Групп
+BAZIS-A / Базис А
+КазМунайГаз|KazMunayGas / КМГ
+Казатомпром|Kazatomprom
+Airba Market / Эйрба Маркет
+Salem Entertainment / Салем Энтертейнмент
+# Кыргызстан
+MBANK / МБанк
+MMarket / ММаркет
+O!Bank / О!Банк|ОБанк|О Банк
+О!Деньги / О Деньги
+О!Маркет / О Маркет
+Мой О! / My O!
+Bakai Bank / Бакай Банк
+Optima Bank / Оптима Банк
+DemirBank / Демир Банк
+KICB / КИКБ
+Элдик Банк|Eldik Bank
+АБанк|ABank
+Банк Компаньон|Kompanion Bank
+MEGA / Мега Кыргызстан
+MegaPay / Мега Пей
+Globus / Глобус
+Народный / Narodny
+Куликов|Kulikov / Куликовский
+Шоро|Shoro
+Максым Шоро|Maksym Shoro
+NAVAT / Нават
+Кыргызтелеком|Kyrgyztelecom
+TezJet / Тез Джет
+Аэро Номад|Aero Nomad
+Лалафо|Lalafo
+# Узбекистан
+Uzum / Узум
+Uzum Market / Узум Маркет
+Uzum Bank / Узум Банк
+Uzum Tezkor / Узум Тезкор
+Uzum Nasiya / Узум Насия
+Korzinka / Корзинка
+Korzinka Go / Корзинка Гоу
+Havas / Хавас
+EVOS / Эвос
+Oqtepa Lavash / Октепа Лаваш|Актепа Лаваш
+Safia / Сафия
+Click / Клик Узбекистан
+Payme / Пейми|Пэйми
+TBC Bank Uzbekistan / ТБС Банк Узбекистан
+TBC Salom / ТБС Салом
+ANORBANK / Анорбанк
+Ipak Yuli Bank / Ипак Йули Банк
+HUMO / Хумо Узбекистан
+UZCARD / Узкард
+Ucell / Юселл
+Mobiuz / Мобиуз
+Uztelecom / Узтелеком
+Uzmobile / Узмобайл
+Artel / Артель
+AKFA / Акфа
+UzAuto Motors / Узавто Моторс
+Uzbekistan Airways / Узбекистан Эйрвейз
+Silk Avia / Силк Авиа
+Centrum Air / Центрум Эйр
+Air Samarkand / Эйр Самарканд
+Sarbast / Сарбаст
+# Таджикистан
+Алиф|Alif / Алиф Банк|Alif Bank
+Alif Shop / Алиф Шоп
+Alif Mobi / Алиф Моби
+Dushanbe City Bank / Душанбе Сити Банк
+Амонатбонк|Amonatbonk / Амонатбанк
+Банк Эсхата|Eskhata Bank
+Хумо Банк|Humo Bank
+ИМОН Интернешнл|IMON International
+Tcell / Тиселл
+Babilon-M / Вавилон-М|Бабилон-М
+МегаФон Таджикистан|MegaFon Tajikistan
+ZET-MOBILE / Зет Мобайл
+Пайкар|Paykar
+Ёвар|Evar / Йовар
+Somon Air / Сомон Эйр
+Somon.tj / Сомон тж
+Таджик Эйр|Tajik Air
+# Беларусь
+Евроопт|Euroopt
+Е-доставка / E-dostavka|Е доставка
+Европочта|Evropochta
+Гиппо|Hippo
+Соседи|Sosedi
+Корона|Korona
+Доброном|Dobronom
+Копеечка|Kopeechka
+Маяк|Mayak
+Мила|Mila
+5 элемент / Пятый элемент
+21vek.by / 21век|21 век
+Onlíner / Onliner|Онлайнер
+Куфар|Kufar
+Белтелеком|Beltelecom
+byfly / Байфлай
+ZALA / Зала
+life:) / лайф Беларусь
+Беларусбанк|Belarusbank
+Белагропромбанк|Belagroprombank
+Приорбанк|Priorbank
+Белавиа|Belavia
+Marko / Марко
+Коммунарка|Kommunarka
+Спартак|Spartak
+БелАЗ|BelAZ
+Belgee / Белджи
+Санта Бремор|Santa Bremor
+Савушкин продукт / Savushkin
+Бабушкина крынка / Babushkina Krynka
+# Армения
+Ameriabank / Америабанк
+Ardshinbank / Ардшинбанк
+IDBank / АйДи Банк
+Idram / Идрам
+Telcell Wallet / Телселл
+ArCa / АрКа
+ACBA Bank / Акба Банк
+Team Telecom Armenia / Тим Телеком Армения
+Ucom / Юком
+Viva / Вива Армения
+Yerevan City / Ереван Сити
+SAS Supermarket / САС Супермаркет
+Nor Zovq / Нор Зовк
+gg / джи джи Армения
+FLYONE Armenia / Флайван Армения
+ARARAT / Арарат
+Jermuk / Джермук
+# Азербайджан
+Birbank / Бирбанк
+Birmarket / Бирмаркет
+Kapital Bank / Капитал Банк
+ABB / АББ Азербайджан
+Unibank / Юнибанк Азербайджан
+Leobank / Леобанк
+PASHA Bank / Паша Банк
+Azercell / Азерселл
+Bakcell / Бакселл
+Nar / Нар оператор
+Bravo Supermarket / Браво Супермаркет
+Araz / Араз
+Bazarstore / Базарстор
+OBA Market / Оба Маркет
+Kontakt / Контакт Азербайджан
+İrşad / Irshad|Иршад
+Baku Electronics / Баку Электроникс
+Azersun / Азерсун
+Azərçay / Azercay|Азерчай
+SOCAR / Сокар
+Azerbaijan Airlines / AZAL|АЗАЛ
+# Молдова
+Linella / Линелла
+Fidesco / Фидеско
+Nr1 / Номер один Молдова
+999.md / 999 мд
+Darwin / Дарвин Молдова
+Enter / Энтер Молдова
+maib / Майб
+Moldindconbank / MICB|Молдиндконбанк
+Victoriabank / Викториабанк
+Orange Moldova / Оранж Молдова
+Moldcell / Молдселл
+Moldtelecom / Молдтелеком
+Bucuria / Букурия
+Cricova / Крикова
+Purcari / Пуркарь
+Mileștii Mici / Milestii Mici|Милештий Мичь
+FLYONE / Флайван
+# Грузия
+TBC Bank / ТБС Банк Грузия
+Bank of Georgia / Банк Грузии|BoG
+Liberty Bank / Либерти Банк Грузия
+Magti / Магти
+Silknet / Силкнет
+Nikora / Никора
+Borjomi / Боржоми
+Nabeghlavi / Набеглави
+Natakhtari / Натахтари
+Georgian Airways / Джорджиан Эйрвейз
+# Украина
+Нова пошта|Nova Post / Новая почта
+monobank / Монобанк
+ПриватБанк|PrivatBank
+ROZETKA / Розетка Украина
+Сільпо|Silpo / Сильпо
+АТБ|ATB
+EVA / Ева Украина
+lifecell / Лайфселл
+Київстар|Kyivstar / Киевстар
+Оболонь|Obolon
+ROSHEN / Рошен
+Nemiroff / Немирофф
+# Туркменистан
+TM CELL / TMCELL|ТМ Селл|Алтын Асыр
+Turkmenistan Airlines / Туркменские авиалинии
+Türkmentelekom / Turkmentelekom|Туркментелеком
+Halkbank / Халкбанк Туркменистан
+Rysgal Bank / Рысгал Банк
+Täze Aý / Taze Ay|Тазе Ай
+Altyn Damja / Алтын Дамджа
+Erteki / Эртеки
+# Россия и региональные сервисы
+Авиасейлс|Aviasales / Авиасэйлс|авиясейлс
+Яндекс|Yandex
+Яндекс Go|Yandex Go / Яндекс Гоу
+Яндекс Маркет|Yandex Market
+Яндекс Еда|Yandex Eats
+Яндекс Лавка|Yandex Lavka
+Яндекс Плюс|Yandex Plus
+Яндекс Музыка|Yandex Music
+Яндекс Браузер|Yandex Browser
+Яндекс Диск|Yandex Disk
+Яндекс Карты|Yandex Maps
+Кинопоиск|Kinopoisk
+Ozon / Озон
+Ozon Банк / Озон Банк
+Wildberries / Вайлдберриз|Вайлдберрис|ВБ
+Ярмарка Мастеров / Livemaster
+Авито|Avito
+Авто.ру|Auto.ru
+Циан|Cian
+Домклик|Domclick
+Суточно.ру|Sutochno.ru
+Островок|Ostrovok
+VK / ВК
+ВКонтакте / В Контакте|VKontakte
+VK Видео / ВК Видео
+VK Музыка / ВК Музыка
+Одноклассники|Odnoklassniki / ОК
+Сбер|Sber / Сбербанк
+СберМаркет / SberMarket
+Купер / Kuper
+Мегамаркет / Megamarket
+Т-Банк|T-Bank / Тинькофф Банк
+Тинькофф|Tinkoff
+Альфа-Банк|Alfa-Bank
+ВТБ|VTB
+Газпромбанк|Gazprombank
+Райффайзенбанк|Raiffeisenbank
+Совкомбанк|Sovcombank
+Банк ДОМ.РФ / Bank DOM.RF
+Россельхозбанк / РСХБ|Rosselkhozbank
+Точка / Tochka Bank
+Мир / Mir|карта Мир
+ЮMoney / Юмани|YooMoney
+ЮKassa / Юкасса|YooKassa
+МТС|MTS
+МегаФон|MegaFon
+билайн|Beeline
+t2 / Теле2|Tele2
+Ростелеком|Rostelecom
+Почта России|Russian Post
+СДЭК|CDEK
+Boxberry / Боксберри
+ПЭК|PEK
+РЖД|Russian Railways
+Аэрофлот|Aeroflot
+S7 Airlines / С7|Эс Севен|Сибирь
+Победа|Pobeda
+Уральские авиалинии|Ural Airlines
+Utair / Ютэйр
+Nordwind Airlines / Нордвинд
+Red Wings / Ред Вингс
+Пятёрочка / Пятерочка|Pyaterochka
+Перекрёсток / Перекресток|Perekrestok
+Магнит|Magnit
+Лента|Lenta
+ВкусВилл|VkusVill
+Самокат|Samokat
+Дикси|Dixy
+Красное & Белое / Красное и Белое|КиБ
+Чижик|Chizhik
+Верный|Verny
+Вкусно — и точка / Вкусно и точка
+Додо Пицца|Dodo Pizza
+Теремок|Teremok
+Крошка Картошка / Kroshka Kartoshka
+Rostic’s / Ростикс|Rostic's
+Шоколадница|Shokoladnitsa
+Сима-ленд|Sima-land
+DNS / ДНС
+М.Видео|M.Video / М Видео
+Эльдорадо|Eldorado
+Ситилинк|Citilink
+Лемана ПРО|Lemana PRO
+Леруа Мерлен|Leroy Merlin
+Детский мир|Detsky Mir
+Спортмастер|Sportmaster
+Золотое яблоко|Golden Apple
+ЛЭТУАЛЬ / Летуаль|L'Etoile
+Рив Гош / Rive Gauche
+Fix Price / Фикс Прайс
+Лаборатория Касперского|Kaspersky
+Яндекс 360|Yandex 360
+Контур|Kontur
+1С / 1C|Один Эс|Одинэс
+1С:Предприятие / 1C Enterprise
+Битрикс24|Bitrix24
+МойОфис|MyOffice
+Астра Linux|Astra Linux
+ОС Аврора|Aurora OS
+HeadHunter / hh.ru|Хедхантер
+Работа.ру|Rabota.ru
+Т—Ж / Тинькофф Журнал|Т Ж
+Дзен|Dzen
+MAX / Макс мессенджер
+Rutube / Рутуб
+OKKO / Окко
+IVI / Иви
+Wink / Винк
+КИОН|KION
+Литрес|Litres
+Букмейт|Bookmate
+Пикабу|Pikabu
+Хабр|Habr
+Skillbox / Скиллбокс
+Нетология|Netology
+Учи.ру|Uchi.ru
+Туту.ру|Tutu.ru
+Сравни|Sravni
+Банки.ру|Banki.ru
+Госуслуги / Gosuslugi
+КАМАЗ|KAMAZ
+АвтоВАЗ|AvtoVAZ
+LADA / Лада
+УАЗ|UAZ
+ГАЗ|GAZ
+Газпром|Gazprom
+ЛУКОЙЛ|LUKOIL
+Роснефть|Rosneft
+Татнефть|Tatneft
+Норникель|Nornickel
+Северсталь|Severstal
+# Мировые компании, цифровые сервисы и линейки
+Apple / Эпл|Эппл
+iPhone / Айфон|Айфоны
+iPad / Айпад
+MacBook / Макбук
+Apple Watch / Эпл Вотч
+AirPods / Аирподс|Эйрподс
+Apple Music / Эпл Мьюзик
+iCloud / Айклауд
+App Store / Апп Стор
+Google / Гугл
+Google Maps / Гугл Карты
+Google Play / Гугл Плей
+Google Drive / Гугл Диск
+Gmail / Джимейл|Гмейл
+Google Chrome / Гугл Хром
+Google Gemini / Джемини|Гугл Джемини
+Android / Андроид
+YouTube / Ютуб|Ютьюб
+YouTube Music / Ютуб Мьюзик
+Microsoft / Майкрософт
+Microsoft 365 / Майкрософт 365
+Microsoft Word / Майкрософт Ворд|Ворд
+Microsoft Excel / Майкрософт Эксель|Эксель
+Microsoft Teams / Майкрософт Тимс
+Microsoft Copilot / Майкрософт Копайлот|Копилот
+Windows / Виндовс|Виндоус
+LinkedIn / Линкедин
+Xbox / Иксбокс
+GitHub / Гитхаб
+GitLab / Гитлаб
+Visual Studio Code / VS Code|Виэс Код
+OpenAI / Опен Эй Ай|ОпенАИ
+ChatGPT / Чат ГПТ|Чат Джи Пи Ти|ЧатГПТ
+Anthropic / Антропик
+Claude / Клод
+DeepSeek / Дипсик
+Perplexity / Перплексити
+Midjourney / Миджорни
+Telegram / Телеграм|Телега
+WhatsApp / Ватсап|Вотсап|Уотсап
+Viber / Вайбер
+Signal / Сигнал мессенджер
+Snapchat / Снапчат|Снэпчат
+Instagram / Инстаграм
+Facebook / Фейсбук
+Meta / Мета
+Threads / Тредс|Трэдс
+TikTok / Тикток
+CapCut / Капкат
+X / Twitter|Твиттер
+Reddit / Реддит
+Pinterest / Пинтерест
+Discord / Дискорд
+Steam / Стим
+PlayStation / Плейстейшн
+Nintendo / Нинтендо
+Netflix / Нетфликс
+Spotify / Спотифай
+Deezer / Дизер
+Shazam / Шазам
+Amazon / Амазон
+Twitch / Твич
+Disney / Дисней
+Disney+ / Дисней Плюс
+HBO / Эйч Би О
+Warner Bros. / Уорнер Бразерс
+Adobe / Адобе|Эдобе
+Adobe Photoshop / Фотошоп
+Adobe Premiere Pro / Премьер Про
+Canva / Канва
+Figma / Фигма
+Notion / Ноушн|Ношн
+Zoom / Зум
+Slack / Слак|Слэк
+Trello / Трелло
+Atlassian / Атлассиан
+JetBrains / Джетбрейнс
+NVIDIA / Нвидиа
+Intel / Интел
+AMD / АМД
+IBM / Ай Би Эм
+Oracle / Оракл
+SAP / САП
+Cisco / Циско|Сиско
+Dell / Делл
+HP / Хьюлетт Паккард|Hewlett-Packard
+Lenovo / Леново
+ASUS / Асус
+Acer / Эйсер
+Samsung / Самсунг
+Samsung Galaxy / Самсунг Гэлакси
+LG / Эл Джи
+Sony / Сони
+Panasonic / Панасоник
+Philips / Филипс
+Bosch / Бош
+Siemens / Сименс
+Dyson / Дайсон
+Haier / Хайер
+Hisense / Хайсенс
+Huawei / Хуавей
+HONOR / Хонор
+Xiaomi / Сяоми|Ксиаоми|Шаоми
+Redmi / Редми
+POCO / Поко
+OPPO / Оппо
+vivo / Виво
+realme / Реалми
+OnePlus / Ванплас|Ванплюс
+TECNO / Текно
+Infinix / Инфиникс
+DJI / Ди Джей Ай
+GoPro / Гоупро
+Canon / Кэнон|Канон
+Nikon / Никон
+Logitech / Логитек
+JBL / Джибиэль|Джей Би Эл
+Sennheiser / Зеннхайзер
+Marshall / Маршалл
+JBL Tune / Джибиэль Тюн
+AliExpress / Алиэкспресс|Али Экспресс
+Alibaba / Алибаба
+Temu / Тему
+SHEIN / Шеин|Шеинь
+Taobao / Таобао
+JD.com / Джей Ди Ком
+WeChat / Вичат
+Tencent / Тенсент
+Booking.com / Букинг|Букинг ком
+Airbnb / Эйрбиэнби
+Trip.com / Трип ком
+Skyscanner / Скайсканнер
+Uber / Убер
+Bolt / Болт такси
+DHL / Ди Эйч Эл
+FedEx / Федэкс
+UPS / Ю Пи Эс
+Visa / Виза
+Mastercard / Мастеркард
+UnionPay / Юнионпэй
+PayPal / Пейпал|Пэйпал
+Western Union / Вестерн Юнион
+MoneyGram / Маниграм
+Binance / Бинанс
+Bybit / Байбит
+Coinbase / Койнбейс
+# Продуктовые марки и розница
+Coca-Cola / Кока-Кола|Кокакола
+Coca-Cola Zero Sugar / Кока Кола Зеро
+Pepsi / Пепси
+Pepsi Max / Пепси Макс
+Fanta / Фанта
+Sprite / Спрайт
+7UP / Севен Ап|7 Ап
+Dr Pepper / Доктор Пеппер
+Mountain Dew / Маунтин Дью
+Schweppes / Швепс
+Mirinda / Миринда
+Red Bull / Ред Булл|Редбулл
+Monster Energy / Монстр Энерджи
+Adrenaline Rush / Адреналин Раш
+Burn / Бёрн|Берн
+Tornado Energy / Торнадо Энерджи
+Drive Me / Драйв Ми
+Добрый / Dobry
+Rich / Рич
+J7 / Джей 7
+Любимый / Lyubimy
+ФрутоНяня / Фруто Няня|FrutoNyanya
+Агуша / Agusha
+Простоквашино / Prostokvashino
+Чудо / Chudo
+Домик в деревне / Domik v Derevne
+Черноголовка / Chernogolovka
+Святой Источник / Svyatoy Istochnik
+Ессентуки / Essentuki
+Архыз / Arkhyz
+Nestlé / Нестле|Nestle
+Nescafé / Нескафе|Nescafe
+Nespresso / Неспрессо
+Danone / Данон
+Activia / Активиа
+Actimel / Актимель
+Alpro / Алпро
+Oatly / Оутли
+Unilever / Юнилевер
+Procter & Gamble / Проктер энд Гэмбл|P&G
+Colgate / Колгейт
+Sensodyne / Сенсодин
+Oral-B / Орал Би
+Blend-a-med / Блендамед
+Head & Shoulders / Хед энд Шолдерс
+Pantene / Пантин
+Dove / Дав
+Nivea / Нивея
+Garnier / Гарнье
+L’Oréal / Лореаль|Loreal
+Maybelline / Мейбеллин
+La Roche-Posay / Ля Рош Позе
+CeraVe / Сераве
+Vichy / Виши
+Avon / Эйвон
+Oriflame / Орифлейм
+Faberlic / Фаберлик
+Huggies / Хаггис
+Pampers / Памперс
+Libero / Либеро
+Persil / Персил
+Ariel / Ариэль
+Tide / Тайд
+Fairy / Фейри
+Finish / Финиш
+Vanish / Ваниш
+Lenor / Ленор
+Domestos / Доместос
+Synergetic / Синергетик
+Libresse / Либресс
+Kinder / Киндер
+Kinder Surprise / Киндер Сюрприз
+Nutella / Нутелла
+Ferrero Rocher / Ферреро Роше
+Raffaello / Рафаэлло
+KitKat / Киткат|Кит Кат
+Milka / Милка
+Alpen Gold / Альпен Гольд
+Ritter Sport / Риттер Спорт
+Snickers / Сникерс
+Twix / Твикс
+Mars / Марс
+Bounty / Баунти
+M&M’s / M&M's|Эмэмдэмс
+Skittles / Скитлс
+Oreo / Орео
+Barni / Барни
+Chupa Chups / Чупа Чупс
+Tic Tac / Тик Так
+Lay’s / Lay's|Лейс
+Pringles / Принглс
+Cheetos / Читос
+Doritos / Доритос
+Мираторг / Miratorg
+Петелинка / Petelinka
+Махеевъ / Махеев
+Heinz / Хайнц
+Мистраль / Mistral
+Бондюэль|Bonduelle
+Barilla / Барилла
+Доширак|Doshirak
+Роллтон|Rollton
+Maggi / Магги
+Knorr / Кнорр
+Lipton / Липтон
+Greenfield / Гринфилд
+Ahmad Tea / Ахмад Ти
+Twinings / Твайнингс
+Jacobs / Якобс|Джейкобс
+Lavazza / Лавацца
+Jardin / Жардин
+Paulig / Паулиг
+Tchibo / Чибо
+Julius Meinl / Юлиус Майнл
+Carlsberg / Карлсберг
+Tuborg / Туборг
+Heineken / Хайнекен
+Budweiser / Будвайзер
+Corona Extra / Корона Экстра
+1664 Blanc / 1664 Блан
+Stella Artois / Стелла Артуа
+Балтика|Baltika
+Zatecky Gus / Жатецкий Гусь
+Ирбис / Irbis
+Дербес / Derbes
+Starbucks / Старбакс
+McDonald’s / McDonald's|Макдоналдс|Макдональдс|Макдак
+Burger King / Бургер Кинг
+KFC / КФС|Кей Эф Си
+Subway / Сабвей
+Pizza Hut / Пицца Хат
+Domino’s Pizza / Domino's Pizza|Доминос Пицца
+Papa Johns / Папа Джонс
+Hard Rock Cafe / Хард Рок Кафе
+IKEA / Икеа
+METRO / Метро Кэш энд Керри
+Auchan|Ашан
+Decathlon / Декатлон
+Zara / Зара
+Inditex / Индитекс
+H&M / Эйч Энд Эм|Хендем
+Mango / Манго одежда
+Uniqlo / Юникло
+LC Waikiki / ЛС Вайкики
+Nike / Найк|Найки
+adidas / Адидас
+PUMA / Пума
+Reebok / Рибок
+New Balance / Нью Бэланс|Нью Баланс
+Converse / Конверс
+Skechers / Скечерс
+Under Armour / Андер Армор
+The North Face / Норт Фейс
+Columbia / Коламбия
+LEGO / Лего
+Mattel / Маттел
+Hasbro / Хасбро
+# Автомобильные марки
+Toyota / Тойота
+Lexus / Лексус
+Hyundai / Хёндэ|Хендай
+Kia / Киа
+Genesis / Дженезис
+Volkswagen / Фольксваген
+Mercedes-Benz / Мерседес Бенц|Мерседес
+BMW / БМВ
+Audi / Ауди
+Porsche / Порше
+Škoda / Skoda|Шкода
+Renault / Рено
+Nissan / Ниссан
+Mitsubishi / Мицубиси|Митсубиси
+Mazda / Мазда
+Honda / Хонда
+Suzuki / Сузуки
+Subaru / Субару
+Ford / Форд
+Chevrolet / Шевроле
+Cadillac / Кадиллак
+Jeep / Джип
+Volvo / Вольво
+Land Rover / Ленд Ровер
+Range Rover / Рендж Ровер
+Peugeot / Пежо
+Citroën / Citroen|Ситроен
+Tesla / Тесла
+Geely / Джили|Гили
+Changan / Чанган
+Chery / Чери
+EXEED / Эксид
+OMODA / Омода
+JAECOO / Джейку
+JETOUR / Джетур
+GAC / ГАК
+Haval / Хавейл|Хавал
+Tank / Танк авто
+Great Wall Motor / Грейт Волл|GWM
+BYD / Би Уай Ди
+Li Auto / Ли Авто
+Zeekr / Зикр
+NIO / Нио
+XPeng / Икс Пэн
+Lynk & Co / Линк энд Ко
+Hongqi / Хунци
+Dongfeng / Дунфэн|Донгфенг
+JAC / Джак
+Foton / Фотон
+Changan UNI-K / Чанган Юни Кей
+Toyota Camry / Тойота Камри
+Toyota Land Cruiser / Тойота Лэнд Крузер
+Hyundai Tucson / Хёндэ Туссан|Хендай Туксон
+Kia Sportage / Киа Спортейдж
+Chevrolet Cobalt / Шевроле Кобальт
+LADA Vesta / Лада Веста
+LADA Granta / Лада Гранта

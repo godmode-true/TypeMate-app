@@ -1,0 +1,4 @@
+LIBRARY TypeMateContextMenu
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE

@@ -1,0 +1,3079 @@
+const { test } = require("node:test");
+const {
+  api,
+  packageJson,
+  assert,
+  childProcess,
+  config,
+  duplicates,
+  escapeRegExp,
+  fs,
+  hyphenPlan,
+  hyphenSuffixRules,
+  os,
+  parseJsonc,
+  path,
+  repeatedWords,
+  sourceHasStatusBarCommand,
+  textDocument,
+  insertionChange,
+  capitalizationPlan,
+  assertCapPlan,
+} = require("./helpers");
+const { readJobManagerSource, jobManagerPartNames } = require("./lib/job-manager-source");
+const { readAppControllerSource, appControllerPartNames } = require("./lib/app-controller-source");
+
+const dashboardIncludesDir = path.resolve(__dirname, "../includes");
+
+function readDashboardCore() {
+  return ["dashboard.ahk", "dashboard_bridge.ahk", "dashboard_panels.ahk"]
+    .map((name) => fs.readFileSync(path.join(dashboardIncludesDir, name), "utf8"))
+    .join("\n");
+}
+
+const dashboardCssModules = [
+  "dashboard_app_css_primitives.ahk",
+  "dashboard_app_css_layout.ahk",
+  "dashboard_app_css_hotstrings.ahk",
+  "dashboard_app_css_settings.ahk",
+  "dashboard_app_css_names.ahk",
+  "dashboard_app_css_jobs.ahk",
+  "dashboard_app_css_components.ahk",
+  "dashboard_app_css_modals.ahk",
+  "dashboard_app_css_hotkeys.ahk",
+  "dashboard_app_css_controls.ahk",
+  "dashboard_app_css_typography.ahk",
+  "dashboard_app_css_alignment.ahk",
+  "dashboard_app_css_motion.ahk",
+  "dashboard_app_css_responsive.ahk",
+  "dashboard_app_css.ahk",
+];
+
+const dashboardScriptModules = [
+  "dashboard_script_bootstrap.ahk",
+  "dashboard_script_select.ahk",
+  "dashboard_script_shared.ahk",
+  "dashboard_script_names.ahk",
+  "dashboard_script_transcript.ahk",
+  "dashboard_script_settings.ahk",
+  "dashboard_script_jobs.ahk",
+  "dashboard_script_ui.ahk",
+  "dashboard_script_search_inputs.ahk",
+  "dashboard_script_hotstrings.ahk",
+  "dashboard_script_hotkeys.ahk",
+  "dashboard_script_shell.ahk",
+  "dashboard_script_runtime.ahk",
+  "dashboard_script.ahk",
+];
+
+function readDashboardSources() {
+  return [
+    "dashboard.ahk",
+    "dashboard_bridge.ahk",
+    "dashboard_panels.ahk",
+    "dashboard_shell.ahk",
+    ...dashboardCssModules,
+    ...dashboardScriptModules,
+  ]
+    .map((name) => fs.readFileSync(path.join(dashboardIncludesDir, name), "utf8"))
+    .join("\n");
+}
+
+test("hidden WebView startup leaves memory for typing on constrained machines", {
+  skip: process.platform !== "win32" || !fs.existsSync(path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe")),
+}, () => {
+  const ahk = path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-preload-"));
+  const script = path.join(temporary, "memory.ahk");
+  try {
+    fs.writeFileSync(script, `#Requires AutoHotkey v2
+#Warn VarUnset, Off
+#Include ${path.join(dashboardIncludesDir, "app_launch.ahk")}
+gibibyte := 1024 ** 3
+if AppBootstrap.HasWebViewPreloadCapacity(8 * gibibyte, 4 * gibibyte)
+    ExitApp(1)
+if AppBootstrap.HasWebViewPreloadCapacity(32 * gibibyte, 2 * gibibyte)
+    ExitApp(2)
+if !AppBootstrap.HasWebViewPreloadCapacity(16 * gibibyte, 5 * gibibyte)
+    ExitApp(3)
+ExitApp(0)
+`, "utf8");
+    const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { encoding: "utf8", timeout: 10_000 });
+    assert.equal(result.status, 0, result.stderr || result.stdout || "WebView startup used the wrong memory policy");
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test("dashboard keeps the active media card first without changing the remaining order", () => {
+  const source = fs.readFileSync(
+    path.join(dashboardIncludesDir, "dashboard_script_jobs.ahk"),
+    "utf8",
+  );
+  const helperStart = source.indexOf("function orderJobsWithActiveFirst(jobs)");
+  const helperEnd = source.indexOf("function renderJobList(jobs)", helperStart);
+
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  const helperSource = source.slice(helperStart, helperEnd);
+  const orderJobsWithActiveFirst = new Function(
+    `${helperSource}\nreturn orderJobsWithActiveFirst;`,
+  )();
+  const jobs = [
+    { id: "newest", isActive: false },
+    { id: "active", isActive: true },
+    { id: "older", isActive: false },
+  ];
+
+  assert.deepEqual(
+    orderJobsWithActiveFirst(jobs).map((job) => job.id),
+    ["active", "newest", "older"],
+  );
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ["newest", "active", "older"],
+  );
+});
+
+test("dashboard Toggle hides a visible window even when it is not focused", () => {
+  const dashboardSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard.ahk"), "utf8");
+  const toggleStart = dashboardSource.indexOf("    static Toggle()");
+  const toggleEnd = dashboardSource.indexOf("    static Open(", toggleStart);
+  const toggleSource = dashboardSource.slice(toggleStart, toggleEnd);
+
+  assert.ok(toggleStart >= 0 && toggleEnd > toggleStart);
+  assert.match(toggleSource, /isOpen\s*:=\s*hwnd && this\.isVisible && this\.IsWindowActuallyVisible\(hwnd\)/u);
+  assert.match(toggleSource, /if isOpen \{[\s\S]*?this\.Hide\(true\)/u);
+  assert.match(toggleSource, /this\.QueueHide\(\)/u);
+  assert.doesNotMatch(toggleSource, /if WinActive\("ahk_id " hwnd\)/u);
+  assert.doesNotMatch(toggleSource, /else\s*\r?\n\s*this\.Open\(referenceHwnd\)/u);
+  assert.match(dashboardSource, /static OnClose\(guiObj\) \{\s*\r?\n\s*this\.Hide\(true\)/u);
+  assert.match(dashboardSource, /reason != "close" && reason != "toggle" && reason != "queued"/u);
+  const showStart = dashboardSource.indexOf("    static Show(");
+  const showEnd = dashboardSource.indexOf("    static SuspendVlcAfterShow", showStart);
+  assert.ok(showStart >= 0 && showEnd > showStart);
+  assert.doesNotMatch(dashboardSource.slice(showStart, showEnd), /JobSummariesJson\(/u);
+  assert.match(dashboardSource, /static QueueHide\(\)/u);
+  assert.match(dashboardSource, /if this\.pendingHide \{[\s\S]*?ObjBindMethod\(this,\s*"RequestHide",\s*"queued"\)/u);
+});
+
+test("dashboard Show wiring keeps delegates, shell host, and progress summary", () => {
+  const typeMateSource = fs.readFileSync(path.resolve(__dirname, "../TypeMate.ahk"), "utf8");
+  const dashboardSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard.ahk"), "utf8");
+  const bridgeSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_bridge.ahk"), "utf8");
+  const panelsSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_panels.ahk"), "utf8");
+  const shellSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_shell.ahk"), "utf8");
+
+  const panelsIndex = typeMateSource.indexOf("#Include includes\\dashboard_panels.ahk");
+  const bridgeIndex = typeMateSource.indexOf("#Include includes\\dashboard_bridge.ahk");
+  const dashboardIndex = typeMateSource.indexOf("#Include includes\\dashboard.ahk");
+  const sageIndex = typeMateSource.indexOf("#Include includes\\sage_setup.ahk");
+  assert.ok(panelsIndex >= 0 && bridgeIndex > panelsIndex && dashboardIndex > bridgeIndex);
+  assert.ok(sageIndex > dashboardIndex);
+
+  const sageSetupSource = fs.readFileSync(path.join(dashboardIncludesDir, "sage_setup.ahk"), "utf8");
+  const jobsSource = readJobManagerSource();
+  const installSageScriptSource = fs.readFileSync(path.resolve(__dirname, "../scripts/install-sage-deps.ps1"), "utf8");
+  assert.match(sageSetupSource, /static StartSetup\(/u);
+  assert.match(sageSetupSource, /install-sage-deps\.ps1/u);
+  assert.match(sageSetupSource, /ResolveProgressMessage\(/u);
+  assert.match(sageSetupSource, /ReadyMarkerExists\(/u);
+  assert.match(sageSetupSource, /ReadProgressRaw\(/u);
+  assert.doesNotMatch(sageSetupSource, /return raw\r?\n    \}\r?\n\r?\n    static ResolveProgressMessage/su);
+  assert.match(sageSetupSource, /progress\.status = "complete"/u);
+  assert.doesNotMatch(sageSetupSource, /WriteProgress\("failed", 100, message/u);
+  assert.match(installSageScriptSource, /messageKey/u);
+  assert.doesNotMatch(installSageScriptSource, /Write-TypeMateProgress[^\n]*[А-Яа-яЁё]/u);
+  assert.match(bridgeSource, /StartSageSetup\(/u);
+  assert.match(bridgeSource, /SageSetup\.ProgressSummary\(/u);
+
+  assert.match(dashboardSource, /static GlobalProgressSummary\([\s\S]*?return DashboardBridge\.GlobalProgressSummary/u);
+  assert.match(
+    dashboardSource,
+    /static SummaryField\([\s\S]*?return DashboardBridge\.SummaryField\(summary, propertyName, defaultValue\)/u,
+  );
+  assert.doesNotMatch(panelsSource, /DashboardBridge\.SummaryField\(/u);
+  assert.match(dashboardSource, /static DependencyStatuses\(\)[\s\S]*?return DashboardPanels\.DependencyStatuses\(\)/u);
+  assert.match(dashboardSource, /static GlobalProgressHtml\(\)[\s\S]*?return DashboardPanels\.GlobalProgressHtml\(\)/u);
+  assert.match(bridgeSource, /static GlobalProgressSummary\(/u);
+  assert.match(bridgeSource, /DashboardBridge\.GlobalProgressSummary\(summary\)/u);
+  assert.match(dashboardSource, /ObjBindMethod\(DashboardBridge, "OnWebMessage"\)/u);
+  assert.match(dashboardSource, /this\.JobPanelHtml\(\)/u);
+  assert.match(dashboardSource, /static EnsureDocumentReady\(\)[\s\S]*?dashboard\.html[\s\S]*?this\.window\.Navigate\(/u);
+  assert.match(
+    dashboardSource,
+    /html := this\.Html\(\)[\s\S]*?FileOpen\(htmlPath, "w", "UTF-8-RAW"\)[\s\S]*?file\.Write\(html\)/u,
+  );
+  assert.doesNotMatch(dashboardSource, /FileAppend\(this\.Html\(\), htmlPath/u);
+  assert.doesNotMatch(dashboardSource, /this\.window\.NavigateToString\(this\.Html\(\)\)/u);
+  assert.match(dashboardSource, /static VSCodePanelHtml\(\)[\s\S]*?return DashboardPanels\.VSCodePanelHtml\(\)/u);
+  assert.match(dashboardSource, /this\.VSCodePanelHtml\(\)/u);
+  assert.match(panelsSource, /Dashboard\.GlobalProgressSummary\(\)/u);
+  assert.doesNotMatch(panelsSource, /DashboardPanels\.GlobalProgressSummary\(/u);
+  assert.doesNotMatch(panelsSource, /\bthis\b/u);
+  assert.match(sageSetupSource, /RunPythonCapture\(/u);
+  assert.match(sageSetupSource, /RunWithOutputWait/u);
+  const sageSetupInit = sageSetupSource.slice(sageSetupSource.indexOf("static Init()"), sageSetupSource.indexOf("static InstallDir()"));
+  const sageSetupFinalize = sageSetupSource.slice(sageSetupSource.indexOf("static FinalizeSetup"), sageSetupSource.indexOf("static ProgressSummary"));
+  assert.doesNotMatch(sageSetupInit + sageSetupFinalize, /EnsureServerRunning|PolishPendingTranscriptsAfterSageReady/u);
+  assert.match(sageSetupSource, /static EnsureServerRunning/u);
+  assert.match(sageSetupSource, /--threads auto/u);
+  assert.match(sageSetupSource, /ProcessSetPriority\("Normal", pid\)/u);
+  assert.match(sageSetupSource, /sage-correction-client\.py/u);
+  assert.match(sageSetupSource, /server\.endpoint\.json/u);
+  assert.match(sageSetupSource, /server\.starting\.json/u);
+  assert.match(sageSetupSource, /ReadStartingLock/u);
+  assert.match(sageSetupSource, /FindRunningSageServerPid/u);
+  assert.doesNotMatch(sageSetupSource, /--fast-model/u);
+  assert.match(jobsSource, /static BuildProtectedTranscriptTerms/u);
+  assert.match(jobsSource, /MaskProtectedTranscriptText/u);
+  assert.doesNotMatch(jobsSource, /ranges\.Sort\(/u);
+  assert.match(jobsSource, /candidate := i \+ A_Index/u);
+  assert.doesNotMatch(sageSetupSource, /BuildProtectedTranscriptTerms\(\)/u);
+  assert.doesNotMatch(sageSetupSource, /MaskProtectedTranscriptText/u);
+  assert.match(sageSetupSource, /UTF-8-RAW/u);
+  assert.match(sageSetupSource, /RunWithOutputWait\(command, tempDir, stderrPath, stderrPath\)/u);
+  assert.match(sageSetupSource, /command := installed\.python " " this\.QuoteArg\(clientPath\)/u);
+  assert.doesNotMatch(sageSetupSource, /cmd\.exe \/c .*--output/u);
+  assert.match(sageSetupSource, /static StopServer/u);
+  assert.match(installSageScriptSource, /python=\$pythonExe/u);
+});
+
+test("dashboard CSS modules compose the WebView stylesheet in section order", () => {
+  const typeMateSource = fs.readFileSync(path.resolve(__dirname, "../TypeMate.ahk"), "utf8");
+  const aggregatorSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_app_css.ahk"), "utf8");
+  const composedSource = dashboardCssModules
+    .map((name) => fs.readFileSync(path.join(dashboardIncludesDir, name), "utf8"))
+    .join("\n");
+
+  const primitivesIndex = typeMateSource.indexOf("#Include includes\\dashboard_app_css_primitives.ahk");
+  const layoutIndex = typeMateSource.indexOf("#Include includes\\dashboard_app_css_layout.ahk");
+  const aggregatorIndex = typeMateSource.indexOf("#Include includes\\dashboard_app_css.ahk");
+  assert.ok(primitivesIndex >= 0 && layoutIndex > primitivesIndex && aggregatorIndex > layoutIndex);
+
+  assert.match(aggregatorSource, /return DashboardAppCssPrimitives\.Part\(\)/u);
+  assert.match(aggregatorSource, /\. DashboardAppCssLayout\.Part\(\)/u);
+  assert.match(aggregatorSource, /\. DashboardAppCssTypography\.Part\(\)/u);
+  assert.match(aggregatorSource, /\. DashboardAppCssAlignment\.Part\(\)/u);
+  assert.match(aggregatorSource, /\. DashboardAppCssResponsive\.Part\(\)/u);
+  assert.match(composedSource, /\.app \{/u);
+  assert.match(composedSource, /\.hotstring-dashboard \{/u);
+  assert.match(composedSource, /\.confirm-modal,/u);
+  assert.match(composedSource, /@media \(max-width: 1180px\)/u);
+  assert.match(composedSource, /\.vscode-settings-group-toggle-row \{[\s\S]*?display:\s*flex/u);
+  assert.match(composedSource, /\.transcript-autocorrect-group-toggle-row \{[\s\S]*?display:\s*flex/u);
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_app_css_settings.ahk"), "utf8"),
+    /\.vscode-settings-group-toggle-row\s*\{[^}]*display:\s*contents/u
+  );
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_app_css_settings.ahk"), "utf8"),
+    /\.transcript-autocorrect-group-toggle-row\s*\{[^}]*display:\s*contents/u
+  );
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_app_css_alignment.ahk"), "utf8"),
+    /\.vscode-settings-group-toggle-row[^{]*\{[^}]*display:\s*contents/u
+  );
+  assert.doesNotMatch(aggregatorSource, /\.app \{/u);
+});
+
+test("dashboard script modules compose the WebView client in panel order", () => {
+  const typeMateSource = fs.readFileSync(path.resolve(__dirname, "../TypeMate.ahk"), "utf8");
+  const aggregatorSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script.ahk"), "utf8");
+  const composedSource = dashboardScriptModules
+    .map((name) => fs.readFileSync(path.join(dashboardIncludesDir, name), "utf8"))
+    .join("\n");
+
+  const bootstrapIndex = typeMateSource.indexOf("#Include includes\\dashboard_script_bootstrap.ahk");
+  const aggregatorIndex = typeMateSource.indexOf("#Include includes\\dashboard_script.ahk");
+  assert.ok(bootstrapIndex >= 0 && aggregatorIndex > bootstrapIndex);
+
+  assert.match(
+    aggregatorSource,
+    /return UiWebView\.DragScrollScript\(\)[\s\S]*?\. DashboardScriptBootstrap\.Part\(\)/u,
+  );
+  assert.match(aggregatorSource, /\. DashboardScriptRuntime\.Part\(\)/u);
+  assert.match(composedSource, /function renderJobList\(jobs\)/u);
+  assert.match(composedSource, /function renderHotstringEntries\(\)/u);
+  assert.match(composedSource, /chrome\.webview\.addEventListener\('message'/u);
+  assert.doesNotMatch(aggregatorSource, /var categoryGrid =/u);
+});
+
+test("WebView dialogs use one shared outer padding token", () => {
+  const uiWebViewSource = fs.readFileSync(path.resolve(__dirname, "../includes/ui_webview.ahk"), "utf8");
+  const themedSource = fs.readFileSync(path.resolve(__dirname, "../includes/themed_dialog.ahk"), "utf8");
+  const nameDialogSource = fs.readFileSync(path.resolve(__dirname, "../includes/name_input_dialog.ahk"), "utf8");
+  const setupDialogSource = fs.readFileSync(
+    path.resolve(__dirname, "../includes/transcription_setup_dialog.ahk"),
+    "utf8",
+  );
+
+  assert.match(uiWebViewSource, /--dialog-padding:\s*var\(--space-4\)/u);
+  assert.match(themedSource, /UiWebView\.StylesForDialog\(\)/u);
+  assert.match(themedSource, /ConfirmWebView/u);
+  assert.match(themedSource, /CenterBounds/u);
+  assert.match(themedSource, /NameInputDialog\.ShowPrepared/u);
+  assert.match(uiWebViewSource, /padding:\s*var\(--dialog-padding\)/u);
+  assert.match(nameDialogSource + setupDialogSource, /__DIALOG_TOKENS__/u);
+  assert.match(nameDialogSource, /ShowPrepared\(dialog,\s*360,\s*118,\s*referenceHwnd,\s*state\)/u);
+  assert.match(setupDialogSource, /static LayoutMetrics\(previewUri/u);
+  assert.match(setupDialogSource, /this\.LayoutMetrics\(preview\.uri\)/u);
+  assert.match(setupDialogSource, /ShowPrepared\(dialog, metrics\.windowWidth, metrics\.windowHeight, referenceHwnd, state/u);
+  assert.match(setupDialogSource, /contentWidth := 480/u);
+  assert.match(setupDialogSource, /"setup-dialog setup-dialog--with-preview"/u);
+  assert.match(setupDialogSource, /class='__SETUP_CLASS__'/u);
+  assert.match(setupDialogSource, /width: 100%[\s\S]*min-height: 0[\s\S]*padding: var\(--dialog-padding\)/u);
+  assert.match(setupDialogSource, /setup-dialog--with-preview/u);
+  assert.match(setupDialogSource, /class='setup-hero'/u);
+  assert.match(setupDialogSource, /class='setup-title'/u);
+  assert.match(setupDialogSource, /form > \.dialog-actions/u);
+  assert.match(setupDialogSource, /\.dialog-actions \{[\s\S]*?display: flex[\s\S]*?justify-content: flex-end/u);
+  assert.match(setupDialogSource, /\.dialog-actions button \{[\s\S]*?flex: 0 0 auto[\s\S]*?padding: 0 14px/u);
+  assert.doesNotMatch(setupDialogSource, /<footer>/u);
+  assert.doesNotMatch(nameDialogSource + setupDialogSource, /padding:\s*18px 20px 17px/u);
+});
+
+test("dashboard action buttons use the participant dialog primary style", () => {
+  const uiWebViewSource = fs.readFileSync(path.resolve(__dirname, "../includes/ui_webview.ahk"), "utf8");
+  const dashboardCore = readDashboardCore();
+  const dashboardSource = readDashboardSources();
+  const sharedSource = uiWebViewSource + dashboardSource;
+
+  assert.match(sharedSource, /--accent-border-soft:\s*rgba\(114, 224, 106, \.55\)/u);
+  assert.match(
+    sharedSource,
+    /\.primary-button \{[\s\S]*?border:\s*1px solid var\(--accent-border-soft\)[\s\S]*?color:\s*var\(--text\)/u,
+  );
+  assert.match(
+    sharedSource,
+    /\.quick-key-badge \{[\s\S]*?border:\s*1px solid var\(--line-control\)[\s\S]*?background:\s*var\(--surface-input\)[\s\S]*?color:\s*var\(--muted\)/u,
+  );
+  assert.match(dashboardCore, /UiWebView\.FoundationCss\(\)/u);
+  assert.match(dashboardCore, /DashboardAppCss\.Content\(\)/u);
+  assert.match(
+    dashboardSource,
+    /\.tab\.active kbd \{[\s\S]*?color:\s*var\(--muted\)[\s\S]*?border-color:\s*var\(--line-control\)/u,
+  );
+  assert.match(dashboardSource, /\.hotkey-capture kbd \{[\s\S]*?color:\s*var\(--muted\)/u);
+});
+
+test("dashboard exposes VS Code settings in the requested menu order", () => {
+  const dashboardSource = readDashboardSources();
+  const navStart = dashboardSource.indexOf("<nav class='tabs'");
+  const navEnd = dashboardSource.indexOf("</nav>", navStart);
+  const nav = dashboardSource.slice(navStart, navEnd);
+  const order = [
+    "data-panel='jobPanel'",
+    "data-panel='hotstringsPanel'",
+    "data-panel='namesPanel'",
+    "data-panel='mediaPanel'",
+    "data-panel='vscodePanel'",
+    "data-panel='hotkeysPanel'",
+    "data-panel='dependenciesPanel'",
+    "data-panel='settingsPanel'",
+    "data-panel='helpPanel'",
+    "data-panel='archivePanel'",
+  ];
+
+  let previous = -1;
+  for (const marker of order) {
+    const index = nav.indexOf(marker);
+    assert.ok(index > previous, `${marker} should follow the previous dashboard item`);
+    previous = index;
+  }
+
+  assert.match(nav, /data-panel='jobPanel'[\s\S]*?<span class='tab-label'>Записи<\/span>/u);
+  assert.match(
+    nav,
+    /class='tab active'[\s\S]*?data-panel='jobPanel'[\s\S]*?<span class='tab-label'>Записи<\/span>/u,
+  );
+  assert.doesNotMatch(nav, /class='tab active__HOTSTRINGS_FEATURE_TAB_CLASS__'/u);
+  assert.match(dashboardSource, /class='panel is-hidden__HOTSTRINGS_FEATURE_PANEL_CLASS__' id='hotstringsPanel'/u);
+  assert.match(dashboardSource, /<div class='panel' id='jobPanel'/u);
+  assert.match(nav, /data-panel='vscodePanel'[^>]*data-shortcut='5'/u);
+  assert.match(nav, /data-panel='dependenciesPanel'[\s\S]*?<span class='tab-label'>Компоненты<\/span>/u);
+  assert.match(dashboardSource, /id='vscodePanel'/u);
+  assert.match(dashboardSource, /__VSCODE_SETTINGS_HTML__/u);
+  assert.match(dashboardSource, /vscodeSettingText\|/u);
+  assert.match(dashboardSource, /VSCodeExtensionSettings\.ColorSettings\(\)/u);
+  assert.match(dashboardSource, /vscode-setting-color/u);
+  assert.match(dashboardSource, /vscode-settings-group/u);
+  assert.match(dashboardSource, /vscodeSettingsSearch/u);
+  assert.match(dashboardSource, /filterVSCodeSettings/u);
+  assert.match(dashboardSource, /hotstringHintStatusBarEnabled/u);
+  assert.match(dashboardSource, /hotstringHintEditorBadgeEnabled/u);
+  assert.match(dashboardSource, /hotstringHintMinPrefixLength/u);
+  assert.match(dashboardSource, /hotstringHintBadgeMaxMatches/u);
+  assert.match(dashboardSource, /sageBatchSize/u);
+  assert.match(dashboardSource, /vscodeSettingNumber\|/u);
+  assert.match(dashboardSource, /action !== 'sync'/u);
+  assert.match(dashboardSource, /repeatedWordIgnorePairs/u);
+  assert.match(dashboardSource, /sageCorrectionIgnoreWords/u);
+  assert.match(dashboardSource, /capitalizationExceptions/u);
+  assert.match(dashboardSource, /openAcceptedWordsFile/u);
+  assert.match(dashboardSource, /vkBE:\s*'\.'/u);
+  assert.match(dashboardSource, /vkBF:\s*'\/'/u);
+  assert.match(dashboardSource, /event\.code === 'Period'[\s\S]*?return 'vkBE'/u);
+  assert.match(dashboardSource, /event\.code === 'Slash'[\s\S]*?return 'vkBF'/u);
+  assert.match(dashboardSource, /class='hotkey-description'>__DESCRIPTION__<\/div>/u);
+  assert.match(dashboardSource, /class="hotkey-description">/u);
+  assert.match(dashboardSource, /\.hotkey-description/u);
+  assert.match(dashboardSource, /data-shortcut='0'/u);
+  assert.match(dashboardSource, /PipelineSettings\.ResetToDefaults\(\)/u);
+  assert.match(dashboardSource, /pipelineEnhanceAudio:\s*false/u);
+
+  const vscodeSetupSource = fs.readFileSync(path.resolve(__dirname, "../includes/vscode_extension_setup.ahk"), "utf8");
+  assert.match(vscodeSetupSource, /typemate\.sageCheckScope/u);
+  assert.match(vscodeSetupSource, /id: "staffSpeakerLabelColor"/u);
+  assert.match(vscodeSetupSource, /id: "duplicateSpeakerParagraphFillColor"/u);
+  assert.match(
+    vscodeSetupSource,
+    /static VsixPath\(\)[\s\S]*?resources\\vscode\\typemate-vscode\.vsix[\s\S]*?RuntimeFile\("vscode-extension\\typemate-vscode\.vsix"\)[\s\S]*?bestTime/u,
+  );
+  assert.match(vscodeSetupSource, /static RefreshRuntimeVsix\(/u);
+  assert.match(vscodeSetupSource, /RemoveOldExtensionVersions\(\) \|\| cleanupChanged/u);
+  const doubleSpaceMatches = vscodeSetupSource.match(/id: "doubleSpaceCommaEnabled"/g) || [];
+  assert.equal(doubleSpaceMatches.length, 1);
+  const acceptedWordsSource = fs.readFileSync(
+    path.resolve(__dirname, "../includes/accepted_words_manager.ahk"),
+    "utf8",
+  );
+  assert.match(acceptedWordsSource, /Словарь слов/u);
+});
+
+test("JobManager source is split into job_manager modules", () => {
+  const shellSource = fs.readFileSync(path.resolve(__dirname, "../includes/jobs.ahk"), "utf8");
+  assert.match(shellSource, /#Include job_manager\\lifecycle\.ahk/u);
+  assert.match(shellSource, /#Include job_manager\\state_util\.ahk/u);
+  assert.equal(jobManagerPartNames().length, 16);
+
+  const jobsSource = readJobManagerSource();
+  assert.match(jobsSource, /static PublishState\(\)/u);
+  assert.match(jobsSource, /static EnsureSonaTranscriptionScript\(/u);
+  assert.match(jobsSource, /static OpenPath\(path, successMessage\)/u);
+});
+
+test("AppController source starts with media_match module split", () => {
+  const shellSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_controller.ahk"), "utf8");
+  assert.match(shellSource, /#Include app_controller\\media_match\.ahk/u);
+  assert.doesNotMatch(shellSource, /static JobMatchesMediaName\(/u);
+  assert.equal(appControllerPartNames().length, 1);
+  assert.equal(appControllerPartNames()[0], "media_match.ahk");
+
+  const appControllerSource = readAppControllerSource();
+  assert.doesNotMatch(appControllerSource, /static JobMatchesMediaName\(|static MediaNamesMatch\(/u);
+  assert.match(appControllerSource, /static JobMatchesVlcMedia\(/u);
+  assert.match(appControllerSource, /static IsUniqueVlcMediaPathMatch\(/u);
+  assert.match(appControllerSource, /static SiblingSubtitleForVlcMedia\(/u);
+  assert.match(appControllerSource, /static ResolveVlcReferenceEditor\(/u);
+});
+
+test("Home and End hotkeys expose searchable key names in dashboard descriptions", () => {
+  const hotkeysSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys.ahk"), "utf8");
+
+  assert.match(hotkeysSource, /moveToLineStart[\s\S]*?Имитирует нажатие клавиши Home/u);
+  assert.match(hotkeysSource, /moveToLineEnd[\s\S]*?Имитирует нажатие клавиши End/u);
+});
+
+test("Ctrl+Esc toggles Always on Top for the active window", () => {
+  const hotkeysSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys.ahk"), "utf8");
+  const handlersSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys_handlers.ahk"), "utf8");
+
+  assert.match(hotkeysSource, /toggleActiveWindowAlwaysOnTop[\s\S]*?defaultBinding: "\^Esc"/u);
+  assert.doesNotMatch(hotkeysSource, /case "toggleActiveWindowAlwaysOnTop"/u);
+  assert.match(
+    hotkeysSource,
+    /static ToggleActiveWindowAlwaysOnTop\(\*\) \{[\s\S]*?finally this\.GuardModifierState\(\)/u,
+  );
+  assert.match(handlersSource, /class ActiveWindowAlwaysOnTop/u);
+  assert.match(handlersSource, /WinGetExStyle\("ahk_id " hwnd\)/u);
+  assert.match(handlersSource, /WS_EX_TOPMOST/u);
+  assert.match(handlersSource, /WinSetAlwaysOnTop\(enabled \? 1 : 0, target\)/u);
+  assert.match(handlersSource, /HWND_TOPMOST \| HWND_NOTOPMOST/u);
+});
+
+test("build restart asks TypeMate to flush before forced process stop", () => {
+  const buildSource = fs.readFileSync(path.resolve(__dirname, "../scripts/build.ps1"), "utf8");
+  const appLaunchSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_launch.ahk"), "utf8");
+  const appControllerSource = readAppControllerSource();
+
+  assert.match(buildSource, /function Release-KeyboardModifiers/u);
+  assert.match(buildSource, /function Request-TypeMateGracefulShutdown/u);
+  assert.match(buildSource, /Start-Process -FilePath \$output -ArgumentList "--shutdown"/u);
+  assert.match(buildSource, /keybd_event/u);
+  assert.match(
+    buildSource,
+    /Release-KeyboardModifiers[\s\S]*?Request-TypeMateGracefulShutdown[\s\S]*?Wait-RunningOutputProcessExit/u,
+  );
+  assert.match(buildSource, /catch \{[\s\S]*?Stop-Process -Force/u);
+  assert.match(buildSource, /Wait-RunningOutputProcessExit[\s\S]*?Release-KeyboardModifiers/u);
+  assert.match(buildSource, /Start-Process -FilePath \$output[\s\S]*?Release-KeyboardModifiers/u);
+  assert.match(appLaunchSource, /if \(arg = "--shutdown"\)[\s\S]*?return "shutdown"/u);
+  assert.match(appLaunchSource, /SignalExistingInstance\(0,\s*"shutdown"\)/u);
+  assert.match(appLaunchSource, /static RequestShutdown\(\)[\s\S]*?AppController\.HideTrayIcon\(\)[\s\S]*?AppController\.FlushVlcPlaybackPosition\(\)/u);
+  assert.match(appControllerSource, /static Shutdown\(\*\) \{[\s\S]*?try this\.FlushVlcPlaybackPosition\(\)/u);
+  assert.match(appControllerSource, /static HideTrayIcon\(\*\)[\s\S]*?A_IconHidden := true/u);
+  assert.match(appControllerSource, /static RefreshOrphanTrayIcons\(\*\)[\s\S]*?NotifyIconOverflowWindow[\s\S]*?TopLevelWindowForOverflowXamlIsland/u);
+  assert.match(buildSource, /function Refresh-OrphanTrayIcons[\s\S]*?NativeTrayRefresh/u);
+  assert.match(buildSource, /Stop-Process -Force[\s\S]*?Refresh-OrphanTrayIcons/u);
+});
+
+test("TypeMate single-instance startup is owned by a named mutex without AHK replacement races", () => {
+  const appSource = fs.readFileSync(path.resolve(__dirname, "../TypeMate.ahk"), "utf8");
+  const appLaunchSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_launch.ahk"), "utf8");
+
+  assert.match(appSource, /#SingleInstance Off/u);
+  assert.doesNotMatch(appSource, /#SingleInstance (?:Force|Ignore|Prompt)/u);
+
+  const configureIndex = appSource.indexOf("AppLaunch.ConfigureFromArguments()", 0);
+  const acquireIndex = appSource.indexOf("if !AppLaunch.AcquireInstanceOrExit()", configureIndex);
+  const exitIndex = appSource.indexOf("ExitApp(0)", acquireIndex);
+  const receiverIndex = appSource.indexOf("AppLaunch.StartInstanceReceiver()", exitIndex);
+  const messageIndex = appSource.indexOf("OnMessage(AppLaunch.InstanceMessage()", receiverIndex);
+  const bootstrapIndex = appSource.indexOf("AppBootstrap.InitCore()", messageIndex);
+  assert.ok(
+    configureIndex > 0 &&
+      acquireIndex > configureIndex &&
+      exitIndex > acquireIndex &&
+      receiverIndex > exitIndex &&
+      messageIndex > receiverIndex &&
+      bootstrapIndex > messageIndex,
+  );
+
+  assert.match(appLaunchSource, /return "Local\\TypeMate\.Instance\.Mutex\.v1"/u);
+  assert.match(
+    appLaunchSource,
+    /handle := DllCall\("CreateMutex", "Ptr", 0, "Int", 0, "Str", this\.MutexName\(\), "Ptr"\)[\s\S]*?if \(handle && lastError = 183\) \{[\s\S]*?CloseHandle[\s\S]*?return 0/u,
+  );
+  assert.match(
+    appLaunchSource,
+    /static AcquireInstanceOrExit\(\)[\s\S]*?this\.mutex := this\.AcquireMutex\(\)[\s\S]*?OnExit\(ObjBindMethod\(this, "ReleaseMutex"\), 1\)[\s\S]*?SignalExistingInstance\(0, "transcribe", this\.transcribePath\)[\s\S]*?SignalExistingInstance\(0, "media", this\.mediaPath, "", this\.mediaStartSecond\)[\s\S]*?SignalExistingInstance\(0, "dashboard"\)/u,
+  );
+  assert.match(appLaunchSource, /static ReleaseMutex\(\*\)[\s\S]*?CloseHandle[\s\S]*?TYPEMATE_INSTANCE_MUTEX := 0/u);
+});
+
+test("dashboard hotkey stays guarded without dropping held modifiers", () => {
+  const hotkeysSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys.ahk"), "utf8");
+
+  assert.match(hotkeysSource, /toggleDashboard[\s\S]*?defaultBinding: "\^!D"/u);
+  const toggleStart = hotkeysSource.indexOf("    static ToggleDashboard");
+  const toggleEnd = hotkeysSource.indexOf("    static ToggleGoogle", toggleStart);
+  const toggleBlock = hotkeysSource.slice(toggleStart, toggleEnd);
+  assert.ok(toggleStart >= 0 && toggleEnd > toggleStart);
+  assert.match(
+    toggleBlock,
+    /static ToggleDashboard\(\*\) \{[\s\S]*?CancelActiveSubtitleLoad\(true\)[\s\S]*?AbortSubtitleWait\(\)[\s\S]*?Dashboard\.Toggle\(\)[\s\S]*?finally \{[\s\S]*?this\.RestorePhysicallyHeldModifiers\(true\)\s*this\.MaskAltMenuIfHeld\(\)/u,
+  );
+  assert.doesNotMatch(toggleBlock, /ReleaseModifiers\(\)/u);
+});
+
+test("keyboard state is guarded without releasing physically held hotkey modifiers", () => {
+  const appSource = fs.readFileSync(path.resolve(__dirname, "../TypeMate.ahk"), "utf8");
+  const hotkeysSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys.ahk"), "utf8");
+  const handlersSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys_handlers.ahk"), "utf8");
+
+  assert.match(
+    hotkeysSource,
+    /static ForceNormalLockStates\(permanent := true\)[\s\S]*?SetCapsLockState\("AlwaysOff"\)[\s\S]*?SetNumLockState\("AlwaysOn"\)[\s\S]*?SetScrollLockState\("AlwaysOff"\)[\s\S]*?SetCapsLockState\("Off"\)[\s\S]*?SetNumLockState\("On"\)[\s\S]*?SetScrollLockState\("Off"\)/u,
+  );
+  assert.match(
+    hotkeysSource,
+    /static ReleaseStuckInputState\(\*\)[\s\S]*?ReleaseModifiers\(\)[\s\S]*?ForceNormalLockStates\(true\)/u,
+  );
+  assert.match(hotkeysSource, /static WatchLockStates\(\*\)[\s\S]*?ForceNormalLockStates\(true\)/u);
+  const watchStart = hotkeysSource.indexOf("    static WatchLockStates");
+  const guardStart = hotkeysSource.indexOf("    static GuardModifierState", watchStart);
+  const watchBlock = hotkeysSource.slice(watchStart, guardStart);
+  assert.ok(watchStart >= 0 && guardStart > watchStart);
+  assert.match(watchBlock, /ReleaseStaleModifiers\(\)/u);
+  assert.doesNotMatch(watchBlock, /ReleaseModifiers\(\)/u);
+
+  const registerStart = hotkeysSource.indexOf("    static RegisterDefinition");
+  const registerEnd = hotkeysSource.indexOf("    static IsTypingPrefixCombo", registerStart);
+  const registerBlock = hotkeysSource.slice(registerStart, registerEnd);
+  assert.match(registerBlock, /ObjBindMethod\(this, "RunGuardedHotkey", def\.handler\)/u);
+  assert.match(registerBlock, /static RunGuardedHotkey\(handler, args\*\)[\s\S]*?finally[\s\S]*?GuardModifierState\(\)/u);
+
+  const staleStart = hotkeysSource.indexOf("    static ReleaseStaleModifiers");
+  const staleEnd = hotkeysSource.indexOf("    static ReleaseModifier", staleStart);
+  const staleBlock = hotkeysSource.slice(staleStart, staleEnd);
+  assert.ok(staleStart >= 0 && staleEnd > staleStart);
+  assert.match(staleBlock, /logicalDown := GetKeyState\(key\)/u);
+  assert.match(staleBlock, /physicalDown := GetKeyState\(key, "P"\)/u);
+  assert.match(staleBlock, /modifierMismatchConfirmMs/u);
+  assert.match(staleBlock, /GetKeyState\(key\) && !GetKeyState\(key, "P"\)[\s\S]*?ReleaseModifier\(modifier\)/u);
+  assert.doesNotMatch(staleBlock, /ReleaseModifiers\(\)/u);
+  assert.match(
+    hotkeysSource,
+    /static ReleaseModifier\(modifier\)[\s\S]*?keybd_event[\s\S]*?SendEvent\("\{Blind\}\{" modifier\.key " Up\}"\)/u,
+  );
+  assert.match(
+    hotkeysSource,
+    /class ShiftAltLanguageSwitchFix[\s\S]*?capture\.KeyOpt\("\{All\}", "\+EV"\)[\s\S]*?capture\.OnKeyUp[\s\S]*?SendInput\("\{Blind\}\{LAlt Down\}[\s\S]*?finally HotkeySettings\.GuardModifierState\(\)/u,
+  );
+  assert.match(
+    hotkeysSource,
+    /static ReloadScript\(\*\)[\s\S]*?ReleaseStuckInputState\(\)[\s\S]*?RestartProcessClean\(\)/u,
+  );
+  assert.match(
+    hotkeysSource,
+    /static RestartProcessClean\(\*\)[\s\S]*?AppController\.HideTrayIcon\(\)[\s\S]*?AppLaunch\.ReleaseMutex\(\)[\s\S]*?ExitApp\(\)/u,
+  );
+  assert.doesNotMatch(hotkeysSource, /SetTimer\(\(\) => Reload\(\), -30\)/u);
+
+  assert.match(appSource, /HotkeySettings\.ForceNormalLockStates\(true\)/u);
+  assert.match(appSource, /ReleaseStuckInputState\(\)/u);
+  assert.match(appSource, /WatchLockStates\(\),\s*50\)/u);
+  assert.match(appSource, /ForceNormalLockStates\(false\)/u);
+  assert.match(appSource, /TypeMateCleanupOnExit[\s\S]*?AppController\.HideTrayIcon\(\)[\s\S]*?AppController\.Shutdown\(\)/u);
+  assert.doesNotMatch(appSource, /TYPEMATE_INITIAL_LOCK_STATES|TypeMateRestoreLockStates|TypeMateCaptureLockStates/u);
+  assert.match(
+    handlersSource,
+    /PasteText\(text\)[\s\S]*?finally[\s\S]*?HotkeySettings\.GuardModifierState\(\)/u,
+  );
+  const hotstringGuardSource = fs.readFileSync(
+    path.resolve(__dirname, "../includes/hotstring_guard.ahk"),
+    "utf8",
+  );
+  assert.match(
+    hotstringGuardSource,
+    /static Reset\(\*\)[\s\S]*?ClearPostUndoSignal\(\)/u,
+  );
+  assert.doesNotMatch(hotstringGuardSource, /Hotkey\("Space"|SetPostUndoSpaceHotkeyEnabled/u);
+  assert.doesNotMatch(hotstringGuardSource, /static Reset\(\*\)\{\s*return\s*\}/u);
+
+  for (const marker of ["ToggleVlcPlayback()", "ToggleOrForwardScrubVlc(", "RewindVlc(", "ForwardScrubVlc("]) {
+    const start = handlersSource.indexOf(marker);
+    assert.ok(start >= 0, `missing ${marker}`);
+    const nextFn = handlersSource
+      .slice(start + marker.length)
+      .search(/\r?\n(?:Toggle|Rewind|Forward|Finish)[A-Za-z]+\(/u);
+    const end = nextFn >= 0 ? start + marker.length + nextFn : start + 2500;
+    const body = handlersSource.slice(start, end);
+    assert.match(body, /ForceNormalLockStates\(true\)/u, `${marker} must re-assert lock states`);
+  }
+});
+
+test("hotkey refresh clears stale registrations and keeps critical hotkeys isolated", () => {
+  const hotkeysSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys.ahk"), "utf8");
+
+  assert.match(hotkeysSource, /static UnregisterRegistered\(\)/u);
+  assert.match(hotkeysSource, /static TryRegisterDefinition\(def, binding, logFailure := false\)/u);
+  assert.match(hotkeysSource, /static VerifyCriticalHotkeysRegistered\(\)/u);
+  assert.match(hotkeysSource, /"toggleDashboard", "reloadScript"/u);
+  assert.match(hotkeysSource, /ReportHotkeyRegistrationError\(def, binding/u);
+});
+
+test("media transcription setup feeds dynamic Sona prompt", () => {
+  const appSource = fs.readFileSync(path.resolve(__dirname, "../TypeMate.ahk"), "utf8");
+  const setupDialogSource = fs.readFileSync(
+    path.resolve(__dirname, "../includes/transcription_setup_dialog.ahk"),
+    "utf8",
+  );
+  const jobsSource = readJobManagerSource();
+  const dashboardSource = readDashboardSources();
+  const playbackChoiceDialogPath = path.resolve(__dirname, "../includes/playback_choice_dialog.ahk");
+  const appControllerSource = readAppControllerSource();
+  const vlcControllerSource = fs.readFileSync(path.resolve(__dirname, "../includes/vlc_controller.ahk"), "utf8");
+  const vlcSetupSource = fs.readFileSync(path.resolve(__dirname, "../includes/vlc_setup.ahk"), "utf8");
+  const vscodeSettingsSource = fs.readFileSync(
+    path.resolve(__dirname, "../includes/vscode_extension_setup.ahk"),
+    "utf8",
+  );
+  const nameDialogSource = fs.readFileSync(path.resolve(__dirname, "../includes/name_input_dialog.ahk"), "utf8");
+
+  assert.match(appSource, /#Include includes\\transcription_setup_dialog\.ahk/u);
+  assert.doesNotMatch(appSource, /#Include includes\\speaker_mapping_dialog\.ahk/u);
+  assert.equal(fs.existsSync(playbackChoiceDialogPath), false);
+  assert.doesNotMatch(appSource, /#Include includes\\playback_choice_dialog\.ahk/u);
+  assert.match(setupDialogSource, /class TranscriptionSetupDialog/u);
+  assert.match(setupDialogSource, /static Resolve\(state, result, \*\)/u);
+  assert.doesNotMatch(setupDialogSource, /StartFocusLossMonitor/u);
+  assert.match(setupDialogSource, /NameInputDialog\.ShowPrepared\(/u);
+  assert.match(setupDialogSource, /this\.Script\(this\.TopicCategoriesJson\(\)\)/u);
+  assert.match(setupDialogSource, /Из прошлых записей/u);
+  assert.match(setupDialogSource, /attachInlineInputCompletion\(topicInput, findInlineSuggestion/u);
+  assert.match(setupDialogSource, /topicMenuButton\.addEventListener\('click',[\s\S]*?toggleDropdown\(\)/u);
+  assert.match(setupDialogSource, /\.topic-combo-shell \.inline-hint \.completion/u);
+  assert.match(
+    fs.readFileSync(path.resolve(__dirname, "../includes/hotstring_settings.ahk"), "utf8"),
+    /static RecoverOrphanUserCategoryFiles\(\)/u,
+  );
+  assert.match(
+    fs.readFileSync(path.resolve(__dirname, "../includes/hotstring_settings.ahk"), "utf8"),
+    /KnownTopicNamesBySlug/u,
+  );
+  assert.doesNotMatch(setupDialogSource, /Количество участников:/u);
+  assert.doesNotMatch(setupDialogSource, /countInput|respondentCount|NormalizeRespondentCount/u);
+  assert.doesNotMatch(setupDialogSource, /Имена участников/u);
+  assert.doesNotMatch(
+    setupDialogSource,
+    /participantNames|ParticipantNames|__PARTICIPANT_NAMES__|__NAME_SUGGESTIONS__|nameSuggestions|participantFields/u,
+  );
+  assert.doesNotMatch(setupDialogSource, /Пропустить заполнение/u);
+  assert.match(setupDialogSource, /Продолжить/u);
+  assert.match(setupDialogSource, /id='startButton' form='form' type='submit' disabled/u);
+  assert.match(setupDialogSource, /if \(!startButton\.disabled\) \{[\s\S]*?startButton\.focus\(\)/u);
+  assert.match(setupDialogSource, /class='secondary danger' id='cancelButton'/u);
+  assert.match(setupDialogSource, /class='file-detected'/u);
+  assert.match(setupDialogSource, /Обнаруженный файл/u);
+  assert.match(setupDialogSource, /Файл для расшифровки/u);
+  assert.match(setupDialogSource, /WindowTitle\(contextNote\)/u);
+  assert.match(setupDialogSource, /Новый медиафайл для авторасшифровки/u);
+  assert.match(setupDialogSource, /class='setup-title'>Укажите тему беседы<\/h1>/u);
+  assert.match(setupDialogSource, /StrSplit\(message, "\|"\)/u);
+  assert.match(setupDialogSource, /chrome\.webview\.postMessage\('start\|'/u);
+  assert.doesNotMatch(setupDialogSource, /skipButton/u);
+  assert.doesNotMatch(setupDialogSource, /chrome\.webview\.postMessage\('skip'\)/u);
+  assert.match(setupDialogSource, /enhanceAudioToggle/u);
+  assert.match(setupDialogSource, /<input[^>]*id='enhanceAudioToggle'[^>]*type='checkbox'[^>]*aria-labelledby='enhanceAudioLabel'/u);
+  assert.match(setupDialogSource, /enhanceAudioEnabled/u);
+  assert.match(setupDialogSource, /chrome\.webview\.postMessage\('cancel'\)/u);
+  assert.doesNotMatch(setupDialogSource, /OnEvent\("Escape"/u);
+  assert.doesNotMatch(setupDialogSource, /InstallEscHotkey\(dialogHwnd/u);
+  assert.doesNotMatch(setupDialogSource, /Такой темы нет/u);
+  assert.match(setupDialogSource, /Укажите тему/u);
+  assert.doesNotMatch(setupDialogSource, /Выберите существующую тему или запустите распознавание/u);
+  assert.match(setupDialogSource, /ResolveTopicCategory\(topic\)/u);
+  assert.match(setupDialogSource, /HotstringEditor\.CreateCategoryResult\(topic\)/u);
+  assert.match(setupDialogSource, /maxlength='48'/u);
+  assert.match(setupDialogSource, /dialog\.Gui\.Title := this\.WindowTitle\(contextNote\)/u);
+  assert.doesNotMatch(setupDialogSource, /dialog\.Gui\.Title := "Настройка расшифровки"/u);
+  assert.match(setupDialogSource, /BuildVideoPreview\(sourcePath\)/u);
+  assert.match(setupDialogSource, /AppUtil\.ImageDataUri\(previewPath, "image\/jpeg"\)/u);
+  const appUtilSource = fs.readFileSync(path.join(dashboardIncludesDir, "app_util.ahk"), "utf8");
+  assert.match(appUtilSource, /CryptBinaryToStringW/u);
+  assert.match(appUtilSource, /"data:" mimeType ";base64,"/u);
+  assert.doesNotMatch(setupDialogSource, /FileUri|UriPathEncode/u);
+  assert.match(setupDialogSource, /<div class='media-preview'><img src='/u);
+  assert.match(setupDialogSource, /this\.FirstTopicName\(\)/u);
+  assert.match(
+    setupDialogSource,
+    /class='field-label-row'[\s\S]*?<label for='topicInput'>[^<]+<\/label>[\s\S]*?id='validationMessage'/u,
+  );
+  assert.match(setupDialogSource, /dashboard-select-layer/u);
+  assert.doesNotMatch(setupDialogSource, /TopicSelectOptionsHtml|TopicDatalistOptionsHtml|topicSelect|topicOptions/u);
+  assert.match(
+    jobsSource,
+    /setup := TranscriptionSetupDialog\.Prompt\(fileName, this\.DefaultTranscriptionSetup\(\), sourcePath, contextNote\)/u,
+  );
+  assert.match(jobsSource, /NotificationCenter\.Show\("Расшифровка отложена"/u);
+  assert.match(jobsSource, /NotificationCenter\.Show\("Распознавание без параметров"/u);
+  assert.match(jobsSource, /cancelled:\s*true/u);
+  assert.match(setupDialogSource, /setupSkipped:\s*true/u);
+  assert.match(dashboardSource, /case "newJobFromFile":[\s\S]*?return DashboardBridge\.QueueNewJobFromFile\(\)/u);
+  assert.match(dashboardSource, /static RunNewJobFromFile\(\*\)[\s\S]*?JobManager\.CreateFromFile\(\)/u);
+  assert.doesNotMatch(dashboardSource, /case "newJobFromFile":\s*result := JobManager\.CreateFromFile\(\)/u);
+  assert.match(dashboardSource, /static QueueDashboardAction\(action, arg := ""\)/u);
+  assert.match(dashboardSource, /static IsDeferredDashboardAction\(action\)/u);
+  assert.match(
+    dashboardSource,
+    /if DashboardBridge\.IsDeferredDashboardAction\(action\)[\s\S]*?QueueDashboardAction\(action, arg\)/u,
+  );
+  assert.match(dashboardSource, /static DeferredDashboardActionNames\(\)/u);
+  assert.match(dashboardSource, /"stopJob", "restartJob", "resumeJob", "polishJobSubtitle", "pausePolishJob"/u);
+  assert.match(dashboardSource, /"seekVlcSecond", "openErrorLog", "showPolishReview", "previewSubtitlePreparation"/u);
+  assert.match(
+    dashboardSource,
+    /incomingAction = "seekVlcSecond" && DashboardBridge\.dashboardActionName = "seekVlcSecond"/u,
+  );
+  assert.match(dashboardSource, /function formatTextFileSeekableHtml/u);
+  assert.match(dashboardSource, /function scheduleTextFileVlcSeek/u);
+  assert.match(dashboardSource, /function onTextFileContentClick/u);
+  assert.match(dashboardSource, /action\|seekVlcSecond\|/u);
+  assert.match(dashboardSource, /class="text-file-timecode"/u);
+  assert.match(dashboardSource, /data-seek-seconds="/u);
+  assert.match(dashboardSource, /textFileContent\.addEventListener\('click', onTextFileContentClick\)/u);
+  assert.match(
+    dashboardSource,
+    /function renderTextFileSearchMatch\(\)[\s\S]*?scrollTextFileMatchIntoView\(\);\s*\}/u,
+  );
+  assert.doesNotMatch(
+    dashboardSource,
+    /function renderTextFileSearchMatch\(\)[\s\S]*?scheduleTextFileVlcSeek/u,
+  );
+  assert.doesNotMatch(dashboardSource, /"newJobFromFile", "openErrorLog"/u);
+  assert.doesNotMatch(dashboardSource, /"openErrorLog", "newJobFromFile"/u);
+  assert.match(dashboardSource, /static WatchDashboardActionTimeout\(\*\)/u);
+  assert.match(dashboardSource, /static IsLongRunningDashboardDeleteAction\(action\)/u);
+  assert.match(dashboardSource, /static IsSoftTimeoutDashboardAction\(action\)/u);
+  assert.match(dashboardSource, /static IsLongRunningDashboardPolishAction\(action\)/u);
+  assert.match(dashboardSource, /IsLongRunningDashboardPolishAction\(action\)/u);
+  assert.match(dashboardSource, /SoftTimeoutHardLimitMs[\s\S]*?IsLongRunningDashboardPolishAction[\s\S]*?return 0/u);
+  assert.doesNotMatch(dashboardSource, /ИИ-проверка ещё выполняется/u);
+  assert.doesNotMatch(dashboardSource, /Запускаю ИИ-проверку/u);
+  assert.doesNotMatch(dashboardSource, /RequestPolishCancel\(job\.id\)[\s\S]*?EndPolishLock\(job, true\)/u);
+  assert.match(dashboardSource, /static TryPreemptDashboardAction\(incomingAction\)/u);
+  assert.match(dashboardSource, /static AbortDashboardAction\(reason := ""\)/u);
+  assert.match(dashboardSource, /showPolishReview/u);
+  assert.match(dashboardSource, /Удаление ещё выполняется/u);
+  assert.match(dashboardSource, /Preempted by/u);
+  assert.match(dashboardSource, /dashboardActionTimeoutMs := 10000/u);
+  assert.match(dashboardSource, /dashboardActionGeneration/u);
+  assert.match(dashboardSource, /function removeJobLocally\(/u);
+  assert.match(dashboardSource, /pendingDeleteJobIds/u);
+  assert.match(dashboardSource, /Удаляю работу…/u);
+  assert.match(dashboardSource, /static FinishDashboardActionResult\(result, action\)/u);
+  assert.match(dashboardSource, /static ShouldPostJobSummary\(action, result\)/u);
+  assert.doesNotMatch(dashboardSource, /case "continueJobAfterSpeakerMap"/u);
+  assert.doesNotMatch(dashboardSource, /case "skipJobSpeakerMap"/u);
+  assert.match(vscodeSettingsSource, /static ScheduleSyncToProfiles\(\)/u);
+  assert.match(
+    vscodeSettingsSource,
+    /ScheduleSyncToProfiles\(\)[\s\S]*?SetTimer\(VSCodeExtensionSettings\.syncTimerCallback/u,
+  );
+  assert.match(
+    vscodeSettingsSource,
+    /static Init\(\)[\s\S]*?InstallIfPossible\(\)[\s\S]*?VSCodeExtensionSettings\.ScheduleSyncToProfiles\(\)/u,
+  );
+  assert.match(
+    fs.readFileSync(path.resolve(__dirname, "../resources/vscode/install-profile-extension.ps1"), "utf8"),
+    /typemate\.speakerLabelHighlightEnabled[\s\S]*typemate\.staffSpeakerLabelColor[\s\S]*typemate\.respondentSpeakerLabelColor/u,
+  );
+  assert.match(vscodeSettingsSource, /SyncToProfiles\(\)[\s\S]*?CancelScheduledSync\(\)/u);
+  assert.match(nameDialogSource, /HotIf \(\*\) => this\.IsDialogHotkeyScope\(hwnd\)/u);
+  assert.match(
+    jobsSource,
+    /durationSeconds := this\.JobMediaDuration\(job\.id\)[\s\S]*?ProbeMediaDuration\(job, ready\.ffmpegPath\)/u,
+  );
+  assert.match(jobsSource, /IniWrite\(setup\.topic, this\.JobInfoPath\(jobId\), "Job", "topic"\)/u);
+  assert.doesNotMatch(jobsSource, /respondentCount|expectedSpeakerCount|ExpectedSpeakerCountFromParticipants/u);
+  assert.doesNotMatch(jobsSource, /WriteParticipantNames|ReadParticipantNames|ParticipantNamesPath|participantNames/u);
+  assert.match(
+    jobsSource,
+    /IniWrite\(setup\.HasOwnProp\("setupSkipped"\) && setup\.setupSkipped \? "1" : "0", this\.JobInfoPath\(jobId\), "Job",[\s\S]*?"setupSkipped"\)/u,
+  );
+  assert.match(jobsSource, /job\.HasOwnProp\("setupSkipped"\) && job\.setupSkipped/u);
+  assert.doesNotMatch(jobsSource, /static ShouldDiarizeSpeakers\(job\)/u);
+  assert.doesNotMatch(jobsSource, /static EnsurePreTranscriptionSpeakerMapping\(job\)/u);
+  assert.doesNotMatch(jobsSource, /static ContinueJobAfterSpeakerMap\(jobId/u);
+  assert.doesNotMatch(jobsSource, /case "waiting_speaker_map":/u);
+  assert.doesNotMatch(dashboardSource, /jobActionButton\('continueJobAfterSpeakerMap'/u);
+  assert.doesNotMatch(dashboardSource, /speaker-map-action/u);
+  assert.match(jobsSource, /if recovered[\s\S]*?ScheduleTranscriptionRetry\(750\)/u);
+  assert.match(jobsSource, /job\.status = "waiting_speaker_map"[\s\S]*?SetJobStatus\(job\.id,\s*"queued"/u);
+  assert.match(jobsSource, /memoryPrompt := this\.TranscriptionPrompt\(job\)/u);
+  assert.match(jobsSource, /IniWrite\(memoryPrompt, this\.JobInfoPath\(job\.id\), "Job", "transcriptionPrompt"\)/u);
+  assert.match(jobsSource, /"__MEMORY_PROMPT__", memoryPrompt/u);
+  assert.doesNotMatch(jobsSource, /"__MEMORY_PROMPT__",\s*TranscriptionMemory\.Prompt\(\)/u);
+  assert.match(jobsSource, /static ProgressPhaseLabel\(phase,\s*status := ""\)/u);
+  assert.doesNotMatch(jobsSource, /static IsSpeakerDiarizationRunning\(job/u);
+  assert.match(jobsSource, /case "prepare_video":[\s\S]*?return "Подготовка видео"/u);
+  assert.doesNotMatch(jobsSource, /Видео для VLC готово/u);
+  assert.match(jobsSource, /case "enhance_extract":[\s\S]*?return "Подготовка звука"/u);
+  assert.match(jobsSource, /case "enhance_deepfilter":[\s\S]*?return "Очистка звука нейросетью"/u);
+  assert.match(jobsSource, /case "enhance_normalize":[\s\S]*?return "Программная очистка звука"/u);
+  assert.match(jobsSource, /case "enhance_audio":[\s\S]*?return "Очистка звука"/u);
+  assert.match(jobsSource, /case "enhance_playback":[\s\S]*?return "Обновление видео"/u);
+  assert.match(jobsSource, /case "transcription":[\s\S]*?return "Расшифровка"/u);
+  assert.match(jobsSource, /case "queued":[\s\S]*?return "Ждет запуска"/u);
+  assert.match(jobsSource, /static FormatProgressLabel\(label,\s*percent := -1,\s*fallbackText := ""\)/u);
+  assert.match(jobsSource, /IsJobPolishRunning\(job\)[\s\S]*?phase: "polish_text"/u);
+  assert.match(jobsSource, /mode: transcriptPolished \? "complete" : "idle"/u);
+  assert.doesNotMatch(jobsSource, /Ждёт ИИ-проверки/u);
+  assert.doesNotMatch(jobsSource, /Улучшение текста: 100%/u);
+  assert.doesNotMatch(jobsSource, /Улучшение текста: 92%/u);
+  assert.match(jobsSource, /"progressPhase":"'\s*this\.JsonEscape\(summary\.progressPhase\)/u);
+  assert.match(dashboardSource, /runningSummary\.progressText != ""[\s\S]*?\? runningSummary\.progressText/u);
+  assert.match(jobsSource, /progressPhase:\s*""/u);
+  assert.match(dashboardSource, /static SummaryField\(summary, propertyName, defaultValue := ""\)/u);
+  assert.match(dashboardSource, /SummaryField\(summary, "progressPhase"\)/u);
+  assert.doesNotMatch(dashboardSource, /state " - " .*progressPercent/u);
+  assert.match(jobsSource, /'-progress', \$prepareProgress, '-nostats'/u);
+  assert.match(jobsSource, /'-progress', \$enhanceProgress, '-nostats'/u);
+  assert.match(jobsSource, /'-progress', \$playbackProgress, '-nostats'/u);
+  assert.match(jobsSource, /'enhance_extract'/u);
+  assert.match(jobsSource, /'enhance_deepfilter'/u);
+  assert.match(jobsSource, /'enhance_normalize'/u);
+  assert.match(jobsSource, /'prepare_video'/u);
+  assert.match(jobsSource, /function Invoke-ToolWithSmoothProgress\(/u);
+  assert.match(
+    jobsSource,
+    /function Invoke-Tool\([\s\S]*?if \(\$null -eq \$process\.ExitCode\)[\s\S]*?return 0[\s\S]*?return \$process\.ExitCode/u,
+  );
+  assert.match(
+    jobsSource,
+    /if \(\(\$null -ne \$exitCode\) -and \(\$exitCode -ne 0\)\)[\s\S]*?ffmpeg failed for chunk/u,
+  );
+  assert.match(jobsSource, /function Get-SmoothProgressEstimate\(/u);
+  assert.match(jobsSource, /\$lastPercent = \$RangeStart - 1/u);
+  assert.match(jobsSource, /function Get-SmoothProgressRunCap\(/u);
+  assert.match(
+    jobsSource,
+    /Invoke-ToolWithSmoothProgress[\s\S]*?'enhance_deepfilter'[\s\S]*?Get-SmoothProgressEstimate \$durationSeconds 0\.45 45 600/u,
+  );
+  assert.match(jobsSource, /Write-ProgressState \$RangeEnd \$Message \$Phase/u);
+  assert.match(jobsSource, /transcriptionProgressCap = 99/u);
+  assert.match(jobsSource, /\$script:TranscriptionProgressFloor = 0/u);
+  assert.match(
+    jobsSource,
+    /if \(\$Phase -eq 'transcription' -and \$Percent -ge 0\)[\s\S]*?\$script:TranscriptionProgressFloor = \$Percent/u,
+  );
+  assert.match(jobsSource, /function Map-ProgressRange\(/u);
+  assert.match(jobsSource, /function Write-ScopedProgress\(/u);
+  assert.match(jobsSource, /Invoke-ToolWithFfmpegProgress[\s\S]*?\[int\]\$RangeStart = 0, \[int\]\$RangeEnd = 100/u);
+  assert.match(jobsSource, /function Prepare-EnhancedAudio\(\)/u);
+  assert.match(jobsSource, /function Prepare-PlaybackBaseMedia\(\)/u);
+  assert.match(jobsSource, /Invoke-ToolWithSmoothProgress[\s\S]*?'enhance_extract'[\s\S]*?0 100/u);
+  assert.match(jobsSource, /Invoke-SonaAudio\([\s\S]*?\[int\]\$ProgressStart = -1/u);
+  assert.match(jobsSource, /static RemoveSonaMarkers\(text\)/u);
+  assert.match(jobsSource, /\\\[_T\(\?!\[A-Za-z0-9_\]\)/);
+  assert.match(jobsSource, /function Clean-SonaText[\s\S]*?\\\[_T\(\?!\[A-Za-z0-9_\]\)/);
+  assert.match(jobsSource, /static CleanSonaText\([\s\S]*?this\.RemoveSonaMarkers\(text\)/u);
+  assert.match(jobsSource, /ImportSonaOutput[\s\S]*?polishContext := this\.TranscriptPolishContext\(job\)[\s\S]*?CleanSonaText\(match\[3\],\s*polishContext\)/u);
+  assert.match(jobsSource, /static TranscriptPolishContext\(job := ""\)/u);
+  assert.match(jobsSource, /TranscriptAutocorrectRulesForTopic\(topic\)/u);
+  assert.match(jobsSource, /static TranscriptionPromptCorrections\(job := ""\)/u);
+  assert.match(jobsSource, /static PolishSrtBlock\(/u);
+  assert.match(jobsSource, /Local autocorrect\/fillers\/style already ran in ImportSonaOutput/u);
+  assert.doesNotMatch(jobsSource, /Cue-block X\/X while applying local rules/u);
+  assert.doesNotMatch(
+    jobsSource,
+    /PolishSrtContent\([\s\S]*?WritePolishSentenceProgress\(job,\s*blockIndex/u,
+  );
+  assert.match(jobsSource, /One continuous bar: Sage sentence X\/X only/u);
+  assert.match(jobsSource, /static StartMediaPreparation\(job,\s*ready,\s*durationSeconds\)/u);
+  assert.match(jobsSource, /static CheckMediaPreparation\(\*\)/u);
+  assert.doesNotMatch(jobsSource, /CheckMediaPreparation[\s\S]*?SwitchJobToEnhancedPlayback/u);
+  assert.match(jobsSource, /static FinalizePipelinePlayback\(jobOrId\)/u);
+  assert.match(jobsSource, /if !finalized \|\| AppController\.NeedsPipelineVlcSwitch\(job\)/u);
+  assert.match(jobsSource, /static ExportPreparedPlaybackToDesktop\(job\)/u);
+  assert.match(jobsSource, /static ExportEnhancedPlaybackToDesktop\(job\)/u);
+  assert.match(jobsSource, /static DesktopPreparedPlaybackPath\(job\)/u);
+  assert.match(jobsSource, /static DesktopEnhancedPath\(job\)/u);
+  assert.match(jobsSource, /static CopyPipelinePlaybackToDesktop\(job,/u);
+  assert.match(jobsSource, /desktopPreparedPlaybackPath/u);
+  assert.match(jobsSource, /MediaFolderWatcher\.IgnoreExistingPath\(destPath\)/u);
+  assert.match(jobsSource, /static PreferredVlcEnhancedPlaybackPath\(job\)/u);
+  assert.match(jobsSource, /static VlcEnhancedPlaybackPath\(job\)/u);
+  assert.match(jobsSource, /VlcController\.WaitForMediaFileReady\(playbackPath\)/u);
+  assert.match(jobsSource, /static RemoveGeneratedExternalSubtitleSidecars\(job/u);
+  {
+    const finalizeStart = jobsSource.indexOf("static FinalizePipelinePlayback(jobOrId)");
+    const finalizeEnd = jobsSource.indexOf("static ExportJobToDesktop(", finalizeStart);
+    assert.ok(finalizeStart >= 0 && finalizeEnd > finalizeStart);
+    const finalizeBody = jobsSource.slice(finalizeStart, finalizeEnd);
+    assert.match(
+      finalizeBody,
+      /SyncSubtitleSidecars\(job,\s*subtitlePath\)[\s\S]*?RemoveGeneratedSourceSubtitleSidecar\(job,\s*subtitlePath\)/u,
+    );
+    assert.doesNotMatch(finalizeBody, /RemoveGeneratedExternalSubtitleSidecars\(/u);
+    assert.doesNotMatch(finalizeBody, /Export\w+ToDesktop\(|TypeMateNotificationShow\(/u);
+    assert.match(jobsSource, /if imported(?:\s*\{)?\s+this\.NotifyCompletedTranscription\(job\)/u);
+    const notifyStart = jobsSource.indexOf("static NotifyCompletedTranscription(job)");
+    const notifyEnd = jobsSource.indexOf("static PolishPendingTranscriptsAfterSageReady(", notifyStart);
+    assert.ok(notifyStart >= 0 && notifyEnd > notifyStart);
+    assert.doesNotMatch(jobsSource.slice(notifyStart, notifyEnd), /Export|FileCopy|A_Desktop/u);
+    assert.match(jobsSource, /static ExportJobToDesktop[\s\S]*?SyncSubtitleSidecarForMedia\(job, mediaPath, subtitlePath, true\)/u);
+  }
+  assert.match(
+    jobsSource,
+    /static SubtitleSyncMediaPaths\(job\)[\s\S]*?IsPathUnderDir\(jobDirKey, mediaPath\)/u,
+  );
+  assert.match(jobsSource, /static IsPathUnderDir\(dirKey, path\)/u);
+  assert.match(jobsSource, /static RecoverPipelinePlaybackFinalization\(\)/u);
+  assert.match(jobsSource, /static NeedsPipelinePlaybackFinalize\(job\)/u);
+  assert.match(jobsSource, /job\.sourcePath/u);
+  assert.match(jobsSource, /static MediaPreparationComplete\(job\)/u);
+  assert.match(jobsSource, /static MediaPreparationNeedsVideoConversion\(job\)/u);
+  assert.match(jobsSource, /static MediaPreparationStartMessage\(job\)/u);
+  assert.match(jobsSource, /this\.MediaPreparationStartMessage\(job\)/u);
+  assert.match(jobsSource, /this\.MediaPreparationDoneMessage\(job\)/u);
+  assert.match(jobsSource, /\$mediaIsVideo = __MEDIA_IS_VIDEO__/u);
+  assert.match(jobsSource, /if \(\$mediaIsVideo -and -not \$mediaNeedsPlaybackConversion\)/u);
+  assert.match(jobsSource, /Видео и звук:/u);
+  assert.match(jobsSource, /Очищаю звук:/u);
+  assert.match(jobsSource, /static MediaPrepareScriptPath\(job\)/u);
+  assert.match(jobsSource, /static MediaPrepareDonePath\(job\)/u);
+  assert.match(jobsSource, /\$prepareOnly = __PREPARE_ONLY__/u);
+  assert.match(jobsSource, /\$skipPreparation = __SKIP_PREPARATION__/u);
+  assert.match(jobsSource, /function Select-TranscriptionMedia\(\)/u);
+  assert.match(
+    jobsSource,
+    /\$transcriptionMedia = if \(\$skipPreparation\) \{ Select-TranscriptionMedia \} else \{ Prepare-EnhancedMedia \}/u,
+  );
+  assert.match(jobsSource, /"__MEDIA_PREPARE_DONE_PATH__", this\.MediaPrepareDonePath\(job\)/u);
+  assert.match(jobsSource, /"__PREPARED_PLAYBACK_PATH__", this\.PreparedPlaybackVideoPath\(job\)/u);
+  assert.match(jobsSource, /"__ENHANCED_AUDIO_PATH__", this\.EnhancedAudioPath\(job\)/u);
+  assert.match(jobsSource, /static EnhancedOutputBaseName\(job\)/u);
+  assert.match(jobsSource, /static PreparedPlaybackVideoPath\(job\)/u);
+  assert.match(jobsSource, /baseName "\.mp4"/u);
+  assert.match(jobsSource, /baseName "_enhanced\.m4a"/u);
+  assert.match(jobsSource, /baseName "_enhanced\.mp4"/u);
+  assert.match(jobsSource, /static IsVideoPath\(path\)/u);
+  assert.match(jobsSource, /static EnhancedOutputReady\(job,\s*path,\s*phase\)/u);
+  assert.match(jobsSource, /FileGetSize\(path\) <= 1024/u);
+  assert.match(jobsSource, /progress\.phase = phase && progress\.percent < 100/u);
+  assert.match(jobsSource, /static BestReadyPlaybackPath\(job\)/u);
+  assert.match(jobsSource, /Prepare-PlaybackBaseMedia/u);
+  assert.doesNotMatch(jobsSource, /audio\.enhanced\.m4a|playback\.enhanced\.mp4/u);
+  assert.doesNotMatch(jobsSource, /static LearnActiveManualTranscriptStyle\(\)/u);
+  assert.doesNotMatch(jobsSource, /TranscriptLearnedCorrectionEntries\(/u);
+  assert.match(dashboardSource, /openJobTranscriptionPrompt/u);
+  assert.match(
+    dashboardSource,
+    /case "openJobTranscriptionPrompt":[\s\S]*?JobManager\.OpenJobTranscriptionPrompt\(arg\)/u,
+  );
+  assert.doesNotMatch(dashboardSource, /learnManualTranscriptStyle/u);
+  assert.match(dashboardSource, /JobListHtml\(\)[\s\S]*?SettingsCollapsibleGroupOpen\("Правила автосубтитров", false/u);
+  assert.doesNotMatch(dashboardSource, /settings-section-title'>Записи</u);
+  assert.match(appControllerSource, /static IsVlcUserFocusProtected\(\)/u);
+  assert.match(appControllerSource, /static IsVlcForeground\(\)/u);
+  assert.match(appControllerSource, /static MarkVlcUserFocusGrace\(durationMs := 8000\)/u);
+  assert.doesNotMatch(
+    appControllerSource,
+    /static SyncWorkspaceState\(\) \{[\s\S]*?this\.MinimizeVlcIfLinkedEditorMinimized\(\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static SyncWorkspaceState\(\) \{[\s\S]*?this\.MinimizeVlcForEditorFocusLoss\(\)/u,
+  );
+  {
+    const syncStart = appControllerSource.indexOf("static SyncWorkspaceState()");
+    const syncEnd = appControllerSource.indexOf("static IsVlcForeground()", syncStart);
+    assert.ok(syncStart >= 0 && syncEnd > syncStart);
+    const syncBody = appControllerSource.slice(syncStart, syncEnd);
+    assert.doesNotMatch(syncBody, /IsVlcUserFocusProtected/u);
+    assert.match(syncBody, /RestoreVlcParkedForEditorFocus\(\)/u);
+    assert.match(syncBody, /ShouldKeepCompanionVlcForForeground/u);
+    assert.match(syncBody, /MinimizeVlcForEditorFocusLoss\(\)/u);
+  }
+  assert.match(appControllerSource, /static MinimizeVlcForEditorFocusLoss\(\)/u);
+  assert.match(appControllerSource, /static MinimizeVlcCompanionWindow\(\)/u);
+  assert.match(appControllerSource, /static RestoreVlcParkedForEditorFocus\(/u);
+  assert.match(appControllerSource, /static ShouldKeepCompanionVlcForForeground\(/u);
+  assert.match(appControllerSource, /static IsTypeMateOwnedWindow\(/u);
+  assert.match(appControllerSource, /static IsTransientSystemWindow\(/u);
+  assert.match(appControllerSource, /static vlcParkedForEditorFocus := false/u);
+  assert.match(
+    appControllerSource,
+    /static MinimizeVlcCompanionWindow\(\)[\s\S]*?vlcParkedForEditorFocus := true[\s\S]*?VlcController\.MinimizeFocusLayout\(vlcHwnd\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static _OnVscodeInactive\([\s\S]*?MinimizeVlcForEditorFocusLoss\(\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static _OnVscodeActive\([\s\S]*?RestoreVlcParkedForEditorFocus\(\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static _OnVlcExistAndShow\([\s\S]*?!this\.IsVlcForeground\(\) && \(this\.vlcParkedForEditorFocus \|\| this\.IsUserMinimizedVlc\(mainHwnd\)\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static RestoreVlcParkedForEditorFocus\([\s\S]*?if this\.IsUserMinimizedVlc\(vlcHwnd\)\s+return false/u,
+  );
+  assert.match(appControllerSource, /static FinalizePipelineVlcPlayback\(job\)/u);
+  assert.match(appControllerSource, /static SchedulePipelineVlcPlaybackFinalize\(jobId\)/u);
+  assert.match(appControllerSource, /static NeedsPipelineVlcSwitch\(job\)/u);
+  assert.match(appSource, /AppLaunch\.ConfigureFromArguments\(\)/u);
+  assert.match(
+    appSource,
+    /AppBootstrap\.InitApplication\(\)[\s\S]*?AppBootstrap\.OpenDashboardIfNeeded\(\)[\s\S]*?AppBootstrap\.InitHotstrings\(\)/u,
+  );
+  assert.match(appSource, /AppBootstrap\.CompleteStartupActions\(\)/u);
+  assert.equal((appSource.match(/AppBootstrap\.InitApplication\(\)/g) || []).length, 1);
+  assert.match(appControllerSource, /static initialized := false/u);
+  assert.match(appControllerSource, /if this\.initialized\s+return/u);
+  const appLaunchSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_launch.ahk"), "utf8");
+  assert.match(appLaunchSource, /OpenDashboardIfNeeded[\s\S]*?Dashboard\.OpenOnStartup/u);
+  assert.match(appLaunchSource, /InitHotstrings[\s\S]*?HotstringGuard\.Init/u);
+  assert.match(appLaunchSource, /SignalExistingInstance\(0,\s*"transcribe",\s*this\.transcribePath\)/u);
+  assert.match(appLaunchSource, /SignalExistingInstance\(0,\s*"media",\s*this\.mediaPath,\s*"",\s*this\.mediaStartSecond\)/u);
+  assert.match(appLaunchSource, /ScheduleMediaLaunch\(mediaPath/u);
+  assert.match(appLaunchSource, /ScheduleTranscribeLaunch\(mediaPath/u);
+  assert.match(
+    appLaunchSource,
+    /CompleteStartupActions\(\)[\s\S]*?if !AppLaunch\.openDashboardOnStart[\s\S]*?Dashboard\.Preload/u,
+  );
+  const completeStartupStart = appLaunchSource.indexOf("static CompleteStartupActions()");
+  const completeStartupEnd = appLaunchSource.indexOf("static ScheduleDashboardOpen", completeStartupStart);
+  assert.ok(completeStartupStart >= 0 && completeStartupEnd > completeStartupStart);
+  assert.doesNotMatch(appLaunchSource.slice(completeStartupStart, completeStartupEnd), /Dashboard\.Open\(\)/u);
+  assert.doesNotMatch(
+    appControllerSource,
+    /PlaybackChoiceDialog|PromptForEnhancedPlaybackChoice|PrepareVlcForPlaybackChoice|HandleEnhancedPlaybackChoice/u,
+  );
+  const playbackChoiceStart = appControllerSource.indexOf("    static OpenVlcPlaybackChoice");
+  const playbackChoiceEnd = appControllerSource.indexOf("    static LaunchVlcMedia", playbackChoiceStart);
+  const playbackChoice = appControllerSource.slice(playbackChoiceStart, playbackChoiceEnd);
+  assert.ok(playbackChoiceStart >= 0 && playbackChoiceEnd > playbackChoiceStart);
+  assert.match(
+    appControllerSource,
+    /static HandleMediaLaunch\(mediaPath, startSecond := -1, \*\)[\s\S]*?if this\.OpenVlcPlaybackChoice\(mediaPath, "", false, false, startSecond\)\s*return true/u,
+  );
+  assert.match(
+    playbackChoice,
+    /static OpenVlcPlaybackChoice\(mediaPath, subtitlePath := "", preserveCurrentState := false, openPaused := false, requestedSecond := -1\)/u,
+  );
+  assert.match(
+    playbackChoice,
+    /preserveCurrentState[\s\S]*?CurrentVlcSecondFromStatus\(previousSession\.status\)[\s\S]*?liveStartSecond := currentSecond[\s\S]*?startSecond := liveStartSecond >= 0/u,
+  );
+  assert.doesNotMatch(appControllerSource, /vlcLaunchMediaCheckCallback/u);
+  assert.doesNotMatch(appControllerSource, /static TryPromptForEnhancedPlaybackFromVlcLaunch\(hwnd := 0/u);
+  assert.doesNotMatch(appControllerSource, /static ScheduleVlcLaunchMediaCheck\(hwnd := 0\)/u);
+  assert.doesNotMatch(appControllerSource, /static StopInterceptedVlcLaunch\(currentMedia\)/u);
+  assert.doesNotMatch(appControllerSource, /static TrySwitchToEnhancedPlayback\(currentMedia\)/u);
+  assert.match(appControllerSource, /static RememberCurrentVlcPlaybackPosition\(force := false\)/u);
+  assert.match(appControllerSource, /static FlushVlcPlaybackPosition\(\*\)/u);
+  assert.match(appControllerSource, /vlcPlaybackPositionTickMs := 2000/u);
+  assert.match(appControllerSource, /SetTimer\(this\.vlcPlaybackTickCallback,\s*this\.vlcPlaybackPositionTickMs\)/u);
+  assert.match(appControllerSource, /SetTimer\(\(\) => AppController\.TickVlcPlaybackPosition\(\), -400\)/u);
+  assert.doesNotMatch(appControllerSource, /SetTimer\(this\.vlcPlaybackTickCallback,\s*-\d+\)/u);
+  assert.match(appControllerSource, /JobManager\.SetJobVlcPlaybackPosition\(job\.id,\s*seconds,\s*mediaPath\)/u);
+  assert.match(appControllerSource, /static NormalizePlaybackSecond\(seconds\)/u);
+  assert.match(appControllerSource, /static IsTransientStartupPlaybackSecond\(seconds\)/u);
+  assert.match(appControllerSource, /static IsPlaybackCheckpointRegression\(newSeconds, existingSeconds\)/u);
+  assert.match(appControllerSource, /static ObserveStableStartupPlaybackHold\(sessionKey, seconds\)/u);
+  assert.match(
+    appControllerSource,
+    /PickNewestPlaybackSecond\(candidates\)[\s\S]*?meaningful\.Length \? meaningful : all/u,
+  );
+  assert.match(
+    appControllerSource,
+    /IsPlaybackCheckpointRegression\(seconds, existingSecond\)[\s\S]*?ObserveStableStartupPlaybackHold/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static LaunchVlcMedia\(mediaPath,\s*startSecond := -1,\s*subtitlePath := "",\s*startPaused := false\)/u,
+  );
+  assert.match(appControllerSource, /Run\(command\)/u);
+  assert.match(appControllerSource, /--start-time=/u);
+  assert.match(
+    playbackChoice,
+    /previousSession := VlcController\.GetCurrentSessionSnapshot\(\)[\s\S]*?IsExactVlcSessionSample\(previousMedia, previousSession\.status\)[\s\S]*?RememberVlcPlaybackPosition\(previousMedia, true, previousSession\.status\)[\s\S]*?startSecond := liveStartSecond >= 0[\s\S]*?this\.ResolvePlaybackStartSecond\(targetMedia\)/u,
+  );
+  assert.match(
+    playbackChoice,
+    /vlcSessionAdoptionToken \+= 1[\s\S]*?LaunchVlcMedia\(mediaPath, startSecond, subtitlePath, startPaused\)[\s\S]*?ScheduleVlcMediaSessionAdoption\(mediaPath, "", previousPlaylistId\)[\s\S]*?return true/u,
+  );
+  assert.equal((playbackChoice.match(/LaunchVlcMedia\(/gu) || []).length, 1);
+  assert.doesNotMatch(
+    playbackChoice,
+    /VlcController\.OpenMedia|isLaunchRequest|mediaOpened|openGeneration|vlcMediaSwitchToken|catch as err/u,
+  );
+  assert.doesNotMatch(appControllerSource, /vlcLaunchSeekToken|ScheduleVlcLaunchSeek|TrySeekLaunchedVlcMedia/u);
+  assert.doesNotMatch(appControllerSource, /deadline := A_TickCount \+ 10000/u);
+  assert.match(appControllerSource, /static LaunchArgumentMediaPath\(arg, forTelegram := false\)[\s\S]*?AppUtil\.IsMediaFile\(arg\)/u);
+  assert.match(appControllerSource, /JobManager\.VlcEnhancedPlaybackPath\(job\)/u);
+  assert.match(
+    appControllerSource,
+    /static RestoreEnhancedPlaybackPosition\(job, currentMedia, targetSecond, shouldResume := true\)/u,
+  );
+  assert.match(appControllerSource, /static BeginVlcMediaSwitchGrace\(durationMs := 5000\)/u);
+  assert.match(appControllerSource, /vlcMediaSwitchSuppressRememberUntil/u);
+  assert.match(appControllerSource, /static IsVlcMediaSwitchGraceActive\(\)/u);
+  assert.match(appControllerSource, /static RestoreVlcSessionPositionIfNeeded\(\*\)/u);
+  assert.match(appControllerSource, /static ScheduleLinkedTimelineRestore\(currentMedia := "",\s*status := ""\)/u);
+  assert.match(
+    appControllerSource,
+    /static TryRestoreLinkedTimeline\(token, mediaPath, expectedPlaylistId, baselineSecond,\s*\r?\n\s*baselineState, scheduledTick, \*\)/u,
+  );
+  assert.doesNotMatch(
+    appControllerSource,
+    /if \(currentSecond > targetSecond \+ this\.vlcPlaybackPositionRestoreDriftSeconds\)[\s\S]{0,300}?RememberVlcPlaybackPosition/u,
+  );
+  assert.doesNotMatch(appControllerSource, /static ApplyVlcSeekOnce\(/u);
+  assert.match(
+    appControllerSource,
+    /Abs\(currentSecond - targetSecond\) <= this\.vlcPlaybackPositionRestoreDriftSeconds/u,
+  );
+  assert.match(appControllerSource, /static TrackVlcMediaSessionChange\(currentMedia,\s*status := "", showWindow := true\)/u);
+  assert.match(
+    appControllerSource,
+    /if this\.IsVlcMediaSwitchGraceActive\(\)[\s\S]*?return false[\s\S]*?VlcController\.CancelScheduledSeek\(\)/u,
+  );
+  assert.doesNotMatch(appControllerSource, /static BackupVlcSwitchTimecode\(seconds\)/u);
+  assert.doesNotMatch(appControllerSource, /ApplyVlcSwitchSeekFallback|ScheduleVlcSwitchSeekFallback/u);
+  assert.match(appControllerSource, /static JobAlreadyOnEnhancedPlayback\(job, currentMedia\)/u);
+  assert.match(appControllerSource, /static BeginVlcMediaSwitchLock\(jobId, durationMs := 15000\)/u);
+  assert.match(appControllerSource, /static IsVlcMediaSwitchLocked\(jobId := ""\)/u);
+  assert.match(appControllerSource, /vlcLastSwitchTimecode/u);
+  assert.match(appControllerSource, /vlcLastObservedMediaSessionKey/u);
+  assert.match(
+    appControllerSource,
+    /static ScheduleVlcMediaSessionAdoption\(mediaPath, expectedPlaylistId := "", previousPlaylistId := "",\s*startupSecond := -1\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static TryAdoptVlcMediaSession\(token, mediaPath, expectedPlaylistId := "", previousPlaylistId := "",\s*startupSecond := -1, \*\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /TryAdoptVlcMediaSession[\s\S]*?if \(currentMedia\.playlistId = ""\)[\s\S]*?ManagedVlcMediaSessionKey\(currentMedia\)/u,
+  );
+  assert.doesNotMatch(appControllerSource, /if \(currentSecond >= 3\) \{[\s\S]*?MarkManagedVlcMediaPrepared/u);
+  assert.doesNotMatch(
+    appControllerSource,
+    /vlcLastSeekGuardKey|static ApplyVlcSeekOnce\(|vlcLaunchSeekToken|ScheduleVlcLaunchSeek|TrySeekLaunchedVlcMedia/u,
+  );
+  assert.match(appControllerSource, /static ShouldRestoreVlcPlaybackSecond\(seconds\)/u);
+  assert.match(appControllerSource, /static IsValidVlcPlaybackSecond\(seconds\)/u);
+  assert.match(
+    appControllerSource,
+    /static ShouldRestoreVlcPlaybackSecond\(seconds\) \{\s*return this\.IsValidVlcPlaybackSecond\(seconds\)/u,
+  );
+  assert.match(appControllerSource, /static ManagedVlcMediaIdentityKey\(currentMedia\)/u);
+  assert.match(appControllerSource, /static ManagedVlcMediaSessionKey\(currentMedia\)/u);
+  assert.match(appControllerSource, /vlcPreparedMediaIdentityKey/u);
+  assert.doesNotMatch(appControllerSource, /vlcStartedFromFileHandledBasename|vlcPreparedMediaSessionKey/u);
+  assert.match(appControllerSource, /static IsManagedVlcMediaPrepared\(currentMedia\)/u);
+  assert.match(appControllerSource, /static JobHasVlcSubtitle\(job\)/u);
+  assert.match(appControllerSource, /JobManager\.SubtitlePathForJob\(job\) != ""/u);
+  assert.match(appControllerSource, /static MarkManagedVlcMediaPrepared\(currentMedia\)/u);
+  assert.match(appControllerSource, /JobManager\.DesktopPreparedPlaybackPath\(job\)/u);
+  assert.match(appControllerSource, /JobManager\.DesktopEnhancedPath\(job\)/u);
+  assert.match(
+    appControllerSource,
+    /static JobMatchesVlcMedia\(job, currentMedia\)[\s\S]*?return currentMedia\.path != ""[\s\S]*?JobPathMatchesVlcMedia[\s\S]*?IsUniqueVlcMediaPathMatch/u,
+  );
+  assert.doesNotMatch(appControllerSource, /static IsUniqueVlcMediaNameMatch\(/u);
+  assert.match(appControllerSource, /if \(matched\.Count > 1\)\s*return false/u);
+  assert.match(appControllerSource, /static IsUniqueVlcMediaPathMatch\(job, currentMedia, matchKind := "all"\)/u);
+  assert.match(appControllerSource, /static UniqueJobForVlcMedia\(currentMedia, requireSubtitle := false\)/u);
+  assert.match(appControllerSource, /static JobsForVlcMedia\(currentMedia\)/u);
+  assert.match(
+    appControllerSource,
+    /if \(matches\.Length != 1\)\s*return ""[\s\S]*?return requireSubtitle && !this\.JobHasVlcSubtitle\(matchedJob\)/u,
+  );
+  const uniqueJobBlock =
+    appControllerSource.match(
+      /static UniqueJobForVlcMedia\(currentMedia, requireSubtitle := false\)[\s\S]*?\n    \}/u,
+    )?.[0] ?? "";
+  assert.doesNotMatch(uniqueJobBlock, /if !isMatch \|\| \(requireSubtitle/u);
+  assert.match(
+    appControllerSource,
+    /static PlaybackPositionJobForVlcMedia[\s\S]*?return this\.UniqueJobForVlcMedia\(currentMedia\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static SubtitleJobForVlcMedia[\s\S]*?return this\.UniqueJobForVlcMedia\(currentMedia, true\)/u,
+  );
+  assert.doesNotMatch(appControllerSource, /static VlcMediaLooksGenerated\(/u);
+  assert.match(
+    appControllerSource,
+    /static JobPathMatchesVlcMedia[\s\S]*?EnhancedPlaybackVideoPath[\s\S]*?VlcEnhancedPlaybackPath/u,
+  );
+  assert.match(appControllerSource, /"-vlc-video"[\s\S]*?"_enhanced"/u);
+  assert.match(jobsSource, /static JobVlcPlaybackPosition\(jobOrId\)/u);
+  assert.match(jobsSource, /static SetJobVlcPlaybackPosition\(jobId,\s*seconds,\s*mediaPath := ""\)/u);
+  assert.match(jobsSource, /static SetJobVlcPlaybackPosition[\s\S]*?Round\(seconds \+ 0, 3\)/u);
+  assert.match(jobsSource, /vlcLastPlaybackSecond/u);
+  assert.ok((jobsSource.match(/"desktopPreparedPlaybackPath"/g) || []).length >= 2);
+  assert.ok((jobsSource.match(/"desktopEnhancedPath"/g) || []).length >= 2);
+  assert.ok((jobsSource.match(/"vlcLastPlaybackPath"/g) || []).length >= 2);
+  assert.ok((jobsSource.match(/"subtitleRevision"/g) || []).length >= 2);
+  assert.match(jobsSource, /SubtitleFileRevision\(subtitlePath\)/u);
+  assert.doesNotMatch(appControllerSource, /progressChanged/u);
+  assert.match(appControllerSource, /ext = "mp4" \|\| ext = "m4a"/u);
+  assert.doesNotMatch(appControllerSource, /ext = "mp4" \|\| ext = "m4a" \|\| changeName = "progress\.json"/u);
+  assert.match(appControllerSource, /static ResolveSharedPlaybackSecond\(currentMedia := "", job := ""\)/u);
+  assert.match(
+    appControllerSource,
+    /static RememberSharedPlaybackPosition\(sharedKey, seconds, mediaPath := "", force := false\)/u,
+  );
+  assert.match(appControllerSource, /static RunDebouncedSubtitleRefresh\(token, \*\)/u);
+  assert.match(appControllerSource, /static IsTypingWithLinkedVlc\(\)/u);
+  assert.match(appControllerSource, /static FlushObservedVlcPlaybackOnSwitch\(\)/u);
+  assert.match(
+    appControllerSource,
+    /static FlushObservedVlcPlaybackOnSwitch[\s\S]*?IsValidVlcPlaybackSecond\(this\.vlcLastObservedSecond\)/u,
+  );
+  assert.match(appControllerSource, /static PollVlcMediaSession\(\*\)/u);
+  assert.match(appControllerSource, /static SampleVlcPlaybackWhileTyping\(currentMedia,\s*status := ""\)/u);
+  assert.match(vlcControllerSource, /static GetCurrentSessionSnapshot\(allowDuringCooldown := false\)/u);
+  assert.match(appControllerSource, /snapshot := VlcController\.GetCurrentSessionSnapshot\(\)/u);
+  assert.match(appControllerSource, /RememberVlcPlaybackPosition\(currentMedia,\s*false,\s*snapshot\.status\)/u);
+  assert.match(
+    appControllerSource,
+    /if this\.IsTypingWithLinkedVlc\(\)[\s\S]*?return this\.SampleVlcPlaybackWhileTyping\(currentMedia,\s*snapshot\.status\)/u,
+  );
+  assert.match(appControllerSource, /RememberSharedPlaybackPosition\(sharedKey,\s*seconds,\s*mediaPath,\s*true\)/u);
+  assert.match(appControllerSource, /vlcLastObservedSecond/u);
+  assert.match(appControllerSource, /SetTimer\(\(\) => AppController\.EnsureActiveSubtitleLoaded\(\), -800\)/u);
+  assert.match(appControllerSource, /static IsTransientVlcHttpError\(err\)[\s\S]*?VLC HTTP недоступен/u);
+  assert.match(
+    appControllerSource,
+    /catch as err \{[\s\S]*?if this\.IsTransientVlcHttpError\(err\)[\s\S]*?return false[\s\S]*?this\.ReportSubtitleLoadError/u,
+  );
+  assert.match(appControllerSource, /static SwitchJobToEnhancedPlayback\(job,\s*requireCurrentMediaMatch := true\)/u);
+  assert.match(appControllerSource, /JobManager\.VlcEnhancedPlaybackPath\(job\)/u);
+  assert.match(
+    appControllerSource,
+    /static RestoreEnhancedPlaybackPosition\(job, currentMedia, targetSecond, shouldResume := true\)/u,
+  );
+  const switchJobToEnhancedBlock =
+    appControllerSource.match(/static SwitchJobToEnhancedPlayback\(job[\s\S]*?\n    \}/u)?.[0] ?? "";
+  assert.doesNotMatch(switchJobToEnhancedBlock, /JobManager\.EnhancedPlaybackPath\(job\)/u);
+  assert.match(switchJobToEnhancedBlock, /BeginVlcMediaSwitchLock\(job\.id,\s*20000\)/u);
+  assert.match(switchJobToEnhancedBlock, /VlcController\.FormatTimecode\(switchSecond\)/u);
+  assert.doesNotMatch(switchJobToEnhancedBlock, /A_Clipboard|PasteText|SendEvent/u);
+  assert.match(switchJobToEnhancedBlock, /VlcController\.WaitForMediaFileReady\(playbackPath\)/u);
+  assert.doesNotMatch(switchJobToEnhancedBlock, /ScheduleVlcSwitchSeekFallback/u);
+  assert.match(appControllerSource, /static ResolveVlcSwitchSecond\(job,\s*currentMedia := "",\s*status := ""\)/u);
+  assert.doesNotMatch(appControllerSource, /static EnsureVlcSwitchPosition\(/u);
+  assert.match(
+    appControllerSource,
+    /static ResolveVlcSwitchSecond[\s\S]*?JobMatchesVlcMedia\(job, liveMedia\)[\s\S]*?return liveSecond[\s\S]*?ResolveStoredPlaybackSecond[\s\S]*?PipelineAnchoredPlaybackSecond/u,
+  );
+  assert.doesNotMatch(appControllerSource, /static ResolveVlcSwitchSecond[\s\S]{0,1800}?bestSecond/u);
+  assert.match(appControllerSource, /static ResolveStoredPlaybackSecond\(job,\s*currentMedia := ""\)/u);
+  assert.match(appControllerSource, /static PickNewestPlaybackSecond\(candidates\)/u);
+  assert.doesNotMatch(appControllerSource, /candidate\.second >= 2|preferred\.Push\(candidate\)/u);
+  assert.match(appControllerSource, /StrCompare\(at, bestAt\) >= 0/u);
+  assert.match(appControllerSource, /static FlushLiveLinkedPlayback\(\*\)/u);
+  assert.doesNotMatch(appControllerSource, /savedSecond > 2 && seconds < savedSecond - 5/u);
+  assert.match(appControllerSource, /static LinkedMediaTimelineKey\(mediaPath\)/u);
+  assert.match(
+    appControllerSource,
+    /static LinkedMediaTimelineKey\(mediaPath\)[\s\S]*?pathKey := this\.PathKey\(mediaPath\)[\s\S]*?"path\|" pathKey/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static SetLinkedMediaPlaybackPosition\(timelineKey,\s*seconds,\s*mediaPath := ""\)/u,
+  );
+  assert.doesNotMatch(appControllerSource, /HandlePipelineProgressSound/u);
+  assert.match(appControllerSource, /static BeginPipelineTracking\(jobId\)/u);
+  assert.match(appControllerSource, /static CompletePipelineSession\(\*\)/u);
+  assert.match(appControllerSource, /static AnchorPipelineVlcPlayback\(jobId\)/u);
+  assert.match(
+    appControllerSource,
+    /static AnchorPipelineVlcPlayback[\s\S]*?if !this\.IsValidVlcPlaybackSecond\(second\)/u,
+  );
+  assert.match(appControllerSource, /static PipelineAnchoredPlaybackSecond\(job\)/u);
+  assert.match(appControllerSource, /static TickVlcPlaybackPosition\(\*\)/u);
+  assert.match(appControllerSource, /static SharedMediaTimelineKey\(mediaPath\)/u);
+  assert.match(
+    appControllerSource,
+    /static SharedMediaTimelineKey\(mediaPath\)[\s\S]*?pathKey := this\.PathKey\(mediaPath\)[\s\S]*?"path\|" pathKey/u,
+  );
+  assert.doesNotMatch(appControllerSource, /static SharedMediaTimelineKey\(mediaPath\)[\s\S]{0,500}?MediaNameKey/u);
+  assert.match(appControllerSource, /static JobLinkedPlaybackPaths\(job\)/u);
+  assert.match(appControllerSource, /vlcPlaybackTickCallback/u);
+  assert.match(vlcControllerSource, /SeekAbsolutePosition\(targetSeconds \/ length\)/u);
+  assert.match(vlcSetupSource, /"qt-continue", "0"/u);
+  assert.match(
+    appControllerSource,
+    /VlcController\.OpenMedia\(\s*playbackPath,\s*switchSecond,\s*true,\s*shouldResume,\s*sourcePrecondition,\s*switchGuard\s*\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /formattedStartSecond := VlcController\.FormatNumber\(startSecond\)[\s\S]*?command \.= " --start-time=" formattedStartSecond[\s\S]*?itemStartOption := " :start-time=" formattedStartSecond/u,
+  );
+  assert.doesNotMatch(playbackChoice, /if !this\.IsValidVlcPlaybackSecond\(startSecond\)|startSecond := -1/u);
+  assert.doesNotMatch(appControllerSource, /if \(resolvedSecond > startSecond\)/u);
+  assert.doesNotMatch(playbackChoice, /ApplyVlcSeekOnce|ScheduleSeekToSecond|SetTimer/u);
+  assert.match(
+    appControllerSource,
+    /static CurrentVlcSecondFromStatus[\s\S]*?NormalizePlaybackSecond\(VlcController\.PrecisePlaybackSecond\(status\)\)[\s\S]*?NormalizePlaybackSecond\(VlcController\.GetCurrentTime\(\)\)/u,
+  );
+  assert.doesNotMatch(appControllerSource, /JobManager\.BestReadyPlaybackPath\(job\)/u);
+  assert.match(vlcControllerSource, /static MediaInputMrl\(mediaPath\)/u);
+  assert.doesNotMatch(vlcControllerSource, /:start-time=/u);
+  assert.match(
+    vlcControllerSource,
+    /static OpenMedia\(mediaPath[\s\S]*?dispatchTimeline := this\.PlaybackPositionSnapshotAtTick\(sourcePrecondition\)[\s\S]*?option=" this\.UrlEncode\("start-time=" this\.FormatNumber\(startSeconds\)\)[\s\S]*?option=" this\.UrlEncode\("start-paused"\)[\s\S]*?BeginSubtitleFallbackTimelineTransaction\([\s\S]*?mediaPath/u,
+  );
+  assert.match(
+    vlcControllerSource,
+    /dispatchAccepted := this\.SendCommand\(command, 350, true\)[\s\S]*?WaitForExactMedia\([\s\S]*?timelineToken[\s\S]*?FinalizeOpenMediaTimelineTransaction\([\s\S]*?openedMedia\.playlistId/u,
+  );
+  assert.match(
+    vlcControllerSource,
+    /static FinalizeOpenMediaTimelineTransaction[\s\S]*?ScheduleSeekToSecond\([\s\S]*?expectedPlaylistId/u,
+  );
+  assert.match(
+    vlcControllerSource,
+    /static OpenMedia\(mediaPath[\s\S]*?openedMedia\.timelineUserOwned := finalizeResult\.userOwned[\s\S]*?openedMedia\.timeline := finalizeResult\.timeline[\s\S]*?return openedMedia/u,
+  );
+  assert.match(vlcControllerSource, /static WaitForMediaFileReady\(mediaPath, timeoutMs := 45000\)/u);
+  assert.match(vlcControllerSource, /static FormatTimecode\(seconds, includeStart := false\)/u);
+  assert.doesNotMatch(vlcControllerSource, /seekResumeAfterSuccess|seekRestorePlaybackState/u);
+  assert.match(appControllerSource, /return VlcController\.SetPlaybackState\(shouldResume, snapshot\.status\)/u);
+  assert.match(
+    vlcControllerSource,
+    /static OpenMedia\(mediaPath, startSeconds := -1, keepPausedUntilSeeked := false, resumeAfterSeek := false,\s*sourcePrecondition := "", operationGuard := ""\)/u,
+  );
+  assert.match(
+    vlcControllerSource,
+    /command := "in_play&input=" this\.UrlEncode\(this\.MediaInputMrl\(mediaPath\)\)[\s\S]*?this\.SendCommand\(command, 350, true\)/u,
+  );
+  assert.match(vlcControllerSource, /return "file:\/\/\/" normalized/u);
+  assert.match(
+    vlcControllerSource,
+    /static ScheduleSeekToSecond\(mediaPath, seconds, keepPausedUntilSeeked := false, resumeAfterSeek := false,\s*expectedPlaylistId := "", operationSession := "", expectedCurrentTimeline := "",\s*timelineToken := 0\)/u,
+  );
+  assert.match(
+    vlcControllerSource,
+    /static TryScheduledSeek\(token, mediaPath, targetSeconds, expectedPlaylistId, operationSession,\s*\r?\n\s*restorePlaybackState, resumeAfterSuccess, baselineSecond, baselineState,\s*\r?\n\s*baselineReady, scheduledTick, \*\)/u,
+  );
+  assert.match(vlcControllerSource, /static CancelScheduledSeek\(userOwnsTimeline := false\)/u);
+  assert.doesNotMatch(vlcControllerSource, /static WaitForMediaReady\(/u);
+  assert.doesNotMatch(vlcControllerSource, /static WaitForMediaSeekable/u);
+  assert.doesNotMatch(vlcControllerSource, /static SeekToSecond\(|static SeekWhenReady\(/u);
+  assert.match(vlcControllerSource, /Abs\(currentSeconds - targetSeconds\) <= this\.playbackRestoreToleranceSeconds/u);
+  assert.doesNotMatch(vlcControllerSource, /lastSeekTick := 0/u);
+  assert.match(vlcControllerSource, /return length \* this\.Clamp\(position, 0, 1\)/u);
+  assert.match(vlcControllerSource, /fileName:\s*""/u);
+  assert.doesNotMatch(vlcControllerSource, /StrLower\(media\.fileName\) = targetFileName/u);
+});
+
+test("enhanced VLC switch fails closed and commits only a freshly confirmed exact session", () => {
+  const appControllerSource = readAppControllerSource();
+  const switchStart = appControllerSource.indexOf("    static SwitchJobToEnhancedPlayback");
+  const switchEnd = appControllerSource.indexOf("    static BeginVlcMediaSwitchGrace", switchStart);
+  const body = appControllerSource.slice(switchStart, switchEnd);
+
+  assert.ok(switchStart >= 0 && switchEnd > switchStart);
+  const initialSnapshotIndex = body.indexOf("snapshot := VlcController.GetCurrentSessionSnapshot()");
+  const exactInitialIndex = body.indexOf("!this.IsExactVlcSessionSample(currentMedia, snapshot.status)");
+  const pendingSeekGuardIndex = body.indexOf("VlcController.IsScheduledSeekPendingFor(", exactInitialIndex);
+  const positionGuardIndex = body.indexOf("!this.ShouldRestoreVlcPlaybackSecond(switchSecond)");
+  const stateGuardIndex = body.indexOf("!state.isPlaying && !state.isPaused");
+  const adoptionInvalidationIndex = body.indexOf("this.vlcSessionAdoptionToken += 1");
+  const switchLockIndex = body.indexOf("this.BeginVlcMediaSwitchLock(job.id, 20000)");
+  const cancelSubtitleIndex = body.indexOf("this.CancelActiveSubtitleLoad(false)", switchLockIndex);
+  const tokenAllocationIndex = body.indexOf("this.vlcMediaSwitchToken += 1", cancelSubtitleIndex);
+  const sourceCaptureIndex = body.indexOf(
+    "sourcePrecondition := VlcController.CapturePlaybackPositionSnapshot(",
+    tokenAllocationIndex,
+  );
+  const postCaptureGuardIndex = body.indexOf(
+    "processChanged := this.ObserveVlcProcessGeneration()",
+    sourceCaptureIndex,
+  );
+  const sourceValidationIndex = body.indexOf('if (sourcePrecondition.mediaKey = ""', postCaptureGuardIndex);
+  const reboundPositionIndex = body.indexOf(
+    "switchSecond := this.NormalizePlaybackSecond(sourcePrecondition.playbackSecond)",
+    sourceValidationIndex,
+  );
+  const guardBindIndex = body.indexOf("switchGuard := ObjBindMethod(", reboundPositionIndex);
+  const openIndex = body.indexOf("try openedMedia := VlcController.OpenMedia(", guardBindIndex);
+  assert.ok(
+    initialSnapshotIndex > 0 &&
+      exactInitialIndex > initialSnapshotIndex &&
+      pendingSeekGuardIndex > exactInitialIndex &&
+      positionGuardIndex > pendingSeekGuardIndex &&
+      stateGuardIndex > positionGuardIndex &&
+      adoptionInvalidationIndex > stateGuardIndex &&
+      switchLockIndex > adoptionInvalidationIndex &&
+      cancelSubtitleIndex > switchLockIndex &&
+      tokenAllocationIndex > cancelSubtitleIndex &&
+      sourceCaptureIndex > tokenAllocationIndex &&
+      postCaptureGuardIndex > sourceCaptureIndex &&
+      sourceValidationIndex > postCaptureGuardIndex &&
+      reboundPositionIndex > sourceValidationIndex &&
+      guardBindIndex > reboundPositionIndex &&
+      openIndex > guardBindIndex,
+  );
+  assert.match(
+    body,
+    /IsScheduledSeekPendingFor\(currentMedia\.path, currentMedia\.playlistId\)[\s\S]*?if !this\.ShouldRestoreVlcPlaybackSecond\(switchSecond\)\s*\r?\n\s*return false[\s\S]*?if !state\.isPlaying && !state\.isPaused\s*\r?\n\s*return false/u,
+  );
+  assert.match(
+    body,
+    /sourcePrecondition\.mediaKey != currentMediaKey[\s\S]*?sourcePrecondition\.playlistId != currentMedia\.playlistId[\s\S]*?sourcePrecondition\.playbackSecond < 0[\s\S]*?sourcePrecondition\.playbackState != "playing"[\s\S]*?sourcePrecondition\.playbackState != "paused"/u,
+  );
+  assert.match(
+    body,
+    /switchGuard := ObjBindMethod\(\s*this,\s*"IsVlcMediaSwitchOperationCurrent",\s*job\.id,\s*switchProcessId,\s*switchGeneration\s*\)[\s\S]*?VlcController\.OpenMedia\(\s*playbackPath,\s*switchSecond,\s*true,\s*shouldResume,\s*sourcePrecondition,\s*switchGuard\s*\)/u,
+  );
+
+  const generationAbortIndex = body.indexOf("if (processChanged", openIndex);
+  const openedMediaGuardIndex = body.indexOf("if !IsObject(openedMedia)", generationAbortIndex);
+  const generationAbortBody = body.slice(generationAbortIndex, openedMediaGuardIndex);
+  assert.ok(generationAbortIndex > openIndex && openedMediaGuardIndex > generationAbortIndex);
+  assert.match(
+    generationAbortBody,
+    /switchGeneration != this\.vlcMediaSwitchToken\) \{[\s\S]*?ReleaseVlcMediaSwitchLock\(job\.id\)[\s\S]*?return false/u,
+  );
+
+  const confirmationIndex = body.indexOf("confirmation := VlcController.GetCurrentSessionSnapshot()");
+  const freshExactIndex = body.indexOf("!this.IsExactVlcSessionSample(confirmation.media, confirmation.status)");
+  const playlistGuardIndex = body.indexOf("confirmation.media.playlistId != openedMedia.playlistId");
+  const pathGuardIndex = body.indexOf("!this.PathsMatch(confirmation.media.path, playbackPath)");
+  const commitIndex = body.indexOf('this.vlcSubtitleLoadKey := ""');
+  assert.ok(
+    confirmationIndex > openIndex &&
+      freshExactIndex > confirmationIndex &&
+      playlistGuardIndex > freshExactIndex &&
+      pathGuardIndex > playlistGuardIndex &&
+      commitIndex > pathGuardIndex,
+  );
+  assert.match(
+    body,
+    /confirmation\.media\.playlistId != openedMedia\.playlistId[\s\S]*?confirmation\.media\.path = ""[\s\S]*?!this\.PathsMatch\(confirmation\.media\.path, playbackPath\)[\s\S]*?return false/u,
+  );
+});
+
+test("TypeMate-owned VLC shell launch saves the live session and owns one path-bound adoption", () => {
+  const appControllerSource = readAppControllerSource();
+  const openStart = appControllerSource.indexOf("    static OpenVlcPlaybackChoice");
+  const openEnd = appControllerSource.indexOf("    static LaunchVlcMedia", openStart);
+  const body = appControllerSource.slice(openStart, openEnd);
+
+  assert.ok(openStart >= 0 && openEnd > openStart);
+  const snapshotIndex = body.indexOf("previousSession := VlcController.GetCurrentSessionSnapshot()");
+  const rememberIndex = body.indexOf(
+    "this.RememberVlcPlaybackPosition(previousMedia, true, previousSession.status)",
+    snapshotIndex,
+  );
+  const resolveIndex = body.indexOf("startSecond := liveStartSecond >= 0", rememberIndex);
+  const adoptionInvalidationIndex = body.indexOf("this.vlcSessionAdoptionToken += 1");
+  const launchIndex = body.indexOf(
+    "this.LaunchVlcMedia(mediaPath, startSecond, subtitlePath, startPaused)",
+    adoptionInvalidationIndex,
+  );
+  const adoptionIndex = body.indexOf(
+    'this.ScheduleVlcMediaSessionAdoption(mediaPath, "", previousPlaylistId)',
+    launchIndex,
+  );
+  assert.ok(
+    snapshotIndex > 0 &&
+      rememberIndex > snapshotIndex &&
+      resolveIndex > rememberIndex &&
+      adoptionInvalidationIndex > resolveIndex &&
+      launchIndex > adoptionInvalidationIndex &&
+      adoptionIndex > launchIndex,
+  );
+  assert.equal((body.match(/LaunchVlcMedia\(/gu) || []).length, 1);
+  assert.doesNotMatch(
+    body,
+    /VlcController\.OpenMedia|isLaunchRequest|mediaOpened|catch as err|openGeneration|vlcMediaSwitchToken/u,
+  );
+});
+
+test("VLC media readiness timeout is fail-closed", () => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../includes/vlc_controller.ahk"), "utf8");
+  const start = source.indexOf("    static WaitForMediaFileReady");
+  const end = source.indexOf("    static seekScheduleToken", start);
+  const body = source.slice(start, end);
+
+  assert.ok(start >= 0 && end > start);
+  assert.match(body, /while \(A_TickCount < deadline\)/u);
+  assert.match(body, /size > 0 && size = lastSize[\s\S]*?A_TickCount - stableSince >= 500[\s\S]*?return true/u);
+  assert.match(body, /Sleep\(250\)[\s\S]*?\}\s*\r?\n\s*return false\s*\r?\n\s*\}/u);
+  assert.doesNotMatch(body, /return FileExist\(mediaPath\)|return size > 0/u);
+});
+
+test("AVCHD MTS and audio media are prepared as MP4 playback media", () => {
+  const appUtilSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_util.ahk"), "utf8");
+  const dashboardSource = fs.readFileSync(path.resolve(__dirname, "../includes/dashboard.ahk"), "utf8");
+  const jobsSource = readJobManagerSource();
+  assert.match(appUtilSource, /mediaExtensionsRegex := "i\)\^\(aac\|aif\|aiff\|avi\|flac\|m2t\|m2ts/u);
+  assert.match(appUtilSource, /mts\|oga\|ogg\|opus/u);
+  assert.match(appUtilSource, /static PlaybackConversionVideoExtensionsPattern\(\)[\s\S]*m2t\|m2ts\|mts/u);
+  assert.match(appUtilSource, /static IsPlaybackConversionVideoFile\(path\)/u);
+  assert.match(dashboardSource, /case "avi", "m2t", "m2ts"[\s\S]*"mts"/u);
+  assert.match(jobsSource, /static MediaNeedsPlaybackConversion\(path\)/u);
+  assert.match(
+    jobsSource,
+    /static MediaPreparationNeedsVideoConversion\(job\)[\s\S]*?!this\.IsVideoPath\(job\.mediaPath\)/u,
+  );
+  assert.match(jobsSource, /AppUtil\.IsPlaybackConversionVideoFile\(path\)/u);
+  assert.match(
+    jobsSource,
+    /this\.IsVideoPath\(job\.mediaPath\) && !this\.MediaNeedsPlaybackConversion\(job\.mediaPath\)/u,
+  );
+  assert.match(jobsSource, /static PipelinePreparedExportSourcePath\(job\)/u);
+  assert.match(jobsSource, /!this\.MediaPreparationNeedsVideoConversion\(job\)/u);
+  assert.match(jobsSource, /static ExportPreparedPlaybackToDesktop\(job\)/u);
+  assert.match(jobsSource, /this\.ExportPreparedPlaybackToDesktop\(job\)/u);
+  assert.match(jobsSource, /MediaActions\.DesktopOutputPath\(namingPath, suffix, outputExt\)/u);
+  assert.match(jobsSource, /"desktopPreparedPlaybackPath"/u);
+  assert.match(jobsSource, /MediaFolderWatcher\.IgnoreExistingPath\(destPath\)/u);
+  assert.match(jobsSource, /\$mediaNeedsPlaybackConversion = __MEDIA_NEEDS_PLAYBACK_CONVERSION__/u);
+  assert.match(jobsSource, /\$preparedPlaybackMarkerPath = \$preparedPlaybackPath \+ '\.playback-v2\.done'/u);
+  assert.match(jobsSource, /\$enhancedPlaybackMarkerPath = \$enhancedPlaybackPath \+ '\.playback-v2\.done'/u);
+  assert.match(jobsSource, /if \(\$mediaIsVideo -and -not \$mediaNeedsPlaybackConversion\)/u);
+  assert.match(jobsSource, /Preparing optimized MP4 playback file from transport-stream video/u);
+  assert.match(jobsSource, /'yadif=mode=0:parity=auto:deint=interlaced,fps=25'/u);
+  assert.match(jobsSource, /'-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20'/u);
+  assert.match(jobsSource, /'keyint=50:min-keyint=25:scenecut=0'/u);
+  assert.match(jobsSource, /Optimized MP4 playback failed; trying stream-copy remux/u);
+  assert.match(jobsSource, /'-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k'/u);
+  assert.match(
+    jobsSource,
+    /Append-FileToLog 'prepared playback remux ffmpeg stderr'[\s\S]*?Set-Content -LiteralPath \$preparedPlaybackMarkerPath/u,
+  );
+  assert.match(jobsSource, /Preparing black-screen VLC video from audio source/u);
+  assert.match(
+    jobsSource,
+    /"__MEDIA_NEEDS_PLAYBACK_CONVERSION__", this\.MediaPreparationNeedsVideoConversion\(job\) \? "\$true" : "\$false"/u,
+  );
+});
+
+test("TypeMate status bar shows pipeline stage progress without filename", () => {
+  assert.equal(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "prepare_video",
+      progressPercent: 22,
+    }),
+    "$(sync~spin) Подготовка видео: 22%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "enhance_extract",
+      progressPercent: 45,
+    }),
+    "$(sync~spin) Подготовка звука: 45%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "enhance_deepfilter",
+      progressPercent: 22,
+    }),
+    "$(sync~spin) Очистка звука нейросетью: 22%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "enhance_normalize",
+      progressPercent: 78,
+    }),
+    "$(sync~spin) Программная очистка звука: 78%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "enhance_audio",
+      progressPercent: 2,
+    }),
+    "$(sync~spin) Очистка звука: 2%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "enhance_playback",
+      progressPercent: 78,
+    }),
+    "$(sync~spin) Обновление видео: 78%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "transcription",
+      progressPercent: 48,
+    }),
+    "$(sync~spin) Расшифровка: 48%",
+  );
+  assert.equal(
+    api.resolveStatusBarDisplayJob(
+      {
+        activeJobId: "ready-job",
+        jobs: [
+          {
+            id: "ready-job",
+            status: "ready",
+            hasSubtitle: true,
+            subtitlePath: "C:\\jobs\\ready.srt",
+            mediaPath: "C:\\media\\ready.mp4",
+            mediaFileName: "ready.mp4",
+          },
+          {
+            id: "running-job",
+            status: "transcribing",
+            hasSubtitle: false,
+            progressPhase: "transcription",
+            progressPercent: 20,
+            progressText: "Расшифровка: 20%",
+            mediaPath: "C:\\media\\running.mp4",
+            mediaFileName: "running.mp4",
+          },
+        ],
+      },
+      { filename: "ready.mp4", path: "C:\\media\\ready.mp4" },
+    )?.id,
+    "running-job",
+  );
+  assert.equal(
+    api.statusBarProgressText(
+      api.resolveStatusBarDisplayJob(
+        {
+          activeJobId: "ready-job",
+          jobs: [
+            {
+              id: "ready-job",
+              status: "ready",
+              hasSubtitle: true,
+              subtitlePath: "C:\\jobs\\ready.srt",
+            },
+            {
+              id: "running-job",
+              status: "transcribing",
+              progressText: "Расшифровка: 20%",
+              progressPhase: "transcription",
+              progressPercent: 20,
+            },
+          ],
+        },
+        null,
+      ),
+    ),
+    "$(sync~spin) Расшифровка: 20%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      status: "ready",
+      hasSubtitle: true,
+      progressPhase: "polish_text",
+      progressPercent: 95,
+      progressText: "ИИ-проверка: 1817/2207",
+    }),
+    "$(wand) ИИ-проверка: 1817/2207",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      status: "ready",
+      hasSubtitle: true,
+      progressPhase: "polish_text",
+      progressPercent: 95,
+    }),
+    "$(wand) ИИ-проверка: 95%",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      status: "ready",
+      hasSubtitle: true,
+      polishPaused: true,
+      progressPhase: "polish_paused",
+      progressPercent: 82,
+      progressText: "ИИ-проверка на паузе: 1610/2207",
+    }),
+    "$(debug-pause) ИИ-проверка на паузе: 1610/2207",
+  );
+  assert.equal(
+    api.statusBarProgressText({
+      status: "queued",
+    }),
+    "$(clock) Ждет запуска...",
+  );
+  assert.equal(
+    api.isAutocompleteReadyJob({
+      status: "ready",
+      hasSubtitle: true,
+      subtitlePath: "C:\\jobs\\Interview.srt",
+      transcriptPolished: false,
+    }),
+    true,
+  );
+  assert.doesNotMatch(
+    api.statusBarProgressText({
+      mediaBaseName: "Фокус Группа Астана",
+      status: "transcribing",
+      progressPhase: "enhance_extract",
+      progressPercent: 2,
+    }),
+    /Фокус Группа/u,
+  );
+});
+
+test("TypeMate status indicator uses one clickable block", () => {
+  assert.equal(api.formatTypeMateAppStatusText(), "TypeMate ●");
+  assert.match(api.formatTypeMateAppStatusTooltip(true), /запущен/u);
+  assert.match(api.formatTypeMateAppStatusTooltip(false), /не запущен/u);
+});
+
+test("TypeMate status bar primary click mirrors dashboard pause/resume/stop", () => {
+  assert.deepEqual(
+    api.resolveStatusBarPrimaryJobAction({
+      id: "job1",
+      polishRunning: true,
+      progressPhase: "polish_text",
+    }),
+    {
+      action: "pausePolishJob",
+      label: "Пауза",
+      message: "Ставлю ИИ-проверку на паузу…",
+    },
+  );
+  assert.deepEqual(
+    api.resolveStatusBarPrimaryJobAction({
+      id: "job1",
+      polishPaused: true,
+      progressPhase: "polish_paused",
+      progressText: "ИИ-проверка на паузе: 500/2206",
+    }),
+    {
+      action: "polishJobSubtitle",
+      label: "Продолжить",
+      message: "Продолжаю ИИ-проверку…",
+    },
+  );
+  assert.deepEqual(
+    api.resolveStatusBarPrimaryJobAction({
+      id: "job1",
+      polishRunning: true,
+      progressPhase: "polish_paused",
+      progressText: "ИИ-проверка на паузе: 0/2206",
+    }),
+    {
+      action: "polishJobSubtitle",
+      label: "Продолжить",
+      message: "Продолжаю ИИ-проверку…",
+    },
+  );
+  assert.equal(api.isJobPolishInProgress({ polishRunning: true, progressPhase: "polish_paused" }), false);
+  assert.deepEqual(
+    api.resolveStatusBarPrimaryJobAction({
+      id: "job1",
+      status: "transcribing",
+      progressPhase: "enhance_audio",
+      canStop: true,
+    }),
+    {
+      action: "stopJob",
+      label: "Остановить",
+      message: "Останавливаю задачу…",
+    },
+  );
+  assert.deepEqual(
+    api.resolveStatusBarPrimaryJobAction({
+      id: "job1",
+      status: "failed",
+      canResume: true,
+    }),
+    {
+      action: "resumeJob",
+      label: "Продолжить",
+      message: "Продолжаю распознавание…",
+    },
+  );
+  assert.equal(
+    api.resolveStatusBarPrimaryJobAction({
+      id: "job1",
+      status: "ready",
+      hasSubtitle: true,
+    }),
+    null,
+  );
+  assert.match(
+    api.statusBarTooltip({
+      id: "job1",
+      polishPaused: true,
+      progressPhase: "polish_paused",
+      progressText: "ИИ-проверка на паузе: 500/2206",
+      mediaBaseName: "Интервью",
+    }),
+    /Клик: продолжить/u,
+  );
+
+  const launchSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_launch.ahk"), "utf8");
+  const statusBarSource = fs.readFileSync(
+    path.resolve(__dirname, "../vscode-extension/typemate-vscode/lib/typemate-status-bar.js"),
+    "utf8",
+  );
+  const jobActionsSource = fs.readFileSync(
+    path.resolve(__dirname, "../vscode-extension/typemate-vscode/lib/typemate-job-actions.js"),
+    "utf8",
+  );
+  assert.match(launchSource, /job-action\.signal/u);
+  assert.match(launchSource, /ConsumeJobActionSignal/u);
+  assert.match(launchSource, /ScheduleJobAction/u);
+  assert.match(launchSource, /DashboardBridge\.HandleActionMessage\(action, jobId\)/u);
+  assert.match(launchSource, /wParam = 6/u);
+  assert.match(jobActionsSource, /requestTypeMateJobAction/u);
+  assert.match(statusBarSource, /resolveStatusBarPrimaryJobAction/u);
+  assert.match(statusBarSource, /resolveStatusBarDisplayJob/u);
+  assert.match(statusBarSource, /requestTypeMateJobAction\(primary\.action,\s*job\.id\)/u);
+});
+
+test("TypeMate process detector parses Windows tasklist CSV", () => {
+  assert.equal(api.firstCsvField('"TypeMate.exe","1234","Console","1","120 000 K"'), "TypeMate.exe");
+  assert.equal(api.parseTasklistHasProcess('"TypeMate.exe","1234","Console","1","120 000 K"'), true);
+  assert.equal(api.parseTasklistHasProcess('"Code.exe","4321","Console","1","240 000 K"'), false);
+  assert.equal(api.parseTasklistHasProcess("INFO: No tasks are running which match the specified criteria."), false);
+});
+
+test("TypeMate launch command is recovered from Windows startup entry", () => {
+  const regOutput = `
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run
+    TypeMate    REG_SZ    "C:\\dev\\TypeMate\\dist\\TypeMate.exe" --background
+`;
+  assert.equal(api.parseRegQueryValue(regOutput, "TypeMate"), '"C:\\dev\\TypeMate\\dist\\TypeMate.exe" --background');
+  assert.deepEqual(api.splitWindowsCommandLine('"C:\\dev\\TypeMate\\dist\\TypeMate.exe" --background'), [
+    "C:\\dev\\TypeMate\\dist\\TypeMate.exe",
+    "--background",
+  ]);
+  assert.deepEqual(api.parseTypeMateStartupCommand('"C:\\dev\\TypeMate\\dist\\TypeMate.exe"'), {
+    file: "C:\\dev\\TypeMate\\dist\\TypeMate.exe",
+    args: ["--background"],
+    cwd: "C:\\dev\\TypeMate\\dist",
+  });
+});
+
+test("media dashboard actions use one job list and robust job process controls", () => {
+  const dashboardCore = readDashboardCore();
+  const dashboardSource = readDashboardSources();
+  const jobsSource = readJobManagerSource();
+  const appControllerSource = readAppControllerSource();
+  const vlcSettingsSource = fs.readFileSync(path.resolve(__dirname, "../includes/vlc_behavior_settings.ahk"), "utf8");
+  const shellSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_shell.ahk"), "utf8");
+
+  const panelsCore = dashboardCore.slice(dashboardCore.indexOf("class DashboardPanels"));
+  const jobPanelStart = panelsCore.indexOf("static JobPanelHtml()");
+  const jobPanelEnd = panelsCore.indexOf("static JobListHtml()", jobPanelStart);
+  assert.ok(jobPanelStart >= 0 && jobPanelEnd > jobPanelStart);
+  const jobPanel = panelsCore.slice(jobPanelStart, jobPanelEnd);
+
+  const settingsStart = panelsCore.indexOf("static SettingsHtml()");
+  const settingsEnd = panelsCore.indexOf("static DependenciesHtml()", settingsStart);
+  assert.ok(settingsStart >= 0 && settingsEnd > settingsStart);
+  const settingsPanel = panelsCore.slice(settingsStart, settingsEnd);
+
+  const mediaSettingsStart = panelsCore.indexOf("static MediaSettingsHtml()");
+  const mediaSettingsEnd = panelsCore.indexOf("static TranscriptTextRulesHtml()", mediaSettingsStart);
+  assert.ok(mediaSettingsStart >= 0 && mediaSettingsEnd > mediaSettingsStart);
+  const mediaSettings = panelsCore.slice(mediaSettingsStart, mediaSettingsEnd);
+
+  assert.match(settingsPanel, /MediaSettingsHtml\(\)/u);
+  assert.match(settingsPanel, /SettingsCollapsibleGroupOpen\(\s*"VLC",\s*false/u);
+  assert.match(settingsPanel, /SettingsCollapsibleGroupOpen\(\s*"Обслуживание",\s*false/u);
+  assert.match(settingsPanel, /SettingsCollapsibleGroupOpen\(\s*"Основное"/u);
+  assert.match(settingsPanel, /SettingsCollapsibleGroupOpen\(\s*"Расшифровка"/u);
+  const vlcSection = settingsPanel.indexOf('SettingsCollapsibleGroupOpen("VLC"');
+  const maintenanceSection = settingsPanel.indexOf('SettingsCollapsibleGroupOpen("Обслуживание"');
+  const generalSection = settingsPanel.indexOf('SettingsCollapsibleGroupOpen("Основное"');
+  const mediaSection = settingsPanel.indexOf('SettingsCollapsibleGroupOpen("Расшифровка"');
+  assert.ok(vlcSection < maintenanceSection && maintenanceSection < generalSection && generalSection < mediaSection);
+  assert.match(mediaSettings, /SettingToggleRow\(\s*"vlcAutoSwitchEnhancedPlayback"/u);
+  assert.doesNotMatch(mediaSettings, /TranscriptFillerRow\(|TranscriptTextRulesHtml\(/u);
+  assert.doesNotMatch(settingsPanel, /VSCodeSettingsHtml\(/u);
+  const vscodePanelStart = panelsCore.indexOf("static VSCodePanelHtml()");
+  const vscodePanelEnd = panelsCore.indexOf("static SettingsHtml()", vscodePanelStart);
+  assert.ok(vscodePanelStart >= 0 && vscodePanelEnd > vscodePanelStart);
+  const vscodePanel = panelsCore.slice(vscodePanelStart, vscodePanelEnd);
+  assert.match(vscodePanel, /VSCodeSettingsHtml\(\)/u);
+  assert.doesNotMatch(jobPanel, /SettingToggleRow\(\s*"vlcAutoSwitchEnhancedPlayback"/u);
+  assert.match(jobPanel, /JobListHtml\(\)/u);
+  assert.match(jobPanel, /TranscriptTextRulesHtml\(\)/u);
+  assert.doesNotMatch(panelsCore, /Автоправки при добавлении, изменении и удалении сразу применяются к готовым SRT/u);
+  assert.doesNotMatch(jobPanel, /Правила текста/u);
+  assert.doesNotMatch(jobPanel, /openMediaSettings|Настройки медиа|ПКМ по файлу|deleteAllJobs|openJobsDir/u);
+  assert.match(shellSource, /__SETTINGS_GEAR_MEDIA__/u);
+  assert.match(shellSource, /page-settings-button/u);
+  assert.match(shellSource, /data-client-action='openSettingsSection'/u);
+  assert.match(shellSource, /data-settings-section='__SECTION__'/u);
+  assert.match(shellSource, /id='mediaPanel'[\s\S]*?__SETTINGS_GEAR_MEDIA__/u);
+  assert.match(shellSource, /id='jobPanel'[\s\S]*?__SETTINGS_GEAR_MEDIA__/u);
+  assert.doesNotMatch(shellSource, /Настройки медиа<\/button>/u);
+  assert.match(shellSource, /data-action='openJobsDir'[\s\S]*?>Открыть папку/u);
+  assert.doesNotMatch(shellSource, /data-action='deleteAllJobs'/u);
+  assert.match(settingsPanel, /SettingsCollapsibleGroupOpen\("Обслуживание", false\)[\s\S]*?data-action='deleteAllJobs'[^>]*>Удалить все записи/u);
+  assert.match(shellSource, /data-action='newJobFromFile'[\s\S]*?>Добавить медиа/u);
+  assert.match(shellSource, /data-action='newJobFromFile'[\s\S]*?data-quick-action-key='q'/u);
+  assert.match(shellSource, /data-action='openJobsDir'[\s\S]*?data-quick-action-key='e'/u);
+  assert.match(shellSource, /page-settings-button[\s\S]*?data-quick-action-key='r'/u);
+  assert.match(shellSource, /id='hotstringGlobalAddToggle'[\s\S]*?data-quick-action-key='q'/u);
+  assert.match(shellSource, /id='createCategoryButton'[\s\S]*?data-quick-action-key='w'/u);
+  assert.match(shellSource, /data-action='sync'[\s\S]*?data-quick-action-key='q'/u);
+  assert.match(shellSource, /data-action='checkDependencies'[\s\S]*?data-quick-action-key='q'/u);
+  assert.match(shellSource, /id='resetAllHotkeys'[\s\S]*?data-quick-action-key='q'/u);
+  assert.match(dashboardSource, /function openSettingsSection\(/u);
+  assert.match(dashboardSource, /tagName[\s\S]*?DETAILS[\s\S]*?section\.open = true/u);
+  assert.match(dashboardSource, /SettingsGearButton\(\s*"settingsMediaSection"/u);
+  assert.doesNotMatch(jobPanel, /JobSummaryHtml\(\)/u);
+  assert.doesNotMatch(jobPanel, /stopActiveJobButton|deleteActiveJobButton|speakerMappingPanel/u);
+  assert.match(
+    dashboardCore,
+    /case "vlcAutoSwitchEnhancedPlayback":[\s\S]*?VlcBehaviorSettings\.SetAutoSwitchEnhancedPlaybackEnabled\(enabled\)/u,
+  );
+  assert.match(dashboardSource, /vlcAutoSwitchEnhancedPlayback:\s*true/u);
+  assert.match(vlcSettingsSource, /static autoSwitchEnhancedPlayback := true/u);
+  assert.match(vlcSettingsSource, /static IsAutoSwitchEnhancedPlaybackEnabled\(\)/u);
+  assert.match(vlcSettingsSource, /static SetAutoSwitchEnhancedPlaybackEnabled\(enabled\)/u);
+
+  assert.match(dashboardSource, /jobActionButton\('stopJob'/u);
+  assert.match(dashboardSource, /jobActionButton\('resumeJob'/u);
+  assert.match(dashboardSource, /canResume/u);
+  assert.match(dashboardSource, /Продолжить/u);
+  assert.match(jobsSource, /Файл уже в списке/u);
+  assert.match(jobsSource, /Настроить заново/u);
+  assert.match(jobsSource, /Do not auto-promote a newly added job/u);
+  assert.match(jobsSource, /SetJobResumePartial\(job\.id, true\)/u);
+  assert.match(dashboardSource, /case "resumeJob":/u);
+  assert.match(dashboardSource, /clamp\(240px, 22vw, 300px\)/u);
+  assert.match(dashboardSource, /--warning-card-bg/u);
+  assert.match(dashboardSource, /\.job-card-more\[open\]/u);
+  assert.match(dashboardSource, /function jobDeleteButton\(/u);
+  assert.match(dashboardSource, /data-action="deleteJob"/u);
+  assert.match(dashboardSource, /--icon-glyph-size/u);
+  assert.match(dashboardSource, /\.job-trash-icon \{[\s\S]*?var\(--icon-glyph-size\)/u);
+  assert.match(dashboardSource, /function patchJobCard\(/u);
+  assert.match(dashboardSource, /sameStructure/u);
+  assert.match(dashboardSource, /openMenus/u);
+  assert.match(dashboardSource, /job-card-more/u);
+  assert.match(dashboardSource, /openJobTranscriptionPrompt/u);
+  assert.match(dashboardSource, /forceJobSubtitleToVlc/u);
+  assert.match(dashboardSource, /Привязать субтитры к VLC/u);
+  assert.match(
+    dashboardSource,
+    /case "forceJobSubtitleToVlc":[\s\S]*?AppController\.OpenJobMediaInVlc\(arg, true\)/u,
+  );
+  assert.match(dashboardSource, /showPolishReview/u);
+  assert.match(dashboardSource, /ИИ-проверка/u);
+  assert.match(dashboardSource, /ИИ-проверка снова/u);
+  assert.match(dashboardSource, /Правки ИИ/u);
+  assert.match(dashboardSource, /jobCanOpenPolishReview/u);
+  assert.match(dashboardSource, /textFileModalPanel/u);
+  assert.match(dashboardSource, /text-file-modal--subtitle/u);
+  assert.match(dashboardSource, /scrollTextFileMatchIntoView/u);
+  assert.match(dashboardSource, /mark\.scrollIntoView/u);
+  assert.match(dashboardSource, /lastIndexOf\('\\n', target\)/u);
+  assert.match(dashboardSource, /findTextFileTimecodeIntervalMatches/u);
+  assert.match(dashboardSource, /parseTextFileSearchTimecodeMs/u);
+  assert.match(dashboardSource, /queryMs < startMs \|\| queryMs > endMs/u);
+  assert.match(dashboardSource, /placeholder='Поиск по тексту или таймкоду'/u);
+  assert.match(
+    dashboardSource,
+    /job\.sageCheckDone \? 'Повторить проверку автосубтитров' : 'Проверить автосубтитры с ИИ'/u,
+  );
+  assert.doesNotMatch(
+    dashboardSource,
+    /if \(kind === 'ready'\) \{[\s\S]*?jobHasSageCorrections\(job\)\s*\?\s*jobActionButton\('showPolishReview'[\s\S]*?:\s*jobActionButton\('polishJobSubtitle', id, 'ИИ-проверка'/u,
+  );
+  assert.doesNotMatch(dashboardSource, /Ждёт ИИ-проверки/u);
+  assert.match(dashboardSource, /hasSageCorrections/u);
+  assert.match(dashboardSource, /sageCheckDone/u);
+  assert.match(jobsSource, /sage-check\.done/u);
+  assert.match(dashboardSource, /text-file-table--diff/u);
+  assert.match(jobsSource, /static ShowPolishReview\(jobId\)/u);
+  assert.match(jobsSource, /static SavePolishReview\(job, reviewGroups\)/u);
+  assert.match(jobsSource, /Sage: автозамены модели/u);
+  assert.match(jobsSource, /FilterSagePolishReviewGroups/u);
+  assert.match(jobsSource, /Dashboard «Правки Sage» is Sage-only/u);
+  assert.match(jobsSource, /EmptyPolishReviewTextView/u);
+  assert.doesNotMatch(jobsSource, /ScanSagePolishReviewForJob/u);
+  assert.doesNotMatch(jobsSource, /RebuildSagePolishReviewFromBackup/u);
+  assert.match(jobsSource, /reviewGroups := \[\]/u);
+  {
+    const polishStart = jobsSource.indexOf("if IsSet(reviewGroups)");
+    const polishEnd = jobsSource.indexOf("return this.SubtitleRecordsToSrt", polishStart);
+    assert.ok(polishStart >= 0 && polishEnd > polishStart);
+    const polishBody = jobsSource.slice(polishStart, polishEnd);
+    assert.doesNotMatch(polishBody, /Правила и чистка/u);
+  }
+  assert.doesNotMatch(dashboardSource, /function jobCardMoreMenu[\s\S]*?jobActionButton\('deleteJob'/u);
+  assert.match(dashboardSource, /function jobCardBadgesHtml\(/u);
+  {
+    const badgesStart = dashboardSource.indexOf("function jobCardBadgesHtml");
+    const badgesEnd = dashboardSource.indexOf("function clearJobQueueDropHints", badgesStart);
+    assert.ok(badgesStart >= 0 && badgesEnd > badgesStart);
+    const badgesBody = dashboardSource.slice(badgesStart, badgesEnd);
+    assert.match(badgesBody, /В очереди/u);
+    assert.match(badgesBody, /job-card-active/u);
+    assert.doesNotMatch(badgesBody, /Текст улучшен/u);
+    assert.doesNotMatch(badgesBody, /Звук улучшен/u);
+    assert.doesNotMatch(badgesBody, /Текст готов/u);
+    assert.doesNotMatch(badgesBody, /transcriptPolished/u);
+    assert.doesNotMatch(badgesBody, /hasEnhancedAudio/u);
+  }
+  assert.match(dashboardSource, /jobCardKind\(/u);
+  assert.match(dashboardSource, /job-card-active/u);
+  assert.match(
+    dashboardSource,
+    /\.job-card-active \{[\s\S]*?place-items:\s*center[\s\S]*?min-height:\s*var\(--chip-height\)/u,
+  );
+  assert.match(dashboardSource, /openMediaSettingsFromJobs/u);
+  assert.match(dashboardSource, /selectJob/u);
+  assert.match(dashboardSource, /markJobActiveLocally\(jobId\)/u);
+  assert.match(dashboardSource, /function markJobActiveLocally\(/u);
+  assert.match(
+    dashboardSource,
+    /function orderJobsWithActiveFirst\(jobs\)[\s\S]*?activeJobs[\s\S]*?otherJobs[\s\S]*?return activeJobs\.concat\(otherJobs\)/u,
+  );
+  assert.match(
+    dashboardSource,
+    /function renderJobList\(jobs\)\s*\{\s*currentJobs = orderJobsWithActiveFirst\(jobs\)/u,
+  );
+  assert.match(dashboardSource, /Загрузка записей/u);
+  assert.match(dashboardSource, /static JobCardHtml\(job\)[\s\S]*?return ""/u);
+  assert.match(dashboardSource, /jobList\.addEventListener\('click', onJobActionClick\)/u);
+  assert.match(dashboardSource, /\.job-card\.is-running:not\(\.is-active\)/u);
+  assert.match(dashboardSource, /\.job-card\.is-complete:not\(\.is-active\):not\(\.is-running\)/u);
+  assert.match(dashboardSource, /var isRunning = kind === 'running'/u);
+  assert.match(
+    dashboardSource,
+    /includeJobs && result\.HasOwnProp\("refreshJobs"\) && result\.refreshJobs[\s\S]*?JobManager\.JobSummariesJson\(\)/u,
+  );
+  assert.match(dashboardSource, /PostSettingsActionResult\(result, !willPostJobSummary\)/u);
+  assert.match(dashboardSource, /if \(action = "selectJob"\)\s*return false/u);
+  assert.match(dashboardSource, /action\|refreshJobs/u);
+  assert.match(dashboardSource, /if \(action = "refreshJobs"\)/u);
+  assert.match(dashboardSource, /static QueueJobSummaryRefresh\(\)/u);
+  assert.match(dashboardSource, /if !this\.documentReady \{[\s\S]*?this\.QueueOpen\(referenceHwnd\)/u);
+  assert.match(dashboardSource, /chrome\.webview\.postMessage\('dashboard\|ready\|' \+ dashboardBootToken\)/u);
+  assert.match(dashboardSource, /Array\.isArray\(data\.jobs\)[\s\S]*?renderJobList\(data\.jobs\)/u);
+
+  assert.match(jobsSource, /static JobSummariesJson\(\)[\s\S]*?jobs := this\.JobsForDashboard\(\)/u);
+  assert.match(jobsSource, /mediaDurationSeconds/u);
+  assert.match(jobsSource, /static JobMediaDurationJson\(/u);
+  assert.match(dashboardSource, /function formatJobDuration\(/u);
+  assert.match(dashboardSource, /function formatJobCreatedAt\(/u);
+  assert.match(dashboardSource, /function jobCardDurationLabel\(/u);
+  assert.match(dashboardSource, /job-card-duration/u);
+  assert.match(dashboardSource, /Добавлена /u);
+  assert.doesNotMatch(dashboardSource, /добавлена /u);
+  assert.match(dashboardSource, /padStart\(2, '0'\)/u);
+  assert.match(dashboardSource, /object-fit:\s*cover/u);
+  assert.match(dashboardSource, /\.job-card-duration\s*\{[\s\S]*?top:\s*8px[\s\S]*?left:\s*8px/u);
+  assert.match(dashboardSource, /border-top-left-radius:\s*calc\(var\(--radius-card\) - 1px\)/u);
+  assert.match(jobsSource, /static SortJobsForDashboard\(jobs\)/u);
+  assert.match(
+    jobsSource,
+    /static SortJobsForDashboard\(jobs\)[\s\S]*?activeJobId != "" && job\.id = this\.activeJobId[\s\S]*?active\.Push\(job\)[\s\S]*?for job in active[\s\S]*?sorted\.Push\(job\)/u,
+  );
+  assert.match(jobsSource, /static JobIsPipelineQueueCandidate\(job\)/u);
+  assert.match(dashboardSource, /wasIndeterminate/u);
+  assert.match(dashboardSource, /jobsById\[String\(card\.dataset\.jobId/u);
+  assert.match(dashboardSource, /Never keep a fake indeterminate width/u);
+  assert.doesNotMatch(dashboardSource, /function applyProgressBarFill[\s\S]*?progressFill\.style\.width = '38%'/u);
+  assert.match(dashboardSource, /\.job-card-active \{[\s\S]*?display:\s*inline-flex[\s\S]*?align-items:\s*center/u);
+  assert.match(jobsSource, /ScheduleAfterActiveJobChanged\(jobId\)/u);
+  assert.match(jobsSource, /static ReleaseJobPlaybackLocks\(job\)/u);
+  assert.match(jobsSource, /pl_stop/u);
+  assert.match(jobsSource, /static SubtitleFileRevisionFromHandle\(fileHandle\)/u);
+  assert.match(jobsSource, /BCryptHashData/u);
+  assert.match(
+    jobsSource,
+    /static FilesHaveSameContent\(leftPath, rightPath\)[\s\S]*?OpenSubtitleFileHandle[\s\S]*?FileHandlesHaveSameContent/u,
+  );
+  assert.match(jobsSource, /static FileHandlesHaveSameContent[\s\S]*?ReadFile[\s\S]*?msvcrt\\memcmp/u);
+  assert.match(jobsSource, /refreshJobs: true/u);
+  assert.match(jobsSource, /static SetPipelineQueueOrder\(orderListText\)/u);
+  assert.match(jobsSource, /static OrderedPipelineJobIds\(\)/u);
+  assert.match(jobsSource, /'"canReorderQueue":'/u);
+  assert.match(jobsSource, /pipelineQueueOrder/u);
+  assert.match(dashboardSource, /case "reorderPipelineQueue":/u);
+  assert.match(dashboardSource, /action\|reorderPipelineQueue\|/u);
+  assert.match(dashboardSource, /data-queue-reorderable="1" draggable="true"/u);
+  assert.match(dashboardSource, /jobList\.addEventListener\('dragstart', onJobQueueDragStart\)/u);
+  assert.match(jobsSource, /function Read-EnhancePlan/u);
+  assert.match(jobsSource, /__PIPELINE_ENHANCE_AUDIO__/u);
+  assert.match(jobsSource, /static IsEnhanceAudioEnabledForJob\(job\)/u);
+  assert.match(jobsSource, /enhanceAudioEnabled/u);
+  assert.match(jobsSource, /__DEEP_FILTER_PATH__/u);
+  assert.match(jobsSource, /AudioEnhance\.BuildPlan\(job, ready\.ffmpegPath, false\)/u);
+  assert.match(dashboardSource, /pipelineEnhanceAudio/u);
+  assert.match(dashboardSource, /case "pipelineEnhanceAudio":/u);
+  assert.match(jobsSource, /static PipelineOccupantJobId\(\)/u);
+  assert.match(jobsSource, /static SyncQueueStatusesForRunningJob\(runningJobId\)/u);
+  assert.match(jobsSource, /static JobIsWaitingInPipeline\(job\)/u);
+  assert.match(jobsSource, /Нашёл устаревший маркер завершения/u);
+  assert.match(jobsSource, /if this\.AdoptExistingTranscription\(job\) \{/u);
+  assert.match(jobsSource, /'"isRunning":' \(this\.IsJobRunning\(job\.id\) \? "true" : "false"\)/u);
+  assert.match(jobsSource, /static StopJob\(jobId\) \{[\s\S]*?StopJobTranscription\(job\)/u);
+  assert.doesNotMatch(jobsSource, /StopJobSpeakerDiarization/u);
+  assert.match(
+    jobsSource,
+    /static StopJobTranscription\(job\) \{[\s\S]*?ShouldScanExistingTranscriptionPids\(job, pids\)[\s\S]*?FindExistingTranscriptionPids\(job\)[\s\S]*?SetJobTranscriptionPid\(job\.id, 0\)/u,
+  );
+  assert.match(jobsSource, /static ShouldScanExistingTranscriptionPids\(job/u);
+  assert.match(jobsSource, /static ShouldScanExistingMediaPreparationPids\(job/u);
+  assert.match(jobsSource, /static FindExistingTranscriptionPids\(job\)/u);
+  assert.doesNotMatch(jobsSource, /sherpa-onnx-offline-speaker-diarization\.exe/u);
+  assert.match(jobsSource, /static DeleteJobDirectory\(jobDir\)/u);
+  assert.match(jobsSource, /\.deleting-/u);
+  assert.match(jobsSource, /this\.DeleteJobDirectory\(jobDir\)/u);
+  assert.match(jobsSource, /this\.DeleteJobDirectory\(A_LoopFileFullPath\)/u);
+  const releaseLocksStart = jobsSource.indexOf("    static ReleaseJobPlaybackLocks");
+  const releaseLocksEnd = jobsSource.indexOf("    static DeleteAllJobs", releaseLocksStart);
+  const releaseLocks = jobsSource.slice(releaseLocksStart, releaseLocksEnd);
+  assert.ok(releaseLocksStart >= 0 && releaseLocksEnd > releaseLocksStart);
+  assert.match(releaseLocks, /desktopPreparedPlaybackPath/u);
+  assert.match(releaseLocks, /desktopEnhancedPath/u);
+  assert.match(releaseLocks, /vlcLastPlaybackPath/u);
+  assert.doesNotMatch(releaseLocks, /JobPlaybackPath\(job\)/u);
+  assert.match(jobsSource, /MediaFolderWatcher\.IgnoreExistingPath\(job\.sourcePath\)/u);
+  assert.match(jobsSource, /SourceMatchesStoredMedia/u);
+  assert.doesNotMatch(jobsSource, /sourceSubtitleOwned|sourceSubtitleFingerprint/u);
+  assert.match(jobsSource, /IsSubtitleSidecarOwned/u);
+  assert.match(jobsSource, /ResumePendingGrammarPolish/u);
+  assert.match(
+    jobsSource,
+    /static ResumePendingGrammarPolish\(\) \{[\s\S]*?Manual polish only[\s\S]*?return false\s*\}/u,
+  );
+  assert.match(jobsSource, /ScheduleAutoPolishJob/u);
+  assert.match(jobsSource, /RunScheduledAutoPolish/u);
+  {
+    const pipelineStart = jobsSource.indexOf("static RunPostTranscriptionPipeline");
+    const pipelineEnd = jobsSource.indexOf("static PolishPendingTranscriptsAfterSageReady", pipelineStart);
+    assert.ok(pipelineStart >= 0 && pipelineEnd > pipelineStart);
+    const pipelineBody = jobsSource.slice(pipelineStart, pipelineEnd);
+    assert.match(pipelineBody, /FinalizePipelinePlayback\(job\)/u);
+    assert.match(pipelineBody, /Manual polish only/u);
+    assert.doesNotMatch(pipelineBody, /ScheduleAutoPolishJob/u);
+  }
+  assert.match(
+    jobsSource,
+    /static IsJobAutocompleteReady\(job\) \{\s*if !IsObject\(job\)\s*return false\s*;[^\r\n]*\s*return this\.SubtitlePathForJob\(job\) != ""\s*\}/u,
+  );
+  assert.match(jobsSource, /Manual polish only/u);
+  assert.match(jobsSource, /WriteVSCodeSubtitleReloadRequest\(subtitlePath, polished\)/u);
+  assert.match(jobsSource, /if \(source = "auto"\)/u);
+  assert.match(jobsSource, /WritePolishSentenceProgress/u);
+  assert.match(jobsSource, /CollectSageCheckUnits/u);
+  assert.match(jobsSource, /One SRT cue = one Sage target/u);
+  assert.doesNotMatch(jobsSource, /PushSageCheckUnit/u);
+  assert.match(jobsSource, /SubtitleFileRevisionLite/u);
+  assert.match(jobsSource, /polish\.lock/u);
+  assert.match(jobsSource, /polishRunningJobId/u);
+  assert.match(jobsSource, /ReclaimStalePolishLocks/u);
+  assert.match(jobsSource, /polishProgressLastPostTick/u);
+  assert.match(jobsSource, /RequestPolishCancel/u);
+  assert.match(jobsSource, /RequestPolishPause/u);
+  assert.match(jobsSource, /PausePolishJob/u);
+  assert.match(
+    jobsSource,
+    /EndPolishLock\(job, !keepPaused\)[\s\S]*?ClearPolishPause\(job\.id\)[\s\S]*?this\.PublishState\(\)[\s\S]*?TypeMateDashboardPostJobSummary\(\)/u,
+  );
+  assert.match(
+    jobsSource,
+    /if this\.IsJobPolishPaused\(job\)\s*return \{ ok: true, message: "ИИ-проверка уже на паузе/u,
+  );
+  assert.match(
+    jobsSource,
+    /if \(progress\.phase = "polish_paused" \|\| this\.IsJobPolishPaused\(job\)\)/u,
+  );
+  assert.match(jobsSource, /ShouldAbortPolishRun/u);
+  assert.match(jobsSource, /SavePolishCheckpoint\(job, sourceRevision, index, total, corrected, sageReviewRows\)/u);
+  assert.match(jobsSource, /SavePolishCheckpoint\(job, sourceRevision, index - 1, total, corrected, sageReviewRows, true\)/u);
+  assert.match(jobsSource, /Mod\(done, 10\) != 0/u);
+  assert.match(jobsSource, /LoadPolishCheckpoint/u);
+  assert.match(jobsSource, /polish_paused/u);
+  assert.match(jobsSource, /TypeMateSageEnsureServerRunning/u);
+  assert.match(jobsSource, /загрузка модели/u);
+  assert.match(jobsSource, /static JobHasSageCorrections[\s\S]*?return this\.PolishReviewHasRows\(job\)/u);
+  assert.match(jobsSource, /static PolishReviewHasRows/u);
+  assert.match(jobsSource, /Reject legacy bak-diff groups/u);
+  assert.match(jobsSource, /автозамены.*предложения|предложения.*автозамены/u);
+  assert.match(jobsSource, /Table shows only Sage sentence rows/u);
+  assert.match(jobsSource, /hidePath: true/u);
+  assert.match(jobsSource, /hideJobActions: true/u);
+  assert.doesNotMatch(jobsSource, /static JobHasSageCorrections[\s\S]*?return IsObject\(this\.LoadPolishReviewView/u);
+  assert.doesNotMatch(
+    jobsSource,
+    /SageReviewGroupRowCount\(reviewGroups\) = 0\) \{\s*diffRows := this\.DiffSubtitleTextsForReview/u,
+  );
+  const sageSetupSource = fs.readFileSync(path.join(dashboardIncludesDir, "sage_setup.ahk"), "utf8");
+  assert.match(jobsSource, /reviewCount > 0/u);
+  assert.match(jobsSource, /предложений модели/u);
+  assert.match(sageSetupSource, /if \(texts\.Length > 1\)/u);
+  assert.match(sageSetupSource, /ApplyToTextsInternal/u);
+  assert.match(sageSetupSource, /cancelCallback/u);
+  assert.match(sageSetupSource, /static EnsureServerRunning\(timeoutMs := 120000, cancelCallback := ""\)/u);
+  assert.match(sageSetupSource, /ping-" stamp "\.out\.json/u);
+  assert.match(sageSetupSource, /pingInFlight/u);
+  assert.match(sageSetupSource, /pingReadyUntilTick/u);
+  assert.match(dashboardSource, /action = "pausePolishJob" && DashboardBridge\.dashboardActionPending/u);
+  assert.match(jobsSource, /WaitForSageServerReady/u);
+  assert.match(jobsSource, /TypeMateSageApplyToTexts\(\[texts\[index\]\], &oneApplied, &oneRows, "", "", false\)/u);
+  assert.match(dashboardSource, /jobProgressBarWidth/u);
+  assert.match(dashboardSource, /job\.polishRunning/u);
+  assert.match(dashboardSource, /job\.polishPaused/u);
+  assert.match(
+    dashboardSource,
+    /if \(job\.polishPaused \|\| progressPhase === 'polish_paused'\) \{[\s\S]*?return 'polishPaused'[\s\S]*?if \(job\.polishRunning \|\| progressPhase === 'polish_text'\)/u,
+  );
+  assert.match(dashboardSource, /warning-button/u);
+  assert.match(dashboardSource, /jobActionButton\('polishJobSubtitle', id, 'Продолжить[^']*', false, !job\.hasSubtitle, true, 'warning'\)/u);
+  assert.match(dashboardSource, /pausePolishJob/u);
+  assert.match(dashboardSource, /polishPaused/u);
+  assert.match(dashboardSource, /Пауза/u);
+  assert.match(dashboardSource, /Продолжить/u);
+  assert.match(
+    fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_bridge.ahk"), "utf8"),
+    /IsSoftTimeoutDashboardAction[\s\S]*?showPolishReview/u,
+  );
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_bridge.ahk"), "utf8"),
+    /RequestPolishCancel\(job\.id\)/u,
+  );
+  assert.doesNotMatch(jobsSource, /grammarReadyBefore/u);
+  assert.doesNotMatch(jobsSource, /TypeMateLanguageToolFindInstallation/u);
+  assert.match(
+    fs.readFileSync(path.resolve(__dirname, "../includes/media_folder_watcher.ahk"), "utf8"),
+    /static IgnoreExistingPath\(path\)[\s\S]*?this\.completed\[key\] := signature/u,
+  );
+  assert.doesNotMatch(jobsSource, /static OpenJobSpeakerMap\(/u);
+});
+
+test("a ready recording offers Sage from the menu and only shows a status during a scan", () => {
+  const source = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_jobs.ahk"), "utf8");
+  function between(start, end) {
+    const from = source.indexOf(start);
+    const to = source.indexOf(end, from);
+    assert.ok(from >= 0 && to > from);
+    return source.slice(from, to);
+  }
+  const { jobCardKind, jobCardBadgesHtml, jobCardActions, jobCardActionKey } = new Function("escapeHtml", [
+    between("function jobCardKind(", "function formatJobDuration("),
+    between("function jobCardBadgesHtml(", "var jobQueueDragId"),
+    between("function jobCardMoreMenu(", "function jobCardPreviewHtml("),
+    between("function jobActionButton(", "function findJob("),
+    "return { jobCardKind, jobCardBadgesHtml, jobCardActions, jobCardActionKey };",
+  ].join("\n"))(String);
+
+  const job = { status: "ready", hasSubtitle: true, needsAiCheck: true, isActive: true };
+  const kind = jobCardKind(job);
+  assert.equal(kind, "ready");
+  assert.match(jobCardBadgesHtml(job), /Текущая/u);
+  assert.match(jobCardBadgesHtml({ ...job, isRunning: true }), /job-card-state--running/u);
+  assert.match(jobCardBadgesHtml({ ...job, status: "failed" }), /Ошибка/u);
+  assert.match(jobCardBadgesHtml({ ...job, status: "cancelled" }), /Остановлено/u);
+  const [primary, menu] = jobCardActions(job, "example", kind).split("<details");
+  assert.match(primary, /data-action="continueTranscriptWork".*Продолжить расшифровку/u);
+  assert.match(menu, /data-action="openJobInVSCode"/u);
+  assert.doesNotMatch(primary, /polishJobSubtitle/u);
+  assert.doesNotMatch(primary, /openJobSubtitle/u);
+  assert.match(menu, /data-action="polishJobSubtitle".*Проверить автосубтитры с ИИ/u);
+  const checked = { ...job, needsAiCheck: false, sageCheckDone: true };
+  assert.equal(jobCardKind(checked), kind);
+  assert.notEqual(jobCardActionKey(job, kind), jobCardActionKey(checked, kind));
+  assert.match(jobCardActions(checked, "example", kind), /Правки ИИ в автосубтитрах.*Повторить проверку автосубтитров/u);
+  assert.match(jobCardBadgesHtml({ ...job, polishRunning: true }), /ИИ-проверка/u);
+  assert.match(jobCardBadgesHtml({ ...job, polishRunning: true, polishPaused: true }), /ИИ-проверка на паузе/u);
+});
+
+test("global error handler avoids recursive notification crashes", () => {
+  const errorHandlerSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_error_handler.ahk"), "utf8");
+
+  assert.match(errorHandlerSource, /static reporting := false/u);
+  assert.match(errorHandlerSource, /if this\.reporting \{[\s\S]*?this\.WriteLog\(message\)[\s\S]*?return[\s\S]*?\}/u);
+  assert.match(errorHandlerSource, /this\.reporting := true[\s\S]*?finally \{[\s\S]*?this\.reporting := false/u);
+});
+
+test("built-in punctuation comma rules polish subordinate connectors", () => {
+  const jobsSource = readJobManagerSource();
+  const dashboardSource = readDashboardSources();
+
+  assert.doesNotMatch(dashboardSource, /punctuationCorpus\|add|openPunctuationCorpus|PunctuationCorpusRow/u);
+  assert.doesNotMatch(
+    jobsSource,
+    /static AddPunctuationCorpusExample|punctuation_examples\.jsonl|RUPunct\/RUPunct_big/u,
+  );
+  assert.match(jobsSource, /static BuiltInPunctuationCommaRules/u);
+  assert.match(jobsSource, /static EnabledPunctuationCommaRules/u);
+  assert.match(jobsSource, /punctuationCommaRules:\s*this\.EnabledPunctuationCommaRules\(\)/u);
+  assert.match(jobsSource, /ApplyBuiltInPunctuationCommaRules\(text,\s*polishContext\)/u);
+  assert.match(jobsSource, /static ApplyCommaBeforeSubordinateConnector/u);
+  assert.match(jobsSource, /static ShouldInsertCommaBeforeSubordinateConnector/u);
+  assert.match(jobsSource, /static HasCommaBlockingWordBeforeConnector/u);
+  assert.match(
+    jobsSource,
+    /kindKey != "coordinate" && this\.HasCommaBlockingWordBeforeConnector\(text, connectorStart\)/u,
+  );
+  assert.match(jobsSource, /PunctuationClauseHasPredicate\(left\)[\s\S]*?PunctuationClauseHasPredicate\(right\)/u);
+  assert.match(jobsSource, /comma_before_"\s*this\.PunctuationRuleToken\(connector\)\s*"_/u);
+  assert.match(jobsSource, /connector:\s*"но"/u);
+  assert.match(jobsSource, /connector:\s*"потому что"/u);
+  assert.match(jobsSource, /connector:\s*"которым"/u);
+  assert.match(jobsSource, /punctuation_comma_disabled\.txt/u);
+  assert.match(dashboardSource, /SettingsCollapsibleGroupOpen\("Пунктуация"/u);
+  assert.match(dashboardSource, /resetPunctuationComma/u);
+  assert.match(dashboardSource, /punctuationCommaValue/u);
+  assert.match(dashboardSource, /id='transcriptRulesSearch'/u);
+  assert.doesNotMatch(
+    dashboardSource,
+    /transcriptAutocorrectSearch|transcriptFillerSearch|punctuationCommaSearch/u,
+  );
+  assert.match(
+    dashboardSource,
+    /SettingsCollapsibleGroupOpen\(\s*"Автозамены"[\s\S]*?"a"\s*,\s*"#transcriptRulesSearch"[\s\S]*?TranscriptAutocorrectRow\(styleEntries, styleBadge, autoEntries\)[\s\S]*?SettingsCollapsibleGroupOpen\(\s*"Очистка от речевого мусора"[\s\S]*?"s"\s*,\s*"#transcriptRulesSearch"[\s\S]*?SettingsCollapsibleGroupOpen\(\s*"Пунктуация"[\s\S]*?"d"\s*,\s*"#transcriptRulesSearch"\s*\)/u,
+  );
+  assert.match(
+    dashboardSource,
+    /<section class='transcript-rules-browser'[^>]*>[\s\S]*?__STYLE_GROUP__[\s\S]*?id='transcriptAutocorrectList'/u,
+  );
+  assert.match(
+    dashboardSource,
+    /StrReplace\(row, "__STYLE_GROUP__", DashboardPanels\.TranscriptStyleGroupHtml\(styleEntries, styleBadge\)\)/u,
+  );
+  assert.doesNotMatch(dashboardSource, /SettingsCollapsibleGroupOpen\(\s*"Словарь названий"/u);
+  assert.match(dashboardSource, /id='transcriptStyleGroup'/u);
+  assert.match(dashboardSource, /class='transcript-autocorrect-group transcript-style-root-group'/u);
+  assert.match(dashboardSource, /id='transcriptStyleValue'/u);
+  assert.match(dashboardSource, /TranscriptStyleDisplayRecords\(\)/u);
+  assert.match(dashboardSource, /id='transcriptStyleList'/u);
+  assert.match(dashboardSource, /function filterTranscriptRulesNow\(\)/u);
+  assert.match(dashboardSource, /if \(query && \(!transcriptAutocorrectListReady \|\| !transcriptStyleListReady\)\) \{\s*requestTranscriptRuleLists\(\)/u);
+  assert.match(dashboardSource, /function filterTranscriptStyleListNow\(query\)/u);
+  assert.match(dashboardSource, /function restoreTranscriptRuleGroups\(groups\)/u);
+  assert.match(dashboardSource, /transcriptStyleEntries/u);
+  assert.match(dashboardSource, /data-quick-action-key='r'/u);
+  assert.match(dashboardSource, /SettingsCollapsibleGroupOpen\("Автозамены"/u);
+  assert.match(dashboardSource, /SettingsCollapsibleGroupOpen\("Очистка от речевого мусора"/u);
+  assert.doesNotMatch(dashboardSource, /Слова-паразиты и речевой мусор/u);
+  assert.doesNotMatch(dashboardSource, /Автоисправления для ИИ-расшифровок/u);
+  assert.doesNotMatch(dashboardSource, /Автозамены в расшифровке/u);
+  assert.doesNotMatch(dashboardSource, /Запятые в расшифровке/u);
+  assert.match(dashboardSource, /Автодополнение и интерфейс/u);
+  assert.match(dashboardSource, /updateHotkeyPreviewFromEvent/u);
+});
+
+test("transcript name dictionary uses grouped rule editor with manual CRUD and reversible automatic rules", () => {
+  const styleSource = fs.readFileSync(
+    path.join(dashboardIncludesDir, "job_manager", "transcript_style.ahk"),
+    "utf8",
+  );
+  const cleanupSource = fs.readFileSync(
+    path.join(dashboardIncludesDir, "job_manager", "transcript_cleanup.ahk"),
+    "utf8",
+  );
+  const panelsSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_panels.ahk"), "utf8");
+  const bridgeSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_bridge.ahk"), "utf8");
+  const scriptSource = fs.readFileSync(
+    path.join(dashboardIncludesDir, "dashboard_script_transcript.ahk"),
+    "utf8",
+  );
+  const runtimeSource = fs.readFileSync(
+    path.join(dashboardIncludesDir, "dashboard_script_runtime.ahk"),
+    "utf8",
+  );
+  const suggestionsSource = fs.readFileSync(
+    path.join(dashboardIncludesDir, "dashboard_script_search_inputs.ahk"),
+    "utf8",
+  );
+  const cssSource = fs.readFileSync(
+    path.join(dashboardIncludesDir, "dashboard_app_css_settings.ahk"),
+    "utf8",
+  );
+
+  assert.match(styleSource, /static UpdateTranscriptStyleVariant\(/u);
+  assert.match(styleSource, /static DeleteTranscriptStyleVariant\(/u);
+  assert.match(styleSource, /static DeleteTranscriptStyleCanonicalVariants\(/u);
+  assert.match(styleSource, /static WriteTranscriptStyleManualLines\(/u);
+  assert.match(styleSource, /static DisabledTranscriptStyleVariants\(/u);
+  assert.match(styleSource, /static SetTranscriptStyleAutomaticVariantEnabled\(/u);
+  assert.match(styleSource, /static FilterEnabledTranscriptStyleForms\(/u);
+  assert.match(styleSource, /transcript_style_disabled\.txt/u);
+  assert.match(styleSource, /automaticVariants:\s*this\.JoinText/u);
+  assert.match(styleSource, /disabledAutomaticVariants:\s*this\.JoinText/u);
+  assert.match(styleSource, /activeAutomaticVariantCount/u);
+  assert.match(styleSource, /manualEntries:\s*record\.manualEntries/u);
+  assert.match(styleSource, /static TranscriptStylePrimaryCategory\(/u);
+  assert.match(styleSource, /"сокращения", category\.name/u);
+  assert.match(cleanupSource, /TranscriptVariantsFromHotstring\(entry\.abbr, canonical, disabled\)/u);
+  assert.match(cleanupSource, /BuiltInTranscriptStyleCanonicals\(\)/u);
+
+  assert.match(bridgeSource, /case "update"[\s\S]*?UpdateTranscriptStyleVariant/u);
+  assert.match(bridgeSource, /case "delete"[\s\S]*?DeleteTranscriptStyleVariant/u);
+  assert.match(bridgeSource, /case "deleteCanonical"[\s\S]*?DeleteTranscriptStyleCanonicalVariants/u);
+  assert.match(bridgeSource, /case "setAutomaticEnabled"[\s\S]*?SetTranscriptStyleAutomaticVariantEnabled/u);
+  assert.match(bridgeSource, /disabledAutomaticVariantCount/u);
+  assert.match(bridgeSource, /static TranscriptStyleManualEntriesJson\(/u);
+
+  assert.match(panelsSource, /static TranscriptStyleCategoryHtml\(/u);
+  assert.match(panelsSource, /static TranscriptStyleRuleHtml\(/u);
+  assert.match(panelsSource, /static TranscriptStyleManualItemHtml\(/u);
+  assert.match(panelsSource, /static TranscriptStyleMatchingOptionsHtml\(/u);
+  assert.match(panelsSource, /static TranscriptStyleGroupHtml\(/u);
+  assert.match(panelsSource, /placeholder='как распознано'/u);
+  assert.match(panelsSource, /placeholder='исправить на'/u);
+  assert.match(panelsSource, /transcript-style-category-group/u);
+  assert.match(panelsSource, /transcript-style-rule-group/u);
+  assert.match(panelsSource, /data-disabled-variants=/u);
+  assert.match(panelsSource, /transcript-style-manual-save/u);
+  assert.match(panelsSource, /Открыть в сокращениях/u);
+  assert.doesNotMatch(panelsSource, /transcript-style-list-header|class='transcript-style-item'/u);
+
+  assert.match(scriptSource, /function transcriptStyleAutomaticRowsHtml\(/u);
+  assert.match(scriptSource, /function ensureTranscriptStyleAutomaticRows\(/u);
+  assert.match(scriptSource, /function releaseTranscriptStyleAutomaticRows\(/u);
+  assert.match(scriptSource, /transcript-style-automatic-toggle/u);
+  assert.match(scriptSource, /Создать редактируемое ручное правило/u);
+  assert.match(scriptSource, /function startTranscriptStyleManualDraft\(/u);
+  assert.match(scriptSource, /TRANSCRIPT_STYLE_VARIANT_PREVIEW_LIMIT/u);
+  assert.match(scriptSource, /transcriptStyle\|update\|/u);
+  assert.match(scriptSource, /transcriptStyle\|delete\|/u);
+  assert.match(scriptSource, /transcriptStyle\|deleteCanonical\|/u);
+  assert.match(scriptSource, /transcriptStyle\|setAutomaticEnabled\|/u);
+  assert.match(scriptSource, /data-is-new=/u);
+  assert.match(scriptSource, /revealTranscriptStyleAutomaticMatch/u);
+  assert.match(scriptSource, /event\.key === 'Enter'[\s\S]*?transcript-style-manual-save/u);
+  assert.match(scriptSource, /function captureTranscriptStyleSearchState\(/u);
+  assert.match(scriptSource, /transcriptStyleSearchState\.rootOpen/u);
+  assert.match(scriptSource, /function syncTranscriptStyleGroupSearchVisibility\(query, visibleCount\)/u);
+  assert.match(scriptSource, /transcriptStyleGroup\.classList\.toggle\('is-hidden', isSearching && !hasMatches\)/u);
+  assert.match(scriptSource, /transcriptStyleGroup\.open = hasMatches/u);
+  assert.match(scriptSource, /directMatches\[directIndex\]\.open = true/u);
+  assert.match(runtimeSource, /onTranscriptStyleListClick/u);
+  assert.match(runtimeSource, /onTranscriptStyleListKeydown/u);
+  assert.match(runtimeSource, /transcript-style-automatic-toggle/u);
+  assert.match(suggestionsSource, /variantsSection\.dataset\.variants/u);
+
+  assert.match(cssSource, /\.transcript-style-category-group/u);
+  assert.match(cssSource, /\.transcript-style-root-group/u);
+  assert.match(cssSource, /\.transcript-style-rule-group/u);
+  assert.match(cssSource, /\.transcript-style-automatic-item/u);
+  assert.match(cssSource, /\.transcript-style-match-option/u);
+  assert.match(cssSource, /\.transcript-style-manual-item\.is-dirty/u);
+});
+
+test(
+  "transcript name dictionary disables only the selected automatic form",
+  {
+    skip:
+      process.platform !== "win32" ||
+      !fs.existsSync(path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe")),
+  },
+  () => {
+    const ahkExe = path.join(
+      process.env.ProgramFiles || "C:\\Program Files",
+      "AutoHotkey",
+      "v2",
+      "AutoHotkey64.exe",
+    );
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-style-disabled-ahk-"));
+    const harnessPath = path.join(directory, "transcript-style-disabled.ahk");
+    const cleanupPath = path.resolve(__dirname, "../includes/job_manager/transcript_cleanup.ahk");
+    const stylePath = path.resolve(__dirname, "../includes/job_manager/transcript_style.ahk");
+    const harness = String.raw`#Requires AutoHotkey v2
+#Warn VarUnset, Off
+
+class JobManager {
+    #Include ${cleanupPath}
+    #Include ${stylePath}
+}
+
+Fail(message) {
+    FileAppend(message, "*")
+    ExitApp(1)
+}
+
+disabled := Map()
+key := JobManager.TranscriptStyleAutomaticVariantKey("АМГ", "AMG")
+disabled[key] := { variant: "АМГ", canonical: "AMG" }
+forms := JobManager.FilterEnabledTranscriptStyleForms(["амг", "эй эм джи"], "AMG", disabled)
+if (forms.Length != 1 || forms[1] != "эй эм джи")
+    Fail("Selected form was not filtered independently.")
+if JobManager.IsTranscriptStyleAutomaticVariantDisabled(disabled, "амг", "Another")
+    Fail("Disabled state leaked to another canonical name.")
+if !JobManager.IsTranscriptStyleAutomaticVariantDisabled(disabled, "АМГ", "amg")
+    Fail("Disabled key must be case-insensitive.")
+ExitApp(0)
+`;
+
+    try {
+      fs.writeFileSync(harnessPath, harness, "utf8");
+      const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        cwd: directory,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout || "AutoHotkey style disabled harness failed");
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "punctuation comma rules preserve fixed expressions and handle clear subordinate clauses across cues",
+  {
+    skip:
+      process.platform !== "win32" ||
+      !fs.existsSync(path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe")),
+  },
+  () => {
+    const ahkExe = path.join(
+      process.env.ProgramFiles || "C:\\Program Files",
+      "AutoHotkey",
+      "v2",
+      "AutoHotkey64.exe",
+    );
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-punctuation-ahk-"));
+    const harnessPath = path.join(directory, "punctuation-rules.ahk");
+    const appUtilPath = path.resolve(__dirname, "../includes/app_util.ahk");
+    const jobsPath = path.resolve(__dirname, "../includes/jobs.ahk");
+    const harness = String.raw`#Requires AutoHotkey v2
+#Warn VarUnset, Off
+
+#Include ${appUtilPath}
+#Include ${jobsPath}
+
+class SubtitleImportFixture extends JobManager {
+    static SonaRawPath(job) {
+        return job.dir "\raw.txt"
+    }
+
+    static WriteProgress(*) {
+        return
+    }
+
+    static TranscriptPolishContext(job := "") {
+        return job.polishContext
+    }
+}
+
+Fail(message) {
+    FileAppend(message, "*")
+    ExitApp(1)
+}
+
+rules := [
+    { connector: "когда", kind: "subordinate" },
+    { connector: "что", kind: "subordinate" },
+    { connector: "чтобы", kind: "subordinate" },
+    { connector: "кто", kind: "correlative" },
+    { connector: "который", kind: "relative" },
+    { connector: "котором", kind: "relative" },
+    { connector: "а", kind: "coordinate" },
+    { connector: "но", kind: "coordinate" },
+    { connector: "по-моему", kind: "recalled_opinion_intro" },
+    { connector: "по-видимому", kind: "sentence_intro" }
+]
+context := { punctuationCommaRules: rules }
+cases := [
+    { input: "Модератор: Помните, по-моему говорили об этом.", expected: "Модератор: Помните, по-моему, говорили об этом." },
+    { input: "Помнишь, по-моему обсуждали это.", expected: "Помнишь, по-моему, обсуждали это." },
+    { input: "Помните, по-моему, говорили об этом.", expected: "Помните, по-моему, говорили об этом." },
+    { input: "Хочешь, по-моему сделаем?", expected: "Хочешь, по-моему сделаем?" },
+    { input: "Хорошо, по-моему будет.", expected: "Хорошо, по-моему будет." },
+    { input: "Сделали по-моему. По-моему и сделай.", expected: "Сделали по-моему. По-моему и сделай." },
+    { input: "Помните, по-моему мнению это важно.", expected: "Помните, по-моему мнению это важно." },
+    { input: "Помните, по-моему говоривший человек ушёл.", expected: "Помните, по-моему говоривший человек ушёл." },
+    { input: "Помните, по-моему — говорили об этом.", expected: "Помните, по-моему — говорили об этом." },
+    { input: "Напиши «Помните, по-моему говорили».", expected: "Напиши «Помните, по-моему говорили»." },
+    { input: "Напиши «Первая фраза. Помните, по-моему говорили».", expected: "Напиши «Первая фраза. Помните, по-моему говорили»." },
+    { input: "По-видимому поезд ушёл.", expected: "По-видимому, поезд ушёл." },
+    { input: "Респондент: По-видимому поезд ушёл.", expected: "Респондент: По-видимому, поезд ушёл." },
+    { input: "Он ушёл. По-видимому поезд задержался.", expected: "Он ушёл. По-видимому, поезд задержался." },
+    { input: "По-видимому, поезд ушёл.", expected: "По-видимому, поезд ушёл." },
+    { input: "Напиши «по-видимому» без ошибки.", expected: "Напиши «по-видимому» без ошибки." },
+    { input: "По-видимому и поезд ушёл.", expected: "По-видимому и поезд ушёл." },
+    { input: "По-видимому — поезд ушёл.", expected: "По-видимому — поезд ушёл." },
+    { input: "Я думал когда же он придет.", expected: "Я думал, когда же он придет." },
+    { input: "Я думал а когда же он придет.", expected: "Я думал, а когда же он придет." },
+    { input: "Я думал, но когда он придет.", expected: "Я думал, но когда он придет." },
+    { input: "Это дом в котором мы жили.", expected: "Это дом в котором мы жили." },
+    { input: "Я думаю он когда сможет прийти.", expected: "Я думаю он когда сможет прийти." },
+    { input: "Я знаю то что он придет.", expected: "Я знаю то, что он придет." },
+    { input: "Я видел тот который пришел.", expected: "Я видел тот, который пришел." },
+    { input: "Я думаю что реклама ярче.", expected: "Я думаю, что реклама ярче." },
+    { input: "Как вы считаете что можно сделать?", expected: "Как вы считаете, что можно сделать?" },
+    { input: "Можно сделать это в коммуникации чтобы было узнаваемо.", expected: "Можно сделать это в коммуникации, чтобы было узнаваемо." },
+    { input: "То, что они стараются чтобы больше людей.", expected: "То, что они стараются, чтобы больше людей." },
+    { input: "Это дорого а вкус тот же.", expected: "Это дорого, а вкус тот же." },
+    { input: "А сколько стоит?", expected: "А сколько стоит?" },
+    { input: "Буква а не нужна.", expected: "Буква а не нужна." },
+    { input: "Позвони чтобы узнать детали.", expected: "Позвони, чтобы узнать детали." },
+    { input: "Спасибо тем кто видел рекламу.", expected: "Спасибо тем, кто видел рекламу." },
+    { input: "Он сказал что угодно.", expected: "Он сказал что угодно." },
+    { input: "Он не то что отказался.", expected: "Он не то что отказался." },
+    { input: "Есть что сказать. Вот что интересно.", expected: "Есть что сказать. Вот что интересно." },
+    { input: "Потому что так удобнее.", expected: "Потому что так удобнее." },
+    { input: "Это сделали для того чтобы помочь.", expected: "Это сделали для того чтобы помочь." },
+    { input: "Понятно, что так удобнее.", expected: "Понятно, что так удобнее." }
+]
+
+for item in cases {
+    actual := JobManager.ApplyBuiltInPunctuationCommaRules(item.input, context)
+    if (JobManager.ApplyBuiltInPunctuationCommaRules(actual, context) != actual)
+        Fail("Punctuation rule is not idempotent: " item.input)
+    if (actual != item.expected)
+        Fail(item.input " => " actual " (expected " item.expected ")")
+}
+
+introInput := "Модератор: Помните, по-моему говорили об этом."
+if (JobManager.ApplyBuiltInPunctuationCommaRules(introInput, { punctuationCommaRules: [] }) != introInput)
+    Fail("Disabled introductory comma rules changed the transcript.")
+builtInIntroRules := []
+for rule in JobManager.BuiltInPunctuationCommaRules() {
+    if (rule.kind = "sentence_intro" || rule.kind = "recalled_opinion_intro")
+        builtInIntroRules.Push(rule)
+}
+if (JobManager.ApplyBuiltInPunctuationCommaRules(introInput, { punctuationCommaRules: builtInIntroRules })
+    != "Модератор: Помните, по-моему, говорили об этом.")
+    Fail("Built-in introductory comma rules are not registered.")
+
+boundaryCases := [
+    { left: "Я думаю", right: "Что реклама ярче.", gap: "100", expected: "Я думаю," },
+    { left: "Что можно сделать в такой коммуникации", right: "Чтобы узнаваемо было?", gap: "100", expected: "Что можно сделать в такой коммуникации," },
+    { left: "Я думаю", right: "Что вы думаете?", gap: "100", expected: "Я думаю" },
+    { left: "То, что они стараются", right: "чтобы больше людей", gap: "000", expected: "То, что они стараются," },
+    { left: "Было дорого", right: "а вкус тот же.", gap: "100", expected: "Было дорого," },
+    { left: "Было дорого", right: "А что вы заказали?", gap: "100", expected: "Было дорого" },
+    { left: "Я думаю", right: "Что реклама ярче.", gap: "800", expected: "Я думаю" },
+    { left: "У нас есть", right: "Что сказать.", gap: "100", expected: "У нас есть" },
+    { left: "Я думаю,", right: "Что реклама ярче.", gap: "100", expected: "Я думаю," },
+    { left: "Я думаю", right: "Респондент: Что это было?", gap: "100", expected: "Я думаю" }
+]
+for item in boundaryCases {
+    leftTime := "00:00:00,000 --> 00:00:01,000"
+    rightTime := "00:00:01," item.gap " --> 00:00:03,000"
+    records := [{ timeLine: leftTime, text: item.left }, { timeLine: rightTime, text: item.right }]
+    JobManager.ApplyReliableSubtitleBoundaryCommas(records, context)
+    JobManager.ApplyReliableSubtitleBoundaryCommas(records, context)
+    if (records[1].text != item.expected || records[2].text != item.right
+        || records[1].timeLine != leftTime || records[2].timeLine != rightTime)
+        Fail("Unexpected boundary edit: " item.left " / " item.right " => " records[1].text)
+}
+records := [{ timeLine: "00:00:00,000 --> 00:00:01,000", text: "Я думаю" },
+    { timeLine: "00:00:01,000 --> 00:00:03,000", text: "Что так удобнее." }]
+JobManager.ApplyReliableSubtitleBoundaryCommas(records, { punctuationCommaRules: [] })
+if (records[1].text != "Я думаю")
+    Fail("Disabled comma rule changed a cue.")
+
+previewBefore := "1" Chr(10) "00:00:01.000 --> 00:00:02.000" Chr(10) "Дорого а вкус тот же." Chr(10) Chr(10)
+    . "2" Chr(10) "00:00:02,000 --> 00:00:03,000" Chr(10) "Эм."
+previewAfter := "1" Chr(10) "00:00:01,000 --> 00:00:02,150" Chr(10) "Дорого, а вкус тот же." Chr(10) Chr(10)
+    . "2" Chr(10) "00:00:05,000 --> 00:00:06,000" Chr(10) "Сюда."
+groups := JobManager.SubtitlePreparationPreviewGroups(previewBefore, previewAfter)
+if (groups.Length != 3 || groups[1].rows[1][1] != "00:00:01,000 – 00:00:02,000 → 00:00:02,150"
+    || groups[1].rows[1][3] != "Дорого, а вкус тот же." || groups[2].rows[1][2] != "Эм."
+    || groups[3].rows[1][3] != "Сюда.")
+    Fail("Subtitle preparation preview lost a change, removal or addition.")
+if (JobManager.SubtitlePreparationPreviewGroups(previewBefore, StrReplace(previewBefore, ".000", ",000")).Length != 0)
+    Fail("Equivalent SRT timestamps were reported as changes.")
+
+job := { dir: A_ScriptDir, mediaBaseName: "synthetic", polishContext: {
+    punctuationCommaRules: rules, fillerPatterns: [], autocorrectRules: [], russianHyphenatedRules: [],
+    hotstringStyleRules: [], transcriptStyleRules: [], hotstringCanonicalSet: Map()
+} }
+FileAppend("[00:00:00.000 --> 00:00:01.000] Я думаю" Chr(10)
+    . "[00:00:01.100 --> 00:00:02.000] Что так удобнее.", SubtitleImportFixture.SonaRawPath(job), "UTF-8")
+if !SubtitleImportFixture.ImportSonaOutput(job)
+    Fail("The synthetic audio transcript could not be imported.")
+srt := FileRead(A_ScriptDir "\synthetic.srt", "UTF-8")
+if !InStr(srt, "00:00:00,000 --> 00:00:01,000" Chr(13) Chr(10) "Я думаю,")
+    Fail("SRT formatting dropped the cue boundary comma.")
+ExitApp(0)
+`;
+
+    try {
+      fs.writeFileSync(harnessPath, harness, "utf8");
+      const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        cwd: directory,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout || "AutoHotkey punctuation harness failed");
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "automatic subtitle cleanup preserves meaningful short replies",
+  {
+    skip:
+      process.platform !== "win32" ||
+      !fs.existsSync(path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe")),
+  },
+  () => {
+    const ahkExe = path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-short-replies-ahk-"));
+    const harnessPath = path.join(directory, "short-replies.ahk");
+    const includes = path.resolve(__dirname, "../includes");
+    const harness = String.raw`#Requires AutoHotkey v2
+#Warn VarUnset, Off
+
+#Include ${includes}\app_util.ahk
+#Include ${includes}\jobs.ahk
+
+Expect(actual, expected, label) {
+    if (actual = expected)
+        return
+    FileAppend(label ": " actual " (expected " expected ")", "*")
+    ExitApp(1)
+}
+
+; Loaded lists can still contain old and custom rules, including comma-only rules.
+patterns := JobManager.TranscriptFillerPatterns([
+    "ага", "угу", "ну да", "нет", "эм", { phrase: "да", commaMid: true, word: false }
+])
+context := {
+    fillerPatterns: patterns, autocorrectRules: [], punctuationCommaRules: [],
+    russianHyphenatedRules: [], hotstringStyleRules: [], transcriptStyleRules: [],
+    hotstringCanonicalSet: Map()
+}
+for reply in ["Да.", "Нет.", "Ага.", "Угу."] {
+    Expect(JobManager.CleanSonaText(reply, context), reply, "standalone reply")
+    record := { timeLine: "00:00:02,000 --> 00:00:11,000", text: reply }
+    kept := JobManager.FilterHallucinatedSubtitleRecords([record], &removed)
+    Expect(kept.Length, 1, "reply with a long interval")
+    Expect(removed, 0, "removed reply count")
+
+    copies := []
+    Loop JobManager.subtitleStutterMinRun {
+        start := A_Index * 2
+        copies.Push({ timeLine: JobManager.FormatSrtSeconds(start) " --> " JobManager.FormatSrtSeconds(start + 1),
+            text: reply })
+    }
+    kept := JobManager.FilterHallucinatedSubtitleRecords(copies, &removed)
+    Expect(kept.Length, copies.Length, "successive independent replies")
+    Expect(kept[1].timeLine, copies[1].timeLine, "reply timecode")
+}
+Expect(JobManager.CleanSonaText("Респондент: Ага, я понял.", context), "Респондент: Ага, я понял.", "speaker and reply")
+Expect(JobManager.CleanSonaText("Я, да, видел.", context), "Я, да, видел.", "comma-delimited reply")
+Expect(JobManager.CleanSonaText("Эм, нет, мы не поедем.", context), "Нет, мы не поедем.", "filler and negation")
+Expect(JobManager.CleanSonaText("Мы, ага, работаем здесь.", context), "Мы работаем здесь.", "parenthetical hesitation")
+Expect(JobManager.CleanSonaText("Угу. Вот этот вариант.", context), "Угу. Вот этот вариант.", "answer and pointing gesture")
+Expect(JobManager.CleanSonaText("Как бы это объяснить?", context), "Как бы это объяснить?", "meaningful particle")
+Expect(JobManager.CleanSonaText("Да, да.", context), "Да, да.", "deliberate repetition")
+Expect(JobManager.FilterHallucinatedSubtitleRecords([{ timeLine: "00:00:00,000 --> 00:00:09,000", text: "Хм." }]).Length,
+    0, "existing noise cleanup")
+ExitApp(0)
+`;
+
+    try {
+      fs.writeFileSync(harnessPath, harness, "utf8");
+      const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        cwd: directory,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout || "AutoHotkey short-reply harness failed");
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test("dashboard opens as a maximized desktop window and parks VLC", () => {
+  const dashboardSource = readDashboardCore();
+  const appControllerSource = readAppControllerSource();
+
+  const showStart = dashboardSource.indexOf("    static Show");
+  const showEnd = dashboardSource.indexOf("    static SuspendVlcAfterShow", showStart);
+  const showDashboard = dashboardSource.slice(showStart, showEnd);
+  const hideStart = dashboardSource.indexOf("    static Hide");
+  const hideEnd = dashboardSource.indexOf("    static FinishHide", hideStart);
+  const hideDashboard = dashboardSource.slice(hideStart, hideEnd);
+  const finishHideStart = dashboardSource.indexOf("    static FinishHide");
+  const finishHideEnd = dashboardSource.indexOf("    static OnClose", finishHideStart);
+  const finishHide = dashboardSource.slice(finishHideStart, finishHideEnd);
+
+  assert.ok(showStart >= 0 && showEnd > showStart);
+  assert.ok(hideStart >= 0 && hideEnd > hideStart);
+  assert.ok(finishHideStart >= 0 && finishHideEnd > finishHideStart);
+  assert.match(showDashboard, /SetTimer\(ObjBindMethod\(this,\s*"SuspendVlcAfterShow"\),\s*-1\)/u);
+  assert.match(dashboardSource, /static SuspendVlcAfterShow\(\*\)[\s\S]*?SuspendVlcForDashboardOpen\(\)/u);
+  assert.match(
+    showDashboard,
+    /SWP_HIDEWINDOW[\s\S]*?SyncWebViewBounds\(true\)[\s\S]*?this\.window\.Gui\.Show\("Maximize"\)/u,
+  );
+  assert.match(showDashboard, /ClearTopmost\(guiHwnd\)/u);
+  assert.doesNotMatch(showDashboard, /EnsureTopmost/u);
+  assert.doesNotMatch(dashboardSource, /this\.EnsureTopmost\(hwnd\)/u);
+  assert.match(dashboardSource, /static PeekGuiHwnd\(\)/u);
+  assert.match(dashboardSource, /static OpenOnStartup\(\)/u);
+  assert.match(dashboardSource, /static PrimeLayoutWhileHidden\(\)/u);
+  assert.doesNotMatch(showDashboard, /\bSleep\(/u);
+  assert.match(showDashboard, /WinActivate\("ahk_id " hwnd\)/u);
+  assert.match(hideDashboard, /ShowWindow",\s*"Ptr",\s*hwnd,\s*"Int",\s*0\)/u);
+  assert.match(hideDashboard, /SetTimer\(ObjBindMethod\(this,\s*"FinishHide",\s*hideGeneration\),\s*-1\)/u);
+  assert.match(finishHide, /AppController\.RestoreVlcAfterDashboardHide\(\)/u);
+  assert.match(hideDashboard, /ClearTopmost\(hwnd\)/u);
+  assert.match(appControllerSource, /static vlcDashboardMinimizedHwnd := 0/u);
+  assert.match(
+    appControllerSource,
+    /static SuspendVlcForDashboardOpen\(\*\)[\s\S]*?vlcDashboardMinimizedHwnd := VlcController\.RootWindow\(vlcHwnd\)[\s\S]*?MarkVlcUserMinimized\(vlcHwnd\)[\s\S]*?WinMinimize\("ahk_id " vlcHwnd\)/u,
+  );
+  assert.match(
+    appControllerSource,
+    /static RestoreVlcAfterDashboardHide\(\*\)[\s\S]*?vlcDashboardMinimizedHwnd := 0[\s\S]*?ClearUserMinimizedVlc\(vlcHwnd\)[\s\S]*?VlcController\.RestoreNoActivate\(vlcHwnd\)[\s\S]*?ScheduleActiveSubtitleLoad\(this\.vlcSubtitleFallbackPending\)/u,
+  );
+  assert.doesNotMatch(appControllerSource, /AlwaysOnTopTracker/u);
+});
+
+test("google window uses dashboard shell bounds and keeps its own topmost behavior", () => {
+  const googleSource = fs.readFileSync(path.join(dashboardIncludesDir, "google_window.ahk"), "utf8");
+  const dashboardSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard.ahk"), "utf8");
+  const appLaunchSource = fs.readFileSync(path.join(dashboardIncludesDir, "app_launch.ahk"), "utf8");
+
+  assert.match(googleSource, /Dashboard\.DefaultBounds\(referenceHwnd\)/u);
+  assert.match(googleSource, /Dashboard\.ApplyShellWindowStyles\(hwnd\)/u);
+  assert.match(googleSource, /Dashboard\.EnsureTopmost\(hwnd\)/u);
+  assert.match(googleSource, /Dashboard\.ClearTopmost\(hwnd\)/u);
+  assert.match(googleSource, /static Preload\(\*\)/u);
+  assert.match(googleSource, /PrimeHomePage\(\*\)/u);
+  assert.match(googleSource, /PrimeLayoutWhileHidden\(\)/u);
+  assert.match(
+    googleSource,
+    /SWP_HIDEWINDOW[\s\S]*SetVisibleBounds\(guiHwnd, bounds, hiddenFlags\)[\s\S]*Gui\.Show\("Maximize"\)/u,
+  );
+  assert.match(googleSource, /SetTimer\(ObjBindMethod\(this, "SyncWebViewBounds"\), -1\)/u);
+  assert.doesNotMatch(googleSource, /ApplyHiddenShellStyles|PrepareHiddenLayout/u);
+  assert.match(appLaunchSource, /GoogleWindow\.Preload/u);
+  assert.match(dashboardSource, /static ApplyShellWindowStyles\(hwnd\)/u);
+});
+
+test("google window click-to-copy injects document script and writes clipboard", () => {
+  const googleSource = fs.readFileSync(path.join(dashboardIncludesDir, "google_window.ahk"), "utf8");
+
+  assert.match(googleSource, /AddScriptToExecuteOnDocumentCreated\(this\.ClickToCopyScript\(\)\)/u);
+  assert.match(googleSource, /WebMessageReceived\(ObjBindMethod\(this, "OnWebMessage"\)\)/u);
+  assert.match(googleSource, /IsWebMessageEnabled := true/u);
+  assert.match(googleSource, /static OnWebMessage\(sender, args\)/u);
+  assert.match(googleSource, /InStr\(message, "copy\|"\) != 1/u);
+  assert.match(googleSource, /A_Clipboard := text/u);
+  assert.match(googleSource, /static ClickToCopyScript\(\)/u);
+  assert.match(googleSource, /chrome\.webview\.postMessage\('copy\|' \+ encodeURIComponent\(text\)\)/u);
+  assert.match(googleSource, /caretRangeFromPoint|caretPositionFromPoint/u);
+  assert.match(googleSource, /#searchform/u);
+  assert.match(googleSource, /#gb/u);
+  assert.match(googleSource, /isModifierBypass|event\.ctrlKey/u);
+  assert.match(googleSource, /didDrag/u);
+  assert.match(googleSource, /getSelection\(\)/u);
+});
+
+test("google hint search hotkey opens google search for the visible inline completion", () => {
+  const googleSource = fs.readFileSync(path.join(dashboardIncludesDir, "google_window.ahk"), "utf8");
+  const hotkeysSource = fs.readFileSync(path.join(dashboardIncludesDir, "hotkeys.ahk"), "utf8");
+  const findReplaceSource = fs.readFileSync(path.join(dashboardIncludesDir, "find_replace_dialog.ahk"), "utf8");
+
+  assert.match(googleSource, /static Search\(query, fromHint := false\)/u);
+  assert.match(googleSource, /google\.com\/search\?q=/u);
+  assert.match(googleSource, /static ConsumeHintCloseSeed\(/u);
+  assert.match(googleSource, /FindReplaceDialog\.OpenWithSeed\(seed\)/u);
+  assert.match(googleSource, /typemate\.rearmInlineCompletion/u);
+  assert.match(
+    googleSource,
+    /replacement := this\.copiedHintReplacement[\s\S]*?if \(replacement = ""\)[\s\S]*?return ""/u,
+  );
+  assert.match(hotkeysSource, /id: "searchGoogleHint"/u);
+  assert.match(hotkeysSource, /defaultBinding: "\^!RShift"/u);
+  assert.match(hotkeysSource, /context: "typingOrGoogleVisible"/u);
+  assert.match(hotkeysSource, /case "typingOrGoogleVisible":/u);
+  assert.match(hotkeysSource, /static SearchGoogleHint\(\*\)/u);
+  assert.match(
+    hotkeysSource,
+    /SearchGoogleHint\(\*\)[\s\S]*?GoogleWindow\.isVisible[\s\S]*?GoogleWindow\.Hide\(true\)[\s\S]*?FindReplaceDialog\.ReadInlineCompletionFindWord\(\)[\s\S]*?GoogleWindow\.Search\(hint, true\)/u,
+  );
+  assert.match(findReplaceSource, /static ReadInlineCompletionFindWord\(/u);
+  assert.match(findReplaceSource, /static TouchInlineCompletionSignal\(/u);
+  assert.match(findReplaceSource, /ageSeconds > 120/u);
+});
+
+test("legacy enter-after hotkeys are removed in favor of VS Code extension", () => {
+  const hotkeysSource = fs.readFileSync(path.join(dashboardIncludesDir, "hotkeys.ahk"), "utf8");
+  const handlersSource = fs.readFileSync(path.join(dashboardIncludesDir, "hotkeys_handlers.ahk"), "utf8");
+
+  assert.doesNotMatch(hotkeysSource, /markEnterPressed/u);
+  assert.doesNotMatch(hotkeysSource, /typingAfterEnter/u);
+  assert.match(hotkeysSource, /insertNamePlain" index[\s\S]*?defaultBinding: plainNameDefaults\[index\]/u);
+  assert.match(handlersSource, /InsertNamePlain\(num\)/u);
+  assert.doesNotMatch(handlersSource, /InputManager/u);
+});
+
+test("SRT postprocessing inserts explicit placeholders for long empty subtitle gaps", () => {
+  const jobsSource = readJobManagerSource();
+
+  assert.match(jobsSource, /static subtitleGapPlaceholderText := "\[TypeMate: нет распознанной речи\]"/u);
+  assert.match(jobsSource, /static subtitleGapPlaceholderMinSeconds := 8/u);
+  assert.match(jobsSource, /static AddSubtitleGapPlaceholders\(records\)/u);
+  assert.match(jobsSource, /startSecond - previousEnd >= this\.subtitleGapPlaceholderMinSeconds/u);
+  assert.match(jobsSource, /!isPlaceholder && previousEnd >= 0/u);
+  assert.match(jobsSource, /this\.AddSubtitleGapPlaceholders\(records\)/u);
+});
+
+test("hotstring replacement field offers inline Tab autocomplete", () => {
+  const searchInputsSource = fs.readFileSync(
+    path.join(dashboardIncludesDir, "dashboard_script_search_inputs.ahk"),
+    "utf8",
+  );
+  const controlsCssSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_app_css_controls.ahk"), "utf8");
+  const runtimeSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_runtime.ahk"), "utf8");
+
+  assert.match(searchInputsSource, /function collectHotstringReplacementSuggestions/u);
+  assert.match(searchInputsSource, /case 'hotstringGlobalReplacement'/u);
+  assert.match(searchInputsSource, /function initDashboardInlineSuggestionInputs/u);
+  assert.match(
+    searchInputsSource,
+    /inlineSuggestionInputIds = \['hotstringGlobalReplacement', 'hotstringReplacement', 'textFileSearch'\]/u,
+  );
+  assert.match(searchInputsSource, /attachInlineInputCompletion\(input,[\s\S]*?dashboardFieldCompletion\(input\)/u);
+  assert.doesNotMatch(searchInputsSource, /inline-hint-suffix/u);
+  assert.match(controlsCssSource, /\.search-input-shell input\[type='text'\] \{[\s\S]*?color: var\(--text\)/u);
+  assert.doesNotMatch(controlsCssSource, /\.search-input-shell input\[type='text'\] \{[^}]*color:\s*transparent/u);
+  const uiWebViewSource = fs.readFileSync(path.join(dashboardIncludesDir, "ui_webview.ahk"), "utf8");
+  assert.match(uiWebViewSource, /line\.append\(prefix, tail, badge\)/u);
+  assert.match(uiWebViewSource, /--inline-suggest-badge-gap:\s*10px/u);
+  assert.match(
+    uiWebViewSource,
+    /\.inline-hint \.inline-tab-badge[\s\S]*?margin-inline-start: var\(--inline-suggest-badge-gap\)/u,
+  );
+  assert.doesNotMatch(controlsCssSource, /\.search-input-shell \.inline-hint \.inline-tab-badge/u);
+  assert.doesNotMatch(controlsCssSource, /\.search-input-shell \.inline-hint-line/u);
+  assert.match(runtimeSource, /initDashboardInlineSuggestionInputs\(\)/u);
+  assert.match(searchInputsSource, /clearOnlyInputIds = \['hotstringGlobalAbbr', 'hotstringAbbr'\]/u);
+  assert.match(searchInputsSource, /function initDashboardClearInputs/u);
+  assert.match(runtimeSource, /initDashboardClearInputs\(\)/u);
+});
+
+test("hotstring global save stays disabled until form is valid", () => {
+  const hotstringsSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_hotstrings.ahk"), "utf8");
+
+  assert.match(hotstringsSource, /function hotstringGlobalFormIsComplete/u);
+  assert.match(hotstringsSource, /function syncHotstringGlobalSaveState/u);
+  assert.match(
+    hotstringsSource,
+    /hotstringGlobalSave\.disabled = !hotstringGlobalFormIsComplete\(\) \|\| hasBlockingDuplicate/u,
+  );
+  assert.match(hotstringsSource, /updateHotstringDuplicateWarning\([\s\S]*?syncHotstringGlobalSaveState\(\)/u);
+});
+
+test("hotstring duplicate warning follows the VS Code runtime key", () => {
+  const hotstringsSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_hotstrings.ahk"), "utf8");
+  const editorSource = fs.readFileSync(path.join(dashboardIncludesDir, "hotstring_editor.ahk"), "utf8");
+
+  assert.match(hotstringsSource, /function hotstringAbbrConflict/u);
+  assert.match(hotstringsSource, /hotstringAbbrConflict\(abbr, options, entryAbbr, entry\.options/u);
+  assert.match(hotstringsSource, /function normalizeHotstringAbbrKey[\s\S]*?replace\(\/ё\/g, 'е'\)/u);
+  assert.match(hotstringsSource, /function hotstringFormOptionsValue/u);
+  assert.doesNotMatch(hotstringsSource, /kinds\.push\('Текст замены'\)/u);
+  assert.match(editorSource, /static AbbrMatches/u);
+  assert.match(editorSource, /static AbbrRuntimeKey\(abbr\)[\s\S]*?StrReplace\(StrLower\(Trim\(abbr\)\), "ё", "е"\)/u);
+});
+
+test("whitespace visualizer hides single spaces and counts runs of two or more", () => {
+  const uiSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_ui.ahk"), "utf8");
+  const settingsCssSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_app_css_settings.ahk"), "utf8");
+
+  assert.match(uiSource, /function whitespaceNeedsVisualization\(value\)/u);
+  assert.match(uiSource, /return \/\\t\/\.test\(value\) \|\| \/ \{2,\}\/\.test\(value\)/u);
+  assert.match(uiSource, /if \(count < 2\) \{[\s\S]*?return repeatedHtmlSpaces\(count\)/u);
+  assert.match(uiSource, /data-space-label=\\"' \+ String\(count\)/u);
+  assert.doesNotMatch(settingsCssSource, /\.space-visual-space-run\.is-single/u);
+  assert.doesNotMatch(settingsCssSource, /\.space-visual-space-run\.is-pair/u);
+});
+
+test("hotstring group sync removes lines without Array.Sort", () => {
+  const editorSource = fs.readFileSync(path.join(dashboardIncludesDir, "hotstring_editor.ahk"), "utf8");
+  const bridgeSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_bridge.ahk"), "utf8");
+
+  assert.match(editorSource, /static SortIntegersDescending\(values\)/u);
+  assert.match(editorSource, /linesToRemove := this\.SortIntegersDescending\(linesToRemove\)/u);
+  assert.doesNotMatch(editorSource, /linesToRemove\.Sort\(/u);
+  assert.match(bridgeSource, /static IsHotstringDashboardAction\(action\)/u);
+  assert.match(bridgeSource, /action = "syncDashboard"/u);
+  assert.match(bridgeSource, /DashboardBridge\.IsHotstringDashboardAction\(action\)/u);
+});
+
+test("hotstring edit lookup scopes entry ids by category", () => {
+  const hotstringsSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_hotstrings.ahk"), "utf8");
+  const editorSource = fs.readFileSync(path.join(dashboardIncludesDir, "hotstring_editor.ahk"), "utf8");
+
+  assert.match(editorSource, /id: String\(startLine\)/u);
+  assert.match(
+    hotstringsSource,
+    /function findHotstringExpansionGroup\(entries, entry\)[\s\S]*?var categoryId = String\(entry\.categoryId \|\| ''\);[\s\S]*?return String\(item\.categoryId \|\| ''\) === categoryId/u,
+  );
+  assert.match(hotstringsSource, /formatHotstringAbbrList\(entry\.abbrs \|\| \[entry\.abbr\]\)/u);
+  assert.match(hotstringsSource, /parseHotstringAbbrList\(row\.dataset\.abbrs/u);
+});

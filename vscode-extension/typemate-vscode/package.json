@@ -1,0 +1,886 @@
+{
+  "name": "typemate-vscode",
+  "displayName": "TypeMate",
+  "description": "Инструменты TypeMate для расшифровки и проверки текста в VS Code.",
+  "version": "0.3.101",
+  "publisher": "typemate",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:plaintext",
+    "onLanguage:markdown",
+    "onCommand:typemate.handleQuickFixTap",
+    "onCommand:typemate.insertVlcTimecode",
+    "onCommand:typemate.refreshDocumentDecorations",
+    "onCommand:typemate.rescanCurrentDocument",
+    "onCommand:typemate.restartSageDocumentScan",
+    "onCommand:typemate.clearSageDocumentProblems"
+  ],
+  "contributes": {
+    "icons": {
+      "typemate-bold-tenge": {
+        "description": "Знак тенге для суммы за расшифровку.",
+        "default": {
+          "fontPath": "./tenge.woff",
+          "fontCharacter": "\\E001"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "typemate.exportFinishedTranscript",
+        "title": "TypeMate: Сохранить копию TXT для сдачи…"
+      },
+      {
+        "command": "typemate.listenToTranscriptMarks",
+        "title": "TypeMate: Прослушать фрагмент по метке…"
+      },
+      {
+        "command": "typemate.listenToNextUnclearMark",
+        "title": "TypeMate: Прослушать следующий неразборчивый фрагмент"
+      },
+      {
+        "command": "typemate.showTranscriptPreflight",
+        "title": "TypeMate: Открыть проверку перед сдачей"
+      },
+      {
+        "command": "typemate.toggleCharacterCount",
+        "title": "TypeMate: Показать или скрыть счётчик символов без пробелов"
+      },
+      {
+        "command": "typemate.reloadParticipantNames",
+        "title": "TypeMate: Применить изменения из файла имён"
+      },
+      {
+        "command": "typemate.refreshDocumentDecorations",
+        "title": "TypeMate: Обновить подсветку текста"
+      },
+      {
+        "command": "typemate.rescanCurrentDocument",
+        "title": "TypeMate: Запустить, приостановить или продолжить ИИ-проверку"
+      },
+      {
+        "command": "typemate.restartSageDocumentScan",
+        "title": "TypeMate: Запустить ИИ-проверку заново"
+      },
+      {
+        "command": "typemate.clearSageDocumentProblems",
+        "title": "TypeMate: Очистить замечания ИИ-проверки"
+      },
+      {
+        "command": "typemate.addSageCorrectionToExceptions",
+        "title": "TypeMate: Добавить фрагмент в исключения ИИ-проверки"
+      },
+      {
+        "command": "typemate.openCurrentJobActions",
+        "title": "TypeMate: Действия с текущей записью"
+      },
+      {
+        "command": "typemate.showParticipantNamesActions",
+        "title": "TypeMate: Открыть меню участников"
+      },
+      {
+        "command": "typemate.addParticipantNamesFromDocument",
+        "title": "TypeMate: Добавить имена из открытой расшифровки…"
+      },
+      {
+        "command": "typemate.openParticipantNamesFile",
+        "title": "TypeMate: Открыть файл имён"
+      },
+      {
+        "command": "typemate.openSpeakerLabelExceptionsFile",
+        "title": "TypeMate: Открыть исключения для имён"
+      },
+      {
+        "command": "typemate.importParticipantNames",
+        "title": "TypeMate: Загрузить назначения из TXT…"
+      },
+      {
+        "command": "typemate.exportParticipantNames",
+        "title": "TypeMate: Сохранить словарь имён в TXT…"
+      },
+      {
+        "command": "typemate.resetParticipantNames",
+        "title": "TypeMate: Сбросить назначения…"
+      },
+      {
+        "command": "typemate.insertParticipant1",
+        "title": "TypeMate: Вставить имя участника 1"
+      },
+      {
+        "command": "typemate.insertParticipant2",
+        "title": "TypeMate: Вставить имя участника 2"
+      },
+      {
+        "command": "typemate.insertParticipant3",
+        "title": "TypeMate: Вставить имя участника 3"
+      },
+      {
+        "command": "typemate.insertParticipant4",
+        "title": "TypeMate: Вставить имя участника 4"
+      },
+      {
+        "command": "typemate.insertParticipant5",
+        "title": "TypeMate: Вставить имя участника 5"
+      },
+      {
+        "command": "typemate.insertParticipant6",
+        "title": "TypeMate: Вставить имя участника 6"
+      },
+      {
+        "command": "typemate.insertParticipant7",
+        "title": "TypeMate: Вставить имя участника 7"
+      },
+      {
+        "command": "typemate.insertParticipant8",
+        "title": "TypeMate: Вставить имя участника 8"
+      },
+      {
+        "command": "typemate.insertParticipant9",
+        "title": "TypeMate: Вставить имя участника 9"
+      },
+      {
+        "command": "typemate.insertParticipant10",
+        "title": "TypeMate: Вставить имя участника 10"
+      },
+      {
+        "command": "typemate.insertParticipant11",
+        "title": "TypeMate: Вставить имя участника 11"
+      },
+      {
+        "command": "typemate.insertParticipant12",
+        "title": "TypeMate: Вставить имя участника 12"
+      },
+      {
+        "command": "typemate.insertModeratorRole",
+        "title": "TypeMate: Вставить «Модератор»"
+      },
+      {
+        "command": "typemate.insertRespondentRole",
+        "title": "TypeMate: Вставить «Респондент»"
+      },
+      {
+        "command": "typemate.insertInterviewerRole",
+        "title": "TypeMate: Вставить «Интервьюер»"
+      },
+      {
+        "command": "typemate.clearSpeakerParagraph",
+        "title": "TypeMate: Очистить текст реплики"
+      },
+      {
+        "command": "typemate.deleteSpeakerParagraph",
+        "title": "TypeMate: Удалить реплику"
+      },
+      {
+        "command": "typemate.acceptPreferredInlineCompletion",
+        "title": "TypeMate: Вставить подсказку"
+      },
+      {
+        "command": "typemate.acceptInlineCompletionWithComma",
+        "title": "TypeMate: Вставить подсказку с запятой"
+      },
+      {
+        "command": "typemate.acceptSkippedWordInlineCompletion",
+        "title": "TypeMate: Вставить следующее слово подсказки"
+      },
+      {
+        "command": "typemate.acceptCurrentSubtitleCue",
+        "title": "TypeMate: Вставить остаток текущего субтитра VLC"
+      },
+      {
+        "command": "typemate.gotoNextProblem",
+        "title": "TypeMate: Следующее замечание"
+      },
+      {
+        "command": "typemate.gotoPrevProblem",
+        "title": "TypeMate: Предыдущее замечание"
+      },
+      {
+        "command": "typemate.showCurrentProblemActions",
+        "title": "TypeMate: Действия с текущим замечанием"
+      },
+      {
+        "command": "typemate.fixCurrentProblem",
+        "title": "TypeMate: Исправить текущее замечание"
+      },
+      {
+        "command": "typemate.openAcceptedWordsFile",
+        "title": "TypeMate: Открыть словарь принятых слов"
+      },
+      {
+        "command": "typemate.dismissCurrentProblem",
+        "title": "TypeMate: Пропустить текущее замечание"
+      },
+      {
+        "command": "typemate.seekVlcToSelection",
+        "title": "TypeMate: Перейти в VLC к выделенному тексту"
+      },
+      {
+        "command": "typemate.restoreDismissedProblems",
+        "title": "TypeMate: Вернуть все пропущенные замечания"
+      },
+      {
+        "command": "typemate.restoreLastProblemSkip",
+        "title": "TypeMate: Отменить последний пропуск"
+      },
+      {
+        "command": "typemate.showProblemStatusMenu",
+        "title": "TypeMate: Действия вычитки"
+      },
+      {
+        "command": "typemate.toggleProblemNav",
+        "title": "TypeMate: Начать или продолжить вычитку"
+      },
+      {
+        "command": "typemate.showWorkbenchNavMenu",
+        "title": "TypeMate: Меню переходов VS Code"
+      },
+      {
+        "command": "typemate.openTranscriptMediaInVlc",
+        "title": "TypeMate: Открыть запись для текущего TXT в VLC",
+        "enablement": "isWindows && resourceScheme == file && resourceExtname == .txt"
+      }
+    ],
+    "configuration": {
+      "title": "TypeMate",
+      "properties": {
+        "typemate.characterCountEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Показывать в строке состояния число символов без пробелов в документе или выделенном тексте."
+        },
+        "typemate.namesPath": {
+          "type": "string",
+          "default": "",
+          "description": "Путь к словарю имён. Если поле пусто, используется %APPDATA%\\TypeMate\\names.txt."
+        },
+        "typemate.expandParticipantDigitsOnBlankLine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Вставлять имена участников клавишами 1–9, 0, − и = в начале строки."
+        },
+        "typemate.expandSpeakerRolesOnBlankLine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Вставлять метки «Модератор», «Респондент» и «Интервьюер» клавишами М, Р и И в начале строки."
+        },
+        "typemate.typewriterScrollEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "При переходе на новую строку ставить её в центр редактора."
+        },
+        "typemate.typewriterScrollOffset": {
+          "type": "integer",
+          "default": 0,
+          "description": "Смещение центра прокрутки относительно строки набора. Отрицательное значение оставляет строку набора ниже центра."
+        },
+        "typemate.russianQuoteCorrectionEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Оформлять прямую речь и явные буквенные обозначения кавычками «ёлочками»."
+        },
+        "typemate.centeredLayoutOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Включать центрированную область редактирования при запуске TypeMate в рабочей папке."
+        },
+        "typemate.formatAdjacentTimecodes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Объединять соседние таймкоды. Например, (01:22:56)(01:23:10) превращается в (01:22:56 – 01:23:10)."
+        },
+        "typemate.doubleSpaceCommaEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Заменять два быстрых пробела после слова на запятую и один пробел."
+        },
+        "typemate.typingPunctuationEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Добавлять недостающие пробелы и однозначные запятые в текущей фразе, оформлять сочетания многоточия со знаками вопроса и восклицания при наборе TXT и SRT."
+        },
+        "typemate.capitalizationCorrectionEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Исправлять регистр букв при наборе."
+        },
+        "typemate.hyphenCorrectionEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Вставлять дефисы в русских составных словах при наборе."
+        },
+        "typemate.emDashCorrectionEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Превращать дефис после пробела в длинное тире. В составных словах дефис сохраняется."
+        },
+        "typemate.capitalizationCorrectionNamesEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Писать известные имена из словаря TypeMate с заглавной буквы."
+        },
+        "typemate.capitalizationCorrectionSentenceStartsEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Исправлять строчную букву в начале предложения, когда его граница ясна."
+        },
+        "typemate.capitalizationCorrectionTwoInitialCapsEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Исправлять две заглавные буквы подряд в начале слова. Например, THe → The."
+        },
+        "typemate.capitalizationCorrectionApostropheCapsEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Исправлять случайную заглавную букву после апострофа. Например, don'T → don't."
+        },
+        "typemate.capitalizationCorrectionTrailingUppercaseBeforeCommaEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Исправлять случайную заглавную русскую букву перед запятой. Например, ТакоЙ, → Такой,."
+        },
+        "typemate.capitalizationExceptions": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Слова с особым регистром. Например, iPhone."
+        },
+        "typemate.repeatedWordHighlightEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Подсвечивать соседние повторяющиеся слова и отмечать их на полосе прокрутки."
+        },
+        "typemate.speakerNameCheckEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Подсвечивать имена перед двоеточием, которых нет в словаре TypeMate."
+        },
+        "typemate.singleLetterWordCheckEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Помечать случайные одиночные буквы. Предлоги и частицы из списка исключений пропускаются."
+        },
+        "typemate.singleLetterWordExceptions": {
+          "type": "array",
+          "default": [
+            "а",
+            "б",
+            "в",
+            "ж",
+            "и",
+            "к",
+            "о",
+            "с",
+            "у",
+            "я",
+            "a",
+            "i"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Одиночные буквы, которые можно использовать как отдельные слова."
+        },
+        "typemate.timecodeHighlightEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Подсвечивать таймкоды в формате ЧЧ:ММ:СС. Интервалы в скобках выделяются отдельно."
+        },
+        "typemate.speakerLabelHighlightEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Подсвечивать имена говорящих в начале реплик. Метки модератора и интервьюера имеют свой цвет."
+        },
+        "typemate.staffSpeakerLabelColor": {
+          "type": "string",
+          "default": "#b8a4ee",
+          "pattern": "^#?[0-9A-Fa-f]{6}$",
+          "description": "Цвет меток модератора и интервьюера."
+        },
+        "typemate.respondentSpeakerLabelColor": {
+          "type": "string",
+          "default": "#9c7cf5",
+          "pattern": "^#?[0-9A-Fa-f]{6}$",
+          "description": "Цвет имён участников."
+        },
+        "typemate.timecodeHighlightColor": {
+          "type": "string",
+          "default": "#f8cf6d",
+          "pattern": "^#?[0-9A-Fa-f]{6}$",
+          "description": "Цвет таймкодов и интервалов."
+        },
+        "typemate.duplicateSpeakerHighlightEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Помечать реплики без имени и соседние реплики с повторяющимся именем."
+        },
+        "typemate.duplicateSpeakerParagraphFillColor": {
+          "type": "string",
+          "default": "#E848C8",
+          "pattern": "^#?[0-9A-Fa-f]{6}$",
+          "description": "Цвет фона для реплик без имени или с повторяющимся именем говорящего."
+        },
+        "typemate.paragraphPunctuationCheckEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Помечать абзацы, в конце которых не хватает знака препинания или таймкода."
+        },
+        "typemate.paragraphEndPeriodOnEnterEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ставить точку при переходе на новую строку после реплики без завершающего знака."
+        },
+        "typemate.russianSpellingEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Подчёркивать русские опечатки и ошибки падежа после предлогов при локальной проверке TypeMate. Правый Shift исправляет ближайшую опечатку слева или открывает варианты."
+        },
+        "typemate.sageCorrectionEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Показывать кнопку ручной ИИ-проверки. Проверка запускается по нажатию."
+        },
+        "typemate.sageCorrectionTimeoutMs": {
+          "type": "number",
+          "default": 45000,
+          "minimum": 10000,
+          "maximum": 600000,
+          "description": "Время ожидания ответа ИИ при проверке одного абзаца в миллисекундах."
+        },
+        "typemate.sageModelId": {
+          "type": "string",
+          "default": "ai-forever/sage-fredt5-distilled-95m",
+          "description": "Идентификатор модели Hugging Face для локальной ручной ИИ-проверки."
+        },
+        "typemate.sageCheckScope": {
+          "type": "string",
+          "enum": [
+            "paragraph",
+            "speakerTurn",
+            "sentence"
+          ],
+          "default": "paragraph",
+          "description": "Единица проверки текста. По умолчанию проверяется реплика или абзац целиком. Режим sentence проверяет по предложениям."
+        },
+        "typemate.sageBatchSize": {
+          "type": "number",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 32,
+          "description": "Размер группы абзацев для запросов к локальной модели. При пошаговой проверке документа прогресс обновляется по одному абзацу."
+        },
+        "typemate.sageThreads": {
+          "type": "string",
+          "default": "auto",
+          "description": "Число потоков процессора для ИИ-проверки. auto выбирает умеренную нагрузку, max использует все потоки."
+        },
+        "typemate.sageProcessPriority": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "belowNormal",
+            "idle"
+          ],
+          "default": "normal",
+          "description": "Приоритет процесса ручной ИИ-проверки в Windows. belowNormal освобождает больше ресурсов для других приложений."
+        },
+        "typemate.sageCorrectionIgnoreWords": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Слова и фразы, которые ИИ-проверка пропускает в дополнение к именам и сокращениям TypeMate."
+        },
+        "typemate.repeatedWordIgnorePairs": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Допустимые повторы. Например, «да» исключает из проверки сочетание «да да»."
+        },
+        "typemate.workbenchNavMenuEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Показывать шестерёнку для перехода к разделам и командам VS Code."
+        },
+        "typemate.transcriberKeyGuardEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "В профиле Transcriber блокировать сочетания, которые могут случайно удалить или скопировать строки, массово изменить текст либо увести фокус из расшифровки."
+        },
+        "typemate.workbenchNavMenuItems": {
+          "type": "array",
+          "default": [
+            {
+              "label": "Проводник",
+              "target": "explorer",
+              "tooltip": "Файлы проекта",
+              "group": "Работа с текстом"
+            },
+            {
+              "label": "Поиск по файлам",
+              "target": "search",
+              "group": "Работа с текстом"
+            },
+            {
+              "label": "Проблемы",
+              "target": "command.workbench.actions.view.problems",
+              "tooltip": "Ошибки и предупреждения",
+              "group": "Работа с текстом"
+            },
+            {
+              "label": "Показать или скрыть боковую панель",
+              "target": "command.workbench.action.toggleSidebarVisibility",
+              "group": "Работа с текстом"
+            },
+            {
+              "label": "Командная палитра",
+              "target": "commands",
+              "group": "Работа с текстом"
+            },
+            {
+              "label": "Настройки VS Code",
+              "target": "settings",
+              "group": "Настройка редактора"
+            },
+            {
+              "label": "Горячие клавиши",
+              "target": "command.workbench.action.openGlobalKeybindings",
+              "tooltip": "Сочетания клавиш",
+              "group": "Настройка редактора"
+            },
+            {
+              "label": "Расширения",
+              "target": "extensions",
+              "group": "Настройка редактора"
+            },
+            {
+              "label": "Профили",
+              "target": "profiles",
+              "group": "Настройка редактора"
+            }
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "description": "Название пункта меню."
+              },
+              "target": {
+                "type": "string",
+                "description": "Имя раздела VS Code или идентификатор команды."
+              },
+              "name": {
+                "type": "string",
+                "description": "Имя раздела для совместимости с Activitus Bar."
+              },
+              "tooltip": {
+                "type": "string",
+                "description": "Дополнительная подпись к пункту меню."
+              },
+              "group": {
+                "type": "string",
+                "description": "Заголовок группы для соседних пунктов меню."
+              }
+            }
+          },
+          "description": "Пункты меню навигации. Поддерживаются разделы explorer, search, extensions, settings и profiles, а также команды VS Code с префиксом command."
+        },
+        "typemate.problemStatusBarEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Показывать замечания текущего файла справа в строке состояния."
+        },
+        "typemate.problemNavigationNextKey": {
+          "type": "string",
+          "default": "alt+]",
+          "description": "Сочетание клавиш для перехода к следующему замечанию."
+        },
+        "typemate.problemNavigationPrevKey": {
+          "type": "string",
+          "default": "alt+[",
+          "description": "Сочетание клавиш для перехода к предыдущему замечанию."
+        },
+        "typemate.problemNavigationFixKey": {
+          "type": "string",
+          "default": "ctrl+alt+.",
+          "description": "Сочетание клавиш для исправления текущего замечания."
+        },
+        "typemate.problemNavigationDismissKey": {
+          "type": "string",
+          "default": "ctrl+alt+,",
+          "description": "Сочетание клавиш для пропуска текущего замечания."
+        },
+        "typemate.hotstringExpansionEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Раскрывать сокращения TypeMate при вводе пробела, Enter или знака препинания."
+        },
+        "typemate.hotstringHintStatusBarEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Показывать один вариант раскрытия сокращения в строке состояния."
+        },
+        "typemate.hotstringHintEditorBadgeEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Показывать подходящие сокращения рядом с набираемым словом."
+        },
+        "typemate.hotstringHintMinPrefixLength": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "Минимальное число набранных символов для показа подсказок по сокращениям."
+        },
+        "typemate.hotstringHintBadgeMaxMatches": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 6,
+          "description": "Максимальное число вариантов сокращений возле курсора."
+        },
+        "typemate.inlineAutocompleteEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Подсказывать слова из субтитров, соответствующих текущей записи и позиции в VLC."
+        },
+        "typemate.participantDictionaryAutocompleteEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Предлагать имена из всего словаря при наборе расшифровки, если среди назначенных участников нет подходящего имени."
+        },
+        "typemate.wrongLayoutCorrectionEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Исправлять явно английские слова, набранные в русской раскладке, после пробела или Enter. Раскладка клавиатуры сохраняется."
+        },
+        "typemate.debugAutocomplete": {
+          "type": "boolean",
+          "default": false,
+          "description": "Записывать события показа и вставки подсказок в журнал «TypeMate Autocomplete»."
+        },
+        "typemate.minAutocompletePrefixLength": {
+          "type": "number",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "Минимальное число набранных символов для подсказки из субтитров."
+        },
+        "typemate.statePath": {
+          "type": "string",
+          "default": "",
+          "description": "Путь к файлу состояния TypeMate. Если поле пусто, используется %APPDATA%\\TypeMate\\state.json."
+        },
+        "typemate.vlcStatusUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080/requests/status.xml",
+          "description": "Адрес локального интерфейса VLC для чтения позиции воспроизведения."
+        },
+        "typemate.vlcHttpAuthHeader": {
+          "type": "string",
+          "default": "Basic OjAwMDA=",
+          "description": "Заголовок авторизации для локального интерфейса VLC."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "key": "f20",
+        "command": "typemate.handleQuickFixTap",
+        "when": "isWindows && editorTextFocus && !editorReadonly && !codeActionMenuVisible"
+      },
+      {
+        "key": "f20",
+        "command": "acceptSelectedCodeAction",
+        "when": "isWindows && !editorReadonly && codeActionMenuVisible && !codeActionMenuFilterFocused"
+      },
+      {
+        "key": "f21",
+        "command": "typemate.insertVlcTimecode",
+        "when": "isWindows && editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "1",
+        "command": "typemate.insertParticipant1",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "2",
+        "command": "typemate.insertParticipant2",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "3",
+        "command": "typemate.insertParticipant3",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "4",
+        "command": "typemate.insertParticipant4",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "5",
+        "command": "typemate.insertParticipant5",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "6",
+        "command": "typemate.insertParticipant6",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "7",
+        "command": "typemate.insertParticipant7",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "8",
+        "command": "typemate.insertParticipant8",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "9",
+        "command": "typemate.insertParticipant9",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "0",
+        "command": "typemate.insertParticipant10",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "-",
+        "command": "typemate.insertParticipant11",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "=",
+        "command": "typemate.insertParticipant12",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+      },
+      {
+        "key": "shift+tab",
+        "command": "typemate.acceptCurrentSubtitleCue",
+        "when": "editorTextFocus && inlineSuggestionVisible && !editorReadonly && !editorHasSelection && !suggestWidgetVisible && !editorTabMovesFocus"
+      },
+      {
+        "key": "escape",
+        "command": "typemate.keepInlineSuggestion",
+        "when": "editorTextFocus && inlineSuggestionVisible && typemate.inlineSuggestionPresented && !inlineEditVisible && !editorHasSelection && !editorHasMultipleSelections && !suggestWidgetVisible && !findWidgetVisible && !renameInputVisible && !inSnippetMode && !parameterHintsVisible && !editorHoverVisible && !markersNavigationVisible"
+      },
+      {
+        "key": "ctrl+right",
+        "command": "-editor.action.inlineSuggest.acceptNextWord"
+      },
+      {
+        "key": "ctrl+left",
+        "command": "-editor.action.inlineSuggest.acceptNextWord"
+      },
+      {
+        "key": "cmd+right",
+        "command": "-editor.action.inlineSuggest.acceptNextWord"
+      },
+      {
+        "key": "cmd+left",
+        "command": "-editor.action.inlineSuggest.acceptNextWord"
+      },
+      {
+        "key": "ctrl+right",
+        "command": "cursorWordEndRight",
+        "when": "textInputFocus && inlineSuggestionVisible"
+      },
+      {
+        "key": "ctrl+left",
+        "command": "cursorWordLeft",
+        "when": "textInputFocus && inlineSuggestionVisible"
+      },
+      {
+        "key": "cmd+right",
+        "command": "cursorWordEndRight",
+        "when": "textInputFocus && inlineSuggestionVisible"
+      },
+      {
+        "key": "cmd+left",
+        "command": "cursorWordLeft",
+        "when": "textInputFocus && inlineSuggestionVisible"
+      },
+      {
+        "key": "right",
+        "command": "-editor.action.inlineSuggest.commit"
+      },
+      {
+        "key": "м",
+        "command": "typemate.insertModeratorRole",
+        "args": "м",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart && typemate.expandSpeakerRolesEnabled"
+      },
+      {
+        "key": "р",
+        "command": "typemate.insertRespondentRole",
+        "args": "р",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart && typemate.expandSpeakerRolesEnabled"
+      },
+      {
+        "key": "и",
+        "command": "typemate.insertInterviewerRole",
+        "args": "и",
+        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart && typemate.expandSpeakerRolesEnabled"
+      },
+      {
+        "key": "ctrl+shift+backspace",
+        "command": "typemate.clearSpeakerParagraph",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+backspace",
+        "command": "typemate.speakerDraftBackspace",
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && !inSnippetMode && !suggestWidgetVisible && editorLangId == plaintext && typemate.speakerDraftBackspace"
+      },
+      {
+        "key": "ctrl+shift+alt+backspace",
+        "command": "typemate.deleteSpeakerParagraph",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "alt+]",
+        "command": "typemate.gotoNextProblem",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "alt+[",
+        "command": "typemate.gotoPrevProblem",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+alt+.",
+        "command": "typemate.fixCurrentProblem",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+alt+,",
+        "command": "typemate.dismissCurrentProblem",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+z",
+        "mac": "cmd+z",
+        "command": "typemate.undoProblemSkip",
+        "when": "typemate.canUndoProblemSkip && (editorTextFocus || statusBarFocused)"
+      }
+    ]
+  }
+}

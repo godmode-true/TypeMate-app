@@ -1,0 +1,425 @@
+{
+  "name": "Transcriber",
+  "extensions": [
+    "beardedbear.beardedtheme@10.1.0",
+    "aster.vscode-subtitles@0.4.0",
+    "arturodent.find-and-transform@6.1.2",
+    "ms-ceintl.vscode-language-pack-ru"
+  ],
+  "settings": {
+    "[plaintext]": {
+      "editor.autoClosingBrackets": "never",
+      "editor.autoClosingQuotes": "never",
+      "editor.autoIndent": "none",
+      "editor.codeActionsOnSave": {
+        "source.typemateTextNormalize": "always"
+      }
+    },
+    "[srt]": {
+      "editor.autoClosingBrackets": "never",
+      "editor.autoClosingQuotes": "never",
+      "editor.autoIndent": "none",
+      "editor.codeActionsOnSave": {
+        "source.typemateSrtNormalize": "always"
+      }
+    },
+    "editor.formatOnSave": false,
+    "editor.formatOnPaste": false,
+    "editor.formatOnType": false,
+    "files.autoSave": "afterDelay",
+    "files.autoSaveDelay": 10000,
+    "editor.codeActions.triggerOnFocusChange": true,
+    "editor.fontFamily": "'JetBrains Mono', monospace",
+    "editor.fontSize": 22,
+    "editor.lineHeight": 2,
+    "editor.cursorBlinking": "solid",
+    "editor.cursorWidth": 3,
+    "editor.cursorSmoothCaretAnimation": "off",
+    "editor.smoothScrolling": false,
+    "editor.mouseWheelZoom": true,
+    "editor.wordWrap": "on",
+    "editor.wrappingIndent": "same",
+    "editor.wrappingStrategy": "advanced",
+    "editor.largeFileOptimizations": true,
+    "editor.scrollBeyondLastLine": false,
+    "editor.scrollBeyondLastColumn": 0,
+    "editor.scrollbar.horizontal": "hidden",
+    "editor.scrollbar.horizontalScrollbarSize": 0,
+    "editor.scrollbar.ignoreHorizontalScrollbarInContentHeight": true,
+    "editor.scrollbar.verticalScrollbarSize": 20,
+    "editor.padding.top": 700,
+    "editor.padding.bottom": 48,
+    "editor.lineNumbers": "off",
+    "editor.glyphMargin": false,
+    "editor.renderLineHighlight": "none",
+    "editor.renderWhitespace": "none",
+    "editor.stickyScroll.enabled": false,
+    "editor.minimap.enabled": true,
+    "editor.minimap.autohide": "mouseover",
+    "editor.minimap.maxColumn": 200,
+    "editor.minimap.showSlider": "always",
+    "editor.minimap.size": "fill",
+    "editor.unicodeHighlight.nonBasicASCII": false,
+    "editor.unicodeHighlight.ambiguousCharacters": false,
+    "editor.unicodeHighlight.invisibleCharacters": false,
+    "editor.inlineSuggest.enabled": true,
+    "editor.inlineSuggest.showToolbar": "never",
+    "editor.inlineSuggest.suppressSuggestions": true,
+    "editor.inlineSuggest.edits.enabled": false,
+    "editor.inlineSuggest.syntaxHighlightingEnabled": false,
+    "editor.quickSuggestions": {
+      "comments": false,
+      "other": false,
+      "strings": false
+    },
+    "editor.suggestOnTriggerCharacters": false,
+    "editor.suggest.preview": false,
+    "editor.suggest.showWords": false,
+    "editor.suggest.localityBonus": false,
+    "editor.suggest.selectionMode": "never",
+    "editor.snippetSuggestions": "none",
+    "editor.acceptSuggestionOnCommitCharacter": false,
+    "editor.acceptSuggestionOnEnter": "off",
+    "editor.tabCompletion": "off",
+    "editor.wordBasedSuggestions": "off",
+    "chat.disableAIFeatures": true,
+    "editor.parameterHints.enabled": false,
+    "editor.hover.delay": 120,
+    "editor.codeLens": false,
+    "editor.inlayHints.enabled": "off",
+    "editor.lightbulb.enabled": "off",
+    "editor.selectionHighlight": false,
+    "editor.occurrencesHighlight": "off",
+    "editor.matchBrackets": "never",
+    "editor.bracketPairColorization.enabled": false,
+    "editor.guides.bracketPairs": false,
+    "editor.guides.highlightActiveBracketPair": false,
+    "editor.links": false,
+    "editor.colorDecorators": false,
+    "editor.semanticHighlighting.enabled": false,
+    "editor.accessibilitySupport": "off",
+    "accessibility.signalOptions.volume": 0,
+    "accessibility.signals.lineHasInlineSuggestion": {
+      "sound": "off"
+    },
+    "workbench.colorTheme": "Bearded Theme Black & Gold",
+    "breadcrumbs.enabled": false,
+    "workbench.activityBar.location": "hidden",
+    "workbench.notifications.position": "top-right",
+    "workbench.notifications.showInTitleBar": false,
+    "workbench.navigationControl.enabled": false,
+    "workbench.editor.editorActionsLocation": "titleBar",
+    "workbench.editor.empty.hint": "hidden",
+    "workbench.editor.decorations.badges": false,
+    "workbench.editor.decorations.colors": false,
+    "workbench.editor.showTabIndex": true,
+    "workbench.editor.tabSizing": "shrink",
+    "workbench.editor.wrapTabs": true,
+    "workbench.startupEditor": "none",
+    "workbench.panel.opensMaximized": "always",
+    "workbench.secondarySideBar.defaultVisibility": "hidden",
+    "workbench.settings.showAISearchToggle": false,
+    "workbench.tree.enableStickyScroll": false,
+    "workbench.tree.renderIndentGuides": "none",
+    "workbench.list.smoothScrolling": false,
+    "workbench.reduceMotion": "on",
+    "workbench.editor.restoreViewState": true,
+    "workbench.editor.sharedViewState": false,
+    "workbench.editor.centeredLayoutAutoResize": true,
+    "workbench.editor.centeredLayoutFixedWidth": false,
+    "zenMode.centerLayout": true,
+    "zenMode.hideStatusBar": false,
+    "zenMode.restore": false,
+    "typemate.inlineAutocompleteEnabled": true,
+    "typemate.minAutocompletePrefixLength": 1,
+    "typemate.hotstringHintStatusBarEnabled": true,
+    "typemate.hotstringHintEditorBadgeEnabled": false,
+    "typemate.hotstringHintMinPrefixLength": 2,
+    "typemate.hotstringHintBadgeMaxMatches": 2,
+    "typemate.problemStatusBarEnabled": true,
+    "typemate.workbenchNavMenuEnabled": true,
+    "typemate.centeredLayoutOnStartup": true,
+    "typemate.repeatedWordHighlightEnabled": true,
+    "typemate.timecodeHighlightEnabled": true,
+    "typemate.speakerLabelHighlightEnabled": true,
+    "typemate.duplicateSpeakerHighlightEnabled": true,
+    "typemate.paragraphPunctuationCheckEnabled": true,
+    "typemate.paragraphEndPeriodOnEnterEnabled": true,
+    "typemate.capitalizationCorrectionEnabled": true,
+    "typemate.capitalizationCorrectionNamesEnabled": true,
+    "typemate.capitalizationCorrectionSentenceStartsEnabled": true,
+    "typemate.capitalizationCorrectionTwoInitialCapsEnabled": true,
+    "typemate.capitalizationCorrectionApostropheCapsEnabled": true,
+    "typemate.capitalizationCorrectionTrailingUppercaseBeforeCommaEnabled": true,
+    "typemate.doubleSpaceCommaEnabled": true,
+    "typemate.russianQuoteCorrectionEnabled": true,
+    "typemate.emDashCorrectionEnabled": true,
+    "typemate.hyphenCorrectionEnabled": true,
+    "typemate.formatAdjacentTimecodes": true,
+    "typemate.expandParticipantDigitsOnBlankLine": true,
+    "typemate.expandSpeakerRolesOnBlankLine": true,
+    "typemate.sageCorrectionEnabled": true,
+    "typemate.sageBatchSize": 4,
+    "typemate.sageCheckScope": "speakerTurn",
+    "typemate.staffSpeakerLabelColor": "#B8A4EE",
+    "typemate.respondentSpeakerLabelColor": "#9C7CF5",
+    "typemate.timecodeHighlightColor": "#F8CF6D",
+    "typemate.duplicateSpeakerParagraphFillColor": "#E848C8",
+    "[json]": {
+      "editor.defaultFormatter": "vscode.json-language-features"
+    },
+    "findInCurrentFile": {
+      "textNormalize": {
+        "title": "Нормализовать текст",
+        "find": [
+          "[\\u00A0\\u2000-\\u200F\\u202F\\u205F\\u3000]",
+          "([ \\t,;:-])\\1+",
+          "^[ \\t]+|[ \\t]+(?=\\r?\\n)",
+          "[ \\t]+([.,;:!?])",
+          "[ \\t]([–‒―‐‑-])[ \\t]",
+          "(?:…|\\.\\.\\.)([?!])",
+          "([?!])(?:…|\\.\\.{1,2})",
+          "\\.\\.\\.",
+          ",{2,}",
+          "[“”‹›❝❞❮❯❛❜〝〞]",
+          "(\\.)(\")(?=\\s|$)",
+          "(\"\")(?=[A-Za-zА-Яа-яЁё0-9])",
+          "(\")(?=[A-Za-zА-Яа-яЁё0-9])",
+          "([?!…]?)(\")((?=[.,?!…:;)\"]|\\s))",
+          "ё",
+          "(\\d+)-(\\d+)",
+          "^([a-zа-яё])",
+          "([.!?…])([»”\"')\\]]*)[ \\t]+([a-zа-яё])",
+          "([а-яё]{2,})([А-ЯЁ])(,)",
+          "^([A-ZА-ЯЁ][A-Za-zА-Яа-яё\\d+]*(?: [1-9])?:)[ \\t]+([а-яё])"
+        ],
+        "replace": [
+          " ",
+          "$1",
+          "",
+          "$1",
+          " — ",
+          "$1..",
+          "$1..",
+          "…",
+          ",",
+          "\"",
+          "$2$1",
+          "««",
+          "«",
+          "$1»$3",
+          "е",
+          "$1–$2",
+          "\\U$1",
+          "$1$2 \\U$3",
+          "$1\\L$2$3",
+          "$1 \\U$2"
+        ],
+        "isRegex": true,
+        "matchCase": true,
+        "preserveSelections": true
+      },
+      "srtNormalize": {
+        "title": "Очистить сырую SRT-расшифровку",
+        "find": [
+          "(?<=^|\\s)(Понятно\\.|Хорошо\\.|[Аа]га\\.|[Уу]гу\\.|Поняла\\.|Понял\\.|Так\\.|Вот\\.|Там\\.|Отлично\\.|А, понятно\\.|Ясно\\.)(?=$|\\s)",
+          "(?<=^|\\s)([Вв]от|[Нн]у)(?=$|\\s)",
+          "(?<=^|\\s)(Ну,)(?=$|\\s)",
+          "(, вот,|, получается,|, знаете,|, видите,|, смотрите,|, ребят,)(?=$|\\s)",
+          "(?<=^|\\s)Нету(?=\\s|$|[.,!?:;])",
+          "(?<=^|\\s)нету(?=\\s|$|[.,!?:;])",
+          "(, ну,|, там,)(?=$|\\s)",
+          "(?<=^|\\s)([Кк])ак раз-таки(?=\\s|$|[.,!?:;])",
+          "(?<=^|\\s)как бы(?!\\s(?:вы|я|так|он|мы|они|она|им)(?=\\s|$|[.,!?:;]))[.,!?:;]?",
+          "(?<=^|\\s)Да, да, да\\.(?=$|\\s)",
+          "(?<=^|\\s)прям(?=$|\\s)",
+          ",\\s*получается([.?])",
+          "(?<!\\S)номер\\s+(\\d+)",
+          "([ \\t,])\\1+",
+          "^[ \\t]+|[ \\t]+(?=\\r?\\n)",
+          "^\\s*$(?:\\r?\\n^\\s*$)+"
+        ],
+        "replace": [
+          "",
+          "",
+          "",
+          "",
+          "Нет",
+          "нет",
+          ",",
+          "$1ак раз таки",
+          "",
+          "Да.",
+          "",
+          "$1",
+          "№$1",
+          "$1",
+          "",
+          ""
+        ],
+        "isRegex": true,
+        "matchCase": true,
+        "preserveSelections": true
+      }
+    },
+    "terminal.integrated.smoothScrolling": false,
+    "terminal.integrated.stickyScroll.enabled": false,
+    "inlineChat.lineNaturalLanguageHint": false,
+    "typemate.typewriterScrollEnabled": true,
+    "typemate.typewriterScrollOffset": 0,
+    "typemate.transcriberKeyGuardEnabled": true
+  },
+  "typingGuards": {
+    "blocked": [
+      "ctrl+shift+k",
+      "shift+alt+up",
+      "shift+alt+down",
+      "ctrl+shift+l",
+      "ctrl+shift+h",
+      "ctrl+shift+w",
+      "ctrl+k ctrl+w",
+      "ctrl+shift+n",
+      "ctrl+j",
+      "ctrl+`",
+      "ctrl+shift+`",
+      "ctrl+shift+u",
+      "ctrl+shift+x",
+      "ctrl+shift+g",
+      "ctrl+shift+d",
+      "ctrl+alt+i",
+      "ctrl+i",
+      "f5",
+      "ctrl+f5",
+      "f9"
+    ],
+    "requiresSelection": ["ctrl+x", "shift+delete"]
+  },
+  "keybindings": [
+    {
+      "key": "ctrl+space",
+      "command": "-editor.action.triggerSuggest",
+      "when": "editorHasCompletionItemProvider && textInputFocus && !editorReadonly && !suggestWidgetVisible"
+    },
+    {
+      "key": "ctrl+space",
+      "command": "-workbench.action.terminal.triggerSuggest",
+      "when": "config.terminal.integrated.suggest.enabled && terminalFocus && terminalProcessSupported && !terminalSuggestWidgetVisible"
+    },
+    {
+      "key": "ctrl+k z",
+      "command": "-workbench.action.toggleZenMode",
+      "when": "!isAuxiliaryWindowFocusedContext"
+    },
+    {
+      "key": "ctrl+`",
+      "command": "-workbench.action.terminal.toggleTerminal",
+      "when": "terminal.active"
+    },
+    {
+      "key": "ctrl+-",
+      "command": "-workbench.action.zoomOut"
+    },
+    {
+      "key": "ctrl+=",
+      "command": "-workbench.action.zoomIn"
+    },
+    {
+      "key": "alt+s",
+      "command": "-WebSearch.webSearch",
+      "when": "false"
+    },
+    {
+      "key": "alt+`",
+      "command": "-WebSearch.webSearchMenu",
+      "when": "true"
+    },
+    {
+      "key": "ctrl+alt+k",
+      "command": "markdown.showPreview",
+      "when": "!notebookEditorFocused && editorLangId =~ /^(markdown|prompt|instructions|chatmode)$/"
+    },
+    {
+      "key": "ctrl+shift+v",
+      "command": "-markdown.showPreview",
+      "when": "!notebookEditorFocused && editorLangId =~ /^(markdown|prompt|instructions|chatmode)$/"
+    },
+    {
+      "key": "ctrl+.",
+      "command": "editor.action.quickFix",
+      "when": "editorHasCodeActionsProvider && textInputFocus && !editorReadonly"
+    },
+    {
+      "key": "ctrl+oem_period",
+      "command": "-editor.action.quickFix",
+      "when": "editorHasCodeActionsProvider && textInputFocus && !editorReadonly"
+    },
+    {
+      "key": "ctrl+alt+i",
+      "command": "-workbench.action.chat.open",
+      "when": "!chatSetupDisabled && !chatSetupHidden"
+    },
+    {
+      "key": "ctrl+alt+i",
+      "command": "-workbench.panel.chat",
+      "when": "workbench.panel.chat.view.copilot.active"
+    },
+    {
+      "key": "ctrl+tab",
+      "command": "workbench.actions.view.problems",
+      "when": "workbench.panel.markers.view.active"
+    },
+    {
+      "key": "ctrl+shift+m",
+      "command": "-workbench.actions.view.problems",
+      "when": "workbench.panel.markers.view.active"
+    },
+    {
+      "key": "ctrl+alt+f",
+      "command": "editor.action.formatDocument",
+      "when": "editorHasDocumentFormattingProvider && editorTextFocus && !editorReadonly && !inCompositeEditor"
+    },
+    {
+      "key": "shift+alt+f",
+      "command": "-editor.action.formatDocument",
+      "when": "editorHasDocumentFormattingProvider && editorTextFocus && !editorReadonly && !inCompositeEditor"
+    },
+    {
+      "key": "ctrl+alt+enter",
+      "command": "workbench.action.toggleCenteredLayout"
+    },
+    {
+      "key": "ctrl+alt+=",
+      "command": "workbench.action.zoomIn"
+    },
+    {
+      "key": "ctrl+shift+=",
+      "command": "-workbench.action.zoomIn"
+    },
+    {
+      "key": "ctrl+alt+-",
+      "command": "workbench.action.zoomOut"
+    },
+    {
+      "key": "ctrl+shift+-",
+      "command": "-workbench.action.zoomOut"
+    },
+    {
+      "key": "ctrl+shift+.",
+      "command": "-breadcrumbs.focusAndSelect",
+      "when": "breadcrumbsPossible && breadcrumbsVisible"
+    },
+    {
+      "key": "ctrl+shift+;",
+      "command": "-breadcrumbs.focus",
+      "when": "breadcrumbsPossible && breadcrumbsVisible"
+    },
+    {
+      "key": "ctrl+n",
+      "command": "-workbench.action.files.newUntitledFile"
+    },
+    {
+      "key": "ctrl+alt+win+n",
+      "command": "-welcome.showNewFileEntries"
+    }
+  ]
+}

@@ -1,0 +1,1930 @@
+    static ImportSonaOutput(job) {
+        rawPath := this.SonaRawPath(job)
+        if !FileExist(rawPath)
+            return false
+
+        try raw := FileRead(rawPath, "UTF-8")
+        catch
+            return false
+
+        records := []
+        polishContext := ""
+        for line in StrSplit(raw, "`n", "`r") {
+            if !RegExMatch(line, "^\[(\d\d:\d\d:\d\d\.\d{3}) --> (\d\d:\d\d:\d\d\.\d{3})\]\s*(.*)$", &match)
+                continue
+
+            if !IsObject(polishContext)
+                polishContext := this.TranscriptPolishContext(job)
+            text := this.CleanSonaText(match[3], polishContext)
+            if (text = "")
+                continue
+            if this.ShouldSkipSonaText(text)
+                continue
+
+            records.Push({
+                timeLine: this.SrtTime(match[1]) " --> " this.SrtTime(match[2]),
+                text: text,
+                changed: false
+            })
+        }
+
+        if (records.Length = 0)
+            return false
+
+        records := this.FilterHallucinatedSubtitleRecords(records, &removedHallucinations)
+        if (records.Length = 0)
+            return false
+
+        records := this.CompactSubtitleRecordsForVlc(records)
+        this.ApplyReliableSubtitleBoundaryCommas(records, polishContext)
+        records := this.AddSubtitleGapPlaceholders(records)
+        if (records.Length = 0)
+            return false
+
+        srt := this.SubtitleRecordsToSrt(records)
+        outputPath := job.dir "\" job.mediaBaseName ".srt"
+        written := this.WriteTextAtomic(outputPath, srt)
+        if (written) {
+            ; Sage polish is manual from the dashboard — do not start an auto polish phase.
+            this.WriteProgress(job, "ready", 100, "Текст распознан.", "complete")
+        }
+        return written
+    }
+
+    static SplitSrtBlocks(content) {
+        normalized := StrReplace(content, "`r`n", "`n")
+        normalized := StrReplace(normalized, "`r", "`n")
+        lines := StrSplit(normalized, "`n")
+        blocks := []
+        current := []
+
+        for line in lines {
+            if (Trim(line) = "") {
+                if (current.Length > 0) {
+                    blocks.Push(current)
+                    current := []
+                }
+                continue
+            }
+            current.Push(line)
+        }
+        if (current.Length > 0)
+            blocks.Push(current)
+        return blocks
+    }
+
+    static PolishSrtContent(content, &changedBlocks := 0, &removedBlocks := 0, applyGrammar := true, job := "", &reviewGroups := unset, &paused := unset) {
+        changedBlocks := 0
+        removedBlocks := 0
+        ruleChanges := []
+        sageChanges := []
+        if IsSet(paused)
+            paused := false
+        blocks := this.SplitSrtBlocks(content)
+
+        records := []
+        polishContext := this.TranscriptPolishContext(job)
+        ; One continuous bar: Sage sentence X/X only. Local autocorrect/fillers/style already ran in ImportSonaOutput;
+        ; re-apply here is fast and must not reset the card progress before Sage starts.
+        for blockIndex, block in blocks {
+            ruleBefore := ""
+            ruleAfter := ""
+            processed := this.PolishSrtBlock(block, &changed, &removed, polishContext, &ruleBefore, &ruleAfter)
+            if (removed) {
+                removedBlocks += 1
+                continue
+            }
+
+            if !IsObject(processed) {
+                records.Push({
+                    raw: this.JoinText(block, "`r`n"),
+                    changed: false
+                })
+                continue
+            }
+
+            if changed && ruleBefore != "" && ruleAfter != ""
+                ruleChanges.Push(this.PolishReviewChange(processed.timeLine, ruleBefore, ruleAfter))
+
+            processed.changed := changed
+            records.Push(processed)
+        }
+
+        records := this.FilterHallucinatedSubtitleRecords(records, &removedHallucinations)
+        removedBlocks += removedHallucinations
+
+        sageSuggestChanges := []
+        if applyGrammar {
+            resumeCheckpoint := IsObject(job) ? this.LoadPolishCheckpoint(job) : ""
+            if IsObject(resumeCheckpoint) && !this.IsPolishCheckpointCompatible(job, resumeCheckpoint, content)
+                resumeCheckpoint := ""
+            if IsObject(job) && !IsObject(resumeCheckpoint)
+                this.WritePolishWorkingSrt(job, this.SubtitleRecordsToSrt(records))
+            this.ApplyRussianGrammarToSubtitleRecords(records, &sageChanges, &sageSuggestChanges, true, job, &paused, resumeCheckpoint)
+            if IsSet(paused) && paused {
+                if IsSet(reviewGroups)
+                    reviewGroups := []
+                return this.SubtitleRecordsToSrt(records)
+            }
+        }
+
+        records := this.CompactSubtitleRecordsForVlc(records)
+        this.ApplyReliableSubtitleBoundaryCommas(records, polishContext)
+        records := this.AddSubtitleGapPlaceholders(records)
+
+        for record in records
+            if record.HasOwnProp("changed") && record.changed
+                changedBlocks += 1
+
+        if IsSet(reviewGroups) {
+            ; Dashboard «Правки Sage» is Sage-only. Rule cleanup is intentionally omitted.
+            reviewGroups := []
+            if (sageChanges.Length > 0)
+                reviewGroups.Push({ title: "Sage: автозамены модели", rows: sageChanges })
+            if (sageSuggestChanges.Length > 0)
+                reviewGroups.Push({ title: "Sage: предложения модели (не применены)", rows: sageSuggestChanges })
+        }
+
+        if applyGrammar && IsObject(job)
+            this.ClearPolishCheckpoint(job)
+        return this.SubtitleRecordsToSrt(records)
+    }
+
+    static SubtitlePreviewRecords(content) {
+        records := Map()
+        occurrences := Map()
+        for block in this.SplitSrtBlocks(content) {
+            for lineIndex, line in block {
+                if !RegExMatch(line, "^\s*(\d\d:\d\d:\d\d[,.]\d{3})\s+-->\s+(\d\d:\d\d:\d\d[,.]\d{3})", &timing)
+                    continue
+                start := StrReplace(timing[1], ".", ",")
+                count := occurrences.Has(start) ? occurrences[start] + 1 : 1
+                occurrences[start] := count
+                lines := []
+                loop block.Length - lineIndex
+                    lines.Push(Trim(block[lineIndex + A_Index]))
+                records[start "#" count] := {
+                    start: start,
+                    end: StrReplace(timing[2], ".", ","),
+                    text: this.JoinText(lines, " ")
+                }
+                break
+            }
+        }
+        return records
+    }
+
+    static SubtitlePreparationPreviewGroups(original, prepared) {
+        before := this.SubtitlePreviewRecords(original)
+        after := this.SubtitlePreviewRecords(prepared)
+        changed := []
+        removed := []
+        added := []
+        for key, cue in before {
+            if !after.Has(key) {
+                removed.Push([cue.start " – " cue.end, cue.text, ""])
+                continue
+            }
+            result := after[key]
+            after.Delete(key)
+            if (cue.text == result.text && cue.end = result.end)
+                continue
+            time := cue.start " – " cue.end
+            if (cue.end != result.end)
+                time .= " → " result.end
+            changed.Push([time, cue.text, result.text])
+        }
+        for key, cue in after
+            added.Push([cue.start " – " cue.end, "", cue.text])
+        groups := []
+        if (changed.Length > 0)
+            groups.Push({ title: "Изменится", rows: changed })
+        if (removed.Length > 0)
+            groups.Push({ title: "Будет удалено", rows: removed })
+        if (added.Length > 0)
+            groups.Push({ title: "Будет добавлено", rows: added })
+        return groups
+    }
+
+    static ShowSubtitlePreparationPreview(jobId) {
+        job := this.JobById(jobId)
+        if !IsObject(job)
+            return { ok: false, message: "Запись не найдена." }
+        subtitlePath := this.SubtitlePathForJob(job)
+        if (subtitlePath = "" || !FileExist(subtitlePath))
+            return { ok: false, message: "Для этой записи ещё нет субтитров SRT." }
+        try {
+            original := FileRead(subtitlePath, "UTF-8")
+            prepared := this.PolishSrtContent(original, , , false, job)
+            groups := this.SubtitlePreparationPreviewGroups(original, prepared)
+        } catch as err {
+            return { ok: false, message: "Не удалось показать изменения в SRT. " err.Message }
+        }
+        view := {
+            title: "Предварительный просмотр изменений в SRT",
+            description: job.name " · результат применения правил пунктуации, очистки и словаря",
+            path: subtitlePath,
+            content: "",
+            emptyText: "Текущие правила не меняют этот SRT.",
+            jobId: job.id,
+            hideJobActions: true,
+            variant: "review"
+        }
+        if (groups.Length > 0)
+            view.table := { variant: "diff", columns: ["Таймкод", "В файле", "После подготовки"], groups: groups }
+        return { ok: true, textView: view }
+    }
+
+    static PolishReviewChange(timeLine, before, after) {
+        fragments := this.PolishReviewFragments(before, after)
+        return {
+            time: this.PolishReviewTimeLabel(timeLine),
+            before: fragments.before,
+            after: fragments.after
+        }
+    }
+
+    static PolishReviewTimeLabel(timeLine) {
+        timeLine := Trim(timeLine)
+        if RegExMatch(timeLine, "^(\d\d:\d\d:\d\d)", &match)
+            return match[1]
+        return timeLine
+    }
+
+    static PolishReviewFragments(before, after) {
+        before := Trim(before)
+        after := Trim(after)
+        maxChars := 180
+        if (StrLen(before) <= maxChars && StrLen(after) <= maxChars)
+            return { before: before, after: after }
+
+        prefix := 0
+        maxPrefix := Min(StrLen(before), StrLen(after))
+        while (prefix < maxPrefix && SubStr(before, prefix + 1, 1) = SubStr(after, prefix + 1, 1))
+            prefix += 1
+
+        suffix := 0
+        maxSuffix := Min(StrLen(before) - prefix, StrLen(after) - prefix)
+        while (suffix < maxSuffix
+            && SubStr(before, StrLen(before) - suffix, 1) = SubStr(after, StrLen(after) - suffix, 1))
+            suffix += 1
+
+        window := 56
+        beforeStart := Max(1, prefix - window + 1)
+        afterStart := Max(1, prefix - window + 1)
+        beforeEnd := Min(StrLen(before), StrLen(before) - suffix + window)
+        afterEnd := Min(StrLen(after), StrLen(after) - suffix + window)
+        if (beforeEnd < beforeStart)
+            beforeEnd := StrLen(before)
+        if (afterEnd < afterStart)
+            afterEnd := StrLen(after)
+
+        beforeFragment := SubStr(before, beforeStart, beforeEnd - beforeStart + 1)
+        afterFragment := SubStr(after, afterStart, afterEnd - afterStart + 1)
+        if (beforeStart > 1)
+            beforeFragment := "…" beforeFragment
+        if (beforeEnd < StrLen(before))
+            beforeFragment .= "…"
+        if (afterStart > 1)
+            afterFragment := "…" afterFragment
+        if (afterEnd < StrLen(after))
+            afterFragment .= "…"
+        return { before: beforeFragment, after: afterFragment }
+    }
+
+    static PolishReviewPath(job) {
+        if !IsObject(job)
+            return ""
+        jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        return jobDir "\polish-review.json"
+    }
+
+    static HasPolishReview(job) {
+        path := this.PolishReviewPath(job)
+        return path != "" && FileExist(path)
+    }
+
+    static PolishReviewHasRows(job) {
+        path := this.PolishReviewPath(job)
+        if (path = "" || !FileExist(path))
+            return false
+        try groups := this.FilterSagePolishReviewGroups(this.ParsePolishReviewGroups(FileRead(path, "UTF-8")))
+        catch
+            return false
+        return IsObject(groups) && groups.Length > 0
+    }
+
+    static SavePolishReview(job, reviewGroups) {
+        path := this.PolishReviewPath(job)
+        if (path = "")
+            return false
+
+        groups := IsObject(reviewGroups) ? reviewGroups : []
+        json := "{"
+        json .= '"updatedAt":"' this.JsonEscape(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")) '",'
+        json .= '"groups":['
+        for groupIndex, group in groups {
+            if (groupIndex > 1)
+                json .= ","
+            title := IsObject(group) && group.HasOwnProp("title") ? group.title : ""
+            rows := IsObject(group) && group.HasOwnProp("rows") ? group.rows : []
+            json .= "{"
+            json .= '"title":"' this.JsonEscape(title) '",'
+            json .= '"rows":['
+            for rowIndex, row in rows {
+                if (rowIndex > 1)
+                    json .= ","
+                json .= "["
+                json .= '"' this.JsonEscape(IsObject(row) ? row.time : "") '",'
+                json .= '"' this.JsonEscape(IsObject(row) ? row.before : "") '",'
+                json .= '"' this.JsonEscape(IsObject(row) ? row.after : "") '"'
+                json .= "]"
+            }
+            json .= "]}"
+        }
+        json .= "]}"
+        return this.WriteTextAtomic(path, json)
+    }
+
+    static ShowPolishReview(jobId) {
+        job := this.JobById(jobId)
+        if !IsObject(job)
+            return { ok: false, message: "Файл не выбран.", refreshJobs: true }
+
+        ; Viewer only for Sage rows saved during polish. Never show rule cleanup here.
+        review := this.LoadPolishReviewView(job)
+        if !IsObject(review) {
+            path := this.PolishReviewPath(job)
+            return {
+                ok: true,
+                message: "Sage не сохранила правок для этого файла.",
+                textView: this.EmptyPolishReviewTextView(job, path)
+            }
+        }
+
+        return {
+            ok: true,
+            message: review.message,
+            textView: review.textView
+        }
+    }
+
+    static IsSagePolishReviewGroup(group) {
+        if !IsObject(group) || !group.HasOwnProp("title")
+            return false
+        title := Trim(group.title)
+        ; Reject legacy bak-diff groups titled "Sage: изменения текста" (fillers/rules).
+        return InStr(title, "Sage:", false) = 1
+            && (InStr(title, "автозамены", false) || InStr(title, "предложения", false))
+    }
+
+    static FilterSagePolishReviewGroups(groups) {
+        sageGroups := []
+        if !IsObject(groups)
+            return sageGroups
+        for group in groups {
+            if !this.IsSagePolishReviewGroup(group)
+                continue
+            rows := IsObject(group) && group.HasOwnProp("rows") ? group.rows : []
+            if (rows.Length > 0)
+                sageGroups.Push({ title: group.title, rows: rows })
+        }
+        return sageGroups
+    }
+
+    static EmptyPolishReviewTextView(job, path := "") {
+        if (path = "")
+            path := this.PolishReviewPath(job)
+        return {
+            title: "Правки ИИ",
+            description: "",
+            path: "",
+            content: this.IsSageCheckDone(job)
+                ? "Проверка уже выполнена.`r`n`r`nМодель Sage не предложила отдельных замен «было → стало». Локальные правила TypeMate могли почистить текст отдельно.`r`n`r`nЧтобы прогнать Sage ещё раз, нажмите «ИИ-проверка снова»."
+                : "Пока нет правок Sage.`r`n`r`nПосле ИИ-проверки здесь появятся замены модели «было → стало».",
+            emptyText: "Правок Sage пока нет.",
+            jobId: IsObject(job) ? job.id : "",
+            polishRunning: this.IsJobPolishRunning(job),
+            hasSageCorrections: false,
+            sageCheckDone: this.IsSageCheckDone(job),
+            needsAiCheck: !this.IsSageCheckDone(job),
+            hidePath: true,
+            hideJobActions: false,
+            variant: "review"
+        }
+    }
+
+    static LoadPolishReviewView(job) {
+        path := this.PolishReviewPath(job)
+        if (path = "" || !FileExist(path))
+            return ""
+
+        groups := []
+        try groups := this.FilterSagePolishReviewGroups(this.ParsePolishReviewGroups(FileRead(path, "UTF-8")))
+        catch
+            return ""
+
+        return this.PolishReviewViewFromGroups(job, groups, path)
+    }
+
+    static PolishReviewViewFromGroups(job, groups, path := "") {
+        if !IsObject(groups) || groups.Length = 0
+            return ""
+
+        total := 0
+        autoCount := 0
+        suggestCount := 0
+        tableGroups := []
+        for group in groups {
+            if !this.IsSagePolishReviewGroup(group)
+                continue
+            rows := []
+            for row in group.rows {
+                rows.Push([row.time, row.before, row.after])
+                total += 1
+            }
+            if (rows.Length = 0)
+                continue
+            title := Trim(group.title)
+            if InStr(title, "не применены", false)
+                title := "Не записаны в SRT"
+            else if InStr(title, "автозамены", false)
+                title := "Автозамены Sage"
+            tableGroups.Push({ title: title, rows: rows })
+            if InStr(Trim(group.title), "не применены", false)
+                suggestCount += rows.Length
+            else
+                autoCount += rows.Length
+        }
+        if (total = 0)
+            return ""
+
+        if (path = "")
+            path := this.PolishReviewPath(job)
+
+        message := "Правки ИИ: " total
+        if (autoCount > 0 && suggestCount > 0)
+            message .= " (в файле " autoCount ", предложений " suggestCount ")"
+        else if (suggestCount > 0 && autoCount = 0)
+            message .= " — только предложения, в SRT не записаны"
+        message .= "."
+
+        return {
+            message: message,
+            textView: {
+                title: "Правки ИИ",
+                description: "",
+                path: "",
+                content: "",
+                emptyText: "Правок Sage нет.",
+                jobId: IsObject(job) ? job.id : "",
+                polishRunning: this.IsJobPolishRunning(job),
+                hasSageCorrections: true,
+                sageCheckDone: true,
+                needsAiCheck: false,
+                hidePath: true,
+                hideJobActions: true,
+                variant: "review",
+                table: {
+                    variant: "diff",
+                    columns: ["Время", "Было", "Стало"],
+                    rows: [],
+                    groups: tableGroups
+                }
+            }
+        }
+    }
+
+    static ParsePolishReviewGroups(raw) {
+        groups := []
+        if (raw = "")
+            return groups
+
+        ; FileAppend UTF-8 may write a BOM; strip it so the first group still parses.
+        if (SubStr(raw, 1, 1) = Chr(0xFEFF))
+            raw := SubStr(raw, 2)
+
+        ; Lightweight parser for our own compact polish-review.json shape.
+        offset := 1
+        while RegExMatch(raw, '"title"\s*:\s*"((?:\\.|[^"\\])*)"\s*,\s*"rows"\s*:\s*\[', &groupMatch, offset) {
+            title := this.JsonUnescape(groupMatch[1])
+            rowsStart := groupMatch.Pos(0) + groupMatch.Len(0)
+            rowsEnd := this.FindMatchingJsonBracket(raw, rowsStart - 1)
+            if (rowsEnd <= 0)
+                break
+            rowsText := SubStr(raw, rowsStart, rowsEnd - rowsStart)
+            rows := []
+            rowOffset := 1
+            while RegExMatch(rowsText, '\[\s*"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)"\s*\]', &rowMatch, rowOffset) {
+                rows.Push({
+                    time: this.JsonUnescape(rowMatch[1]),
+                    before: this.JsonUnescape(rowMatch[2]),
+                    after: this.JsonUnescape(rowMatch[3])
+                })
+                rowOffset := rowMatch.Pos(0) + rowMatch.Len(0)
+            }
+            groups.Push({ title: title, rows: rows })
+            offset := rowsEnd + 1
+        }
+        return groups
+    }
+
+    static FindMatchingJsonBracket(text, openIndex) {
+        if (openIndex < 1 || openIndex > StrLen(text) || SubStr(text, openIndex, 1) != "[")
+            return 0
+        depth := 0
+        inString := false
+        escape := false
+        loop StrLen(text) - openIndex + 1 {
+            ch := SubStr(text, openIndex + A_Index - 1, 1)
+            if inString {
+                if escape {
+                    escape := false
+                    continue
+                }
+                if (ch = "\") {
+                    escape := true
+                    continue
+                }
+                if (ch = '"')
+                    inString := false
+                continue
+            }
+            if (ch = '"') {
+                inString := true
+                continue
+            }
+            if (ch = "[")
+                depth += 1
+            else if (ch = "]") {
+                depth -= 1
+                if (depth = 0)
+                    return openIndex + A_Index - 1
+            }
+        }
+        return 0
+    }
+
+    static LatestBeforePolishBackup(subtitlePath) {
+        SplitPath(subtitlePath, &fileName, &dir)
+        pattern := dir "\" fileName ".before-polish.*.bak*"
+        latestPath := ""
+        latestTime := ""
+        loop files pattern, "F" {
+            itemTime := A_LoopFileTimeModified
+            if (latestPath = "" || itemTime > latestTime) {
+                latestPath := A_LoopFileFullPath
+                latestTime := itemTime
+            }
+        }
+        return latestPath
+    }
+
+    static DiffSubtitleTextsForReview(originalContent, polishedContent) {
+        originalRecords := this.ParseSubtitleTextRecords(originalContent)
+        polishedRecords := this.ParseSubtitleTextRecords(polishedContent)
+        polishedByTime := Map()
+        for record in polishedRecords
+            polishedByTime[record.timeLine] := record.text
+
+        changes := []
+        for record in originalRecords {
+            if !polishedByTime.Has(record.timeLine)
+                continue
+            after := polishedByTime[record.timeLine]
+            if (StrCompare(record.text, after, true) = 0)
+                continue
+            changes.Push(this.PolishReviewChange(record.timeLine, record.text, after))
+        }
+        return changes
+    }
+
+    static ParseSubtitleTextRecords(content) {
+        records := []
+        normalized := StrReplace(content, "`r`n", "`n")
+        normalized := StrReplace(normalized, "`r", "`n")
+        current := []
+        for line in StrSplit(normalized, "`n") {
+            if (Trim(line) = "") {
+                if (current.Length > 0) {
+                    record := this.SubtitleBlockToReviewRecord(current)
+                    if IsObject(record)
+                        records.Push(record)
+                    current := []
+                }
+                continue
+            }
+            current.Push(line)
+        }
+        if (current.Length > 0) {
+            record := this.SubtitleBlockToReviewRecord(current)
+            if IsObject(record)
+                records.Push(record)
+        }
+        return records
+    }
+
+    static SubtitleBlockToReviewRecord(block) {
+        timeLineIndex := 0
+        for index, line in block {
+            if InStr(line, " --> ") {
+                timeLineIndex := index
+                break
+            }
+        }
+        if (timeLineIndex = 0 || timeLineIndex >= block.Length)
+            return ""
+
+        textLines := []
+        loop block.Length - timeLineIndex
+            textLines.Push(block[timeLineIndex + A_Index])
+        text := this.CleanupTranscriptText(this.JoinText(textLines, " "))
+        if (text = "" || this.IsSubtitleGapPlaceholderText(text))
+            return ""
+        return {
+            timeLine: Trim(block[timeLineIndex]),
+            text: text
+        }
+    }
+
+    static TranscriptPolishContext(job := "") {
+        topic := IsObject(job) && job.HasOwnProp("topic") ? job.topic : ""
+        return {
+            fillerPatterns: this.TranscriptFillerPatterns(),
+            autocorrectRules: this.TranscriptAutocorrectRulesForTopic(topic),
+            punctuationCommaRules: this.EnabledPunctuationCommaRules(),
+            russianHyphenatedRules: this.RussianHyphenatedWordRules(),
+            hotstringStyleRules: this.TranscriptHotstringStyleRules(),
+            transcriptStyleRules: this.TranscriptStyleRules(),
+            hotstringCanonicalSet: this.TranscriptHotstringCanonicalSet()
+        }
+    }
+
+    static SubtitleRecordsToSrt(records) {
+        output := ""
+        index := 1
+        for record in records {
+            if record.HasOwnProp("raw") {
+                output .= record.raw "`r`n`r`n"
+                continue
+            }
+
+            output .= index "`r`n" record.timeLine "`r`n" record.text "`r`n`r`n"
+            index += 1
+        }
+
+        return RTrim(output, "`r`n") "`r`n"
+    }
+
+    static FilterHallucinatedSubtitleRecords(records, &removedBlocks := 0) {
+        removedBlocks := 0
+        if !IsObject(records) || records.Length = 0
+            return records
+
+        filtered := []
+        index := 1
+        while (index <= records.Length) {
+            record := records[index]
+            if record.HasOwnProp("raw") || !record.HasOwnProp("text") {
+                filtered.Push(record)
+                index += 1
+                continue
+            }
+
+            key := this.SubtitleRepeatKey(record.text)
+            if this.HasInternalSubtitleRepeatGarbage(record.text) {
+                removedBlocks += 1
+                index += 1
+                continue
+            }
+
+            run := [record]
+            runEnd := index + 1
+            while (runEnd <= records.Length) {
+                nextRecord := records[runEnd]
+                if nextRecord.HasOwnProp("raw") || !nextRecord.HasOwnProp("text")
+                    break
+                if (this.SubtitleRepeatKey(nextRecord.text) != key)
+                    break
+
+                run.Push(nextRecord)
+                runEnd += 1
+            }
+
+            if this.ShouldRemoveSubtitleRun(run, key) {
+                removedBlocks += run.Length
+            } else {
+                for item in run
+                    filtered.Push(item)
+            }
+
+            index := runEnd
+        }
+
+        return filtered
+    }
+
+    static ApplyReliableSubtitleBoundaryCommas(records, polishContext) {
+        if (records.Length < 2)
+            return
+        enabled := Map()
+        for rule in polishContext.punctuationCommaRules {
+            if (rule.connector = "что" || rule.connector = "чтобы" || rule.connector = "а" || rule.kind = "question_tag")
+                enabled[rule.connector] := rule.kind
+        }
+        if (enabled.Count = 0)
+            return
+
+        loop records.Length - 1 {
+            previous := records[A_Index]
+            current := records[A_Index + 1]
+            if !previous.HasOwnProp("text") || !current.HasOwnProp("text")
+                continue
+            left := RTrim(previous.text, " `t`r`n")
+            right := LTrim(current.text, " `t`r`n")
+            if !RegExMatch(left, "[А-ЯЁа-яё]$")
+                continue
+            previousEnd := this.SubtitleRecordEndSecond(previous)
+            gap := this.SubtitleRecordStartSecond(current) - previousEnd
+            if (previousEnd <= 0 || gap < 0 || gap > 0.65)
+                continue
+
+            leftClause := RegExReplace(left, "\s+", " ")
+            rightClause := RegExReplace(right, "\s+", " ")
+            if !RegExMatch(rightClause, "i)^(не правда ли|не так ли|что ли|чтобы|что|а)(?=\h+\S|[?!…])", &match)
+                continue
+            connector := StrLower(match[1])
+            if !enabled.Has(connector) || (connector = "что" && SubStr(rightClause, 1, 1) == "Ч" && SubStr(rightClause, -1) = "?")
+                continue
+            if (connector = "а" && !RegExMatch(rightClause, "^а\h+(?:не|также|то|потом|теперь|там|тут|здесь|вот|я|ты|он|она|оно|мы|вы|они|мне|тебе|вам|нам|им|у)(?=\h|$)|^а\h+[А-Яа-яЁё-]{2,}\h+(?:тот|та|то|те|такой|такая|совсем|другой|другая|остал\p{L}*|стан\p{L}*|стал\p{L}*|буд\p{L}*|был\p{L}*|[а-яё]{3,}(?:йте|ется|ются|ли|лся|лась))(?=$|[^\p{L}])"))
+                continue
+            connectorStart := StrLen(leftClause) + 2
+            connectorEnd := connectorStart + StrLen(connector)
+            if this.ShouldInsertCommaBeforeSubordinateConnector(leftClause " " rightClause, connectorStart, connectorEnd, connector, enabled[connector]) {
+                previous.text := left "," SubStr(previous.text, StrLen(left) + 1)
+                previous.changed := true
+            }
+        }
+    }
+
+    static CompactSubtitleRecordsForVlc(records) {
+        compacted := []
+        if !IsObject(records) || records.Length = 0
+            return compacted
+
+        for record in records {
+            if record.HasOwnProp("raw") || !record.HasOwnProp("text") {
+                compacted.Push(record)
+                continue
+            }
+
+            if this.IsSubtitleGapPlaceholderText(record.text) {
+                compacted.Push({
+                    timeLine: record.timeLine,
+                    text: this.subtitleGapPlaceholderText,
+                    changed: record.HasOwnProp("changed") ? record.changed : false
+                })
+                continue
+            }
+
+            text := this.CleanupTranscriptText(StrReplace(StrReplace(record.text, "`r", " "), "`n", " "))
+            if (text = "" || this.HasInternalSubtitleRepeatGarbage(text))
+                continue
+
+            segments := this.SplitSubtitleTextForVlc(text)
+            if (segments.Length = 0)
+                continue
+
+            startSecond := this.SubtitleRecordStartSecond(record)
+            endSecond := this.SubtitleRecordEndSecond(record)
+            duration := endSecond > startSecond ? endSecond - startSecond : 0
+            totalWeight := 0
+            for segment in segments
+                totalWeight += Max(1, StrLen(segment))
+
+            cursor := startSecond
+            usedWeight := 0
+            for segmentIndex, segment in segments {
+                usedWeight += Max(1, StrLen(segment))
+                if (duration > 0) {
+                    segmentStart := cursor
+                    if (segmentIndex = segments.Length)
+                        segmentEnd := endSecond
+                    else
+                        segmentEnd := startSecond + (duration * usedWeight / totalWeight)
+                    if (segmentEnd <= segmentStart)
+                        segmentEnd := segmentStart + 0.1
+                    cursor := segmentEnd
+                    timeLine := this.FormatSrtSeconds(segmentStart) " --> " this.FormatSrtSeconds(segmentEnd)
+                } else {
+                    timeLine := record.timeLine
+                }
+
+                compacted.Push({
+                    timeLine: timeLine,
+                    text: this.WrapSubtitleCueText(segment),
+                    changed: record.HasOwnProp("changed") ? record.changed : false
+                })
+            }
+        }
+
+        return compacted
+    }
+
+    static AddSubtitleGapPlaceholders(records) {
+        filled := []
+        if !IsObject(records) || records.Length = 0
+            return filled
+
+        previousEnd := -1
+        for record in records {
+            if record.HasOwnProp("raw") || !record.HasOwnProp("timeLine") {
+                filled.Push(record)
+                continue
+            }
+
+            startSecond := this.SubtitleRecordStartSecond(record)
+            isPlaceholder := record.HasOwnProp("text") && this.IsSubtitleGapPlaceholderText(record.text)
+            if (!isPlaceholder && previousEnd >= 0 && startSecond - previousEnd >= this.subtitleGapPlaceholderMinSeconds
+            ) {
+                filled.Push({
+                    timeLine: this.FormatSrtSeconds(previousEnd) " --> " this.FormatSrtSeconds(startSecond),
+                    text: this.subtitleGapPlaceholderText,
+                    changed: false
+                })
+            }
+
+            filled.Push(record)
+            endSecond := this.SubtitleRecordEndSecond(record)
+            if (endSecond > previousEnd)
+                previousEnd := endSecond
+        }
+
+        return filled
+    }
+
+    static SplitSubtitleTextForVlc(text) {
+        segments := []
+        text := this.CleanupTranscriptText(text)
+        if (text = "")
+            return segments
+
+        maxChars := this.subtitleMaxCharsPerCue
+        current := ""
+        for word in StrSplit(text, " ") {
+            word := Trim(word)
+            if (word = "")
+                continue
+
+            candidate := current = "" ? word : current " " word
+            if (current != "" && StrLen(candidate) > maxChars) {
+                segments.Push(current)
+                current := word
+            } else {
+                current := candidate
+            }
+        }
+        if (current != "")
+            segments.Push(current)
+
+        return segments
+    }
+
+    static WrapSubtitleCueText(text) {
+        maxLine := this.subtitleMaxCharsPerLine
+        maxLines := this.subtitleMaxLines
+        lines := []
+        current := ""
+
+        for word in StrSplit(this.CleanupTranscriptText(text), " ") {
+            word := Trim(word)
+            if (word = "")
+                continue
+
+            candidate := current = "" ? word : current " " word
+            if (current != "" && StrLen(candidate) > maxLine && lines.Length < maxLines - 1) {
+                lines.Push(current)
+                current := word
+            } else {
+                current := candidate
+            }
+        }
+
+        if (current != "")
+            lines.Push(current)
+
+        if (lines.Length = 0)
+            return ""
+
+        while (lines.Length > maxLines) {
+            overflow := lines.Pop()
+            lines[lines.Length] .= " " overflow
+        }
+
+        return this.JoinText(lines, "`r`n")
+    }
+
+    static HasInternalSubtitleRepeatGarbage(text) {
+        words := this.SubtitleRepeatWords(text)
+        if (words.Length < 16)
+            return false
+
+        unique := Map()
+        for word in words
+            unique[word] := true
+
+        if (unique.Count <= Max(3, Floor(words.Length * 0.25)))
+            return true
+
+        return this.HasDominantRepeatedWordGram(words, 2)
+        || this.HasDominantRepeatedWordGram(words, 3)
+        || this.HasDominantRepeatedWordGram(words, 4)
+        || this.HasDominantRepeatedWordGram(words, 5)
+    }
+
+    static HasDominantRepeatedWordGram(words, gramSize) {
+        if !IsObject(words) || words.Length < gramSize * 4
+            return false
+
+        counts := Map()
+        dominant := 0
+        limit := words.Length - gramSize + 1
+        loop limit {
+            start := A_Index
+            gram := ""
+            loop gramSize
+                gram .= (A_Index = 1 ? "" : "|") words[start + A_Index - 1]
+
+            counts[gram] := counts.Has(gram) ? counts[gram] + 1 : 1
+            if (counts[gram] > dominant)
+                dominant := counts[gram]
+        }
+
+        return dominant >= 4 && (dominant * gramSize) >= Floor(words.Length * 0.55)
+    }
+
+    static SubtitleRepeatWords(text) {
+        normalized := StrLower(text)
+        normalized := StrReplace(normalized, "ё", "е")
+        normalized := this.RemoveSonaMarkers(normalized)
+        normalized := RegExReplace(normalized, "[^а-яa-z0-9]+", " ")
+        words := []
+        for word in StrSplit(Trim(normalized), " ") {
+            if (word != "")
+                words.Push(word)
+        }
+        return words
+    }
+
+    static ShouldRemoveSubtitleRun(run, key) {
+        if !IsObject(run) || run.Length = 0
+            return false
+
+        text := run[1].HasOwnProp("text") ? run[1].text : ""
+        if this.IsKnownSubtitleBoilerplate(text)
+            return true
+
+        if this.IsSuspiciousShortRepeatedSubtitleText(text, key) {
+            duration := this.SubtitleRunDurationSeconds(run)
+            return run.Length >= this.subtitleStutterMinRun || duration >= this.subtitleStutterMinDurationSeconds
+        }
+
+        if (run.Length < 3 || !this.IsSuspiciousRepeatedSubtitleText(text, key))
+            return false
+
+        duration := this.SubtitleRunDurationSeconds(run)
+        return run.Length >= 5 || duration >= 20
+    }
+
+    static IsSuspiciousShortRepeatedSubtitleText(text, key := "") {
+        if (key = "")
+            key := this.SubtitleRepeatKey(text)
+
+        switch key {
+            case "мгм", "мм", "эм", "ээ", "хм", "понятно", "хорошо":
+                return true
+        }
+
+        return false
+    }
+
+    static IsSuspiciousRepeatedSubtitleText(text, key := "") {
+        if (key = "")
+            key := this.SubtitleRepeatKey(text)
+
+        if (StrLen(key) < 12)
+            return false
+
+        words := 0
+        for _, part in StrSplit(Trim(text), " ") {
+            if (Trim(part) != "")
+                words += 1
+        }
+        return words >= 2
+    }
+
+    static SubtitleRunDurationSeconds(run) {
+        if !IsObject(run) || run.Length = 0
+            return 0
+
+        startSecond := this.SubtitleRecordStartSecond(run[1])
+        endSecond := this.SubtitleRecordEndSecond(run[run.Length])
+        return endSecond > startSecond ? endSecond - startSecond : 0
+    }
+
+    static SubtitleRecordStartSecond(record) {
+        if !IsObject(record) || !record.HasOwnProp("timeLine")
+            return 0
+        if RegExMatch(record.timeLine, "^(\d\d):(\d\d):(\d\d),(\d{3})\s+-->", &match)
+            return Integer(match[1]) * 3600 + Integer(match[2]) * 60 + Integer(match[3]) + (Integer(match[4]) / 1000)
+        return 0
+    }
+
+    static SubtitleRecordEndSecond(record) {
+        if !IsObject(record) || !record.HasOwnProp("timeLine")
+            return 0
+        if RegExMatch(record.timeLine, "-->\s+(\d\d):(\d\d):(\d\d),(\d{3})", &match)
+            return Integer(match[1]) * 3600 + Integer(match[2]) * 60 + Integer(match[3]) + (Integer(match[4]) / 1000)
+        return 0
+    }
+
+    static PolishSrtBlock(block, &changed := false, &removed := false, polishContext := "", &ruleBefore := "", &ruleAfter := "") {
+        changed := false
+        removed := false
+        ruleBefore := ""
+        ruleAfter := ""
+        timeLineIndex := 0
+
+        for index, line in block {
+            if InStr(line, " --> ") {
+                timeLineIndex := index
+                break
+            }
+        }
+        if (timeLineIndex = 0 || timeLineIndex >= block.Length)
+            return ""
+
+        textLines := []
+        loop block.Length - timeLineIndex
+            textLines.Push(block[timeLineIndex + A_Index])
+
+        originalText := this.CleanupTranscriptText(this.JoinText(textLines, " "))
+        if this.IsSubtitleGapPlaceholderText(originalText) {
+            return {
+                timeLine: Trim(block[timeLineIndex]),
+                text: this.subtitleGapPlaceholderText
+            }
+        }
+
+        cleanedText := this.CleanSonaText(originalText, polishContext)
+        if (cleanedText = "") {
+            removed := true
+            changed := true
+            return ""
+        }
+
+        changed := StrCompare(cleanedText, originalText, true) != 0
+        if changed {
+            ruleBefore := originalText
+            ruleAfter := cleanedText
+        }
+        return {
+            timeLine: Trim(block[timeLineIndex]),
+            text: cleanedText
+        }
+    }
+
+    static CleanSonaText(text, polishContext := "") {
+        text := this.SanitizeSonaRunawayText(text)
+        text := this.RemoveUnicodeReplacementCharacters(text)
+        text := this.RemoveSonaMarkers(text)
+        text := this.CleanupTranscriptText(text)
+        text := this.RemoveTranscriptSpeakerBulletDashes(text)
+        fillerPatterns := IsObject(polishContext) && polishContext.HasOwnProp("fillerPatterns")
+            ? polishContext.fillerPatterns
+            : this.TranscriptFillerPatterns()
+        text := this.RemoveTranscriptFillersWithPatterns(text, fillerPatterns)
+        autocorrectRules := IsObject(polishContext) && polishContext.HasOwnProp("autocorrectRules")
+            ? polishContext.autocorrectRules
+            : this.TranscriptAutocorrectRules()
+        text := this.ApplyTranscriptAutocorrectRules(text, autocorrectRules)
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(что|едва|вряд)[‐‑-](ли)(?![\p{L}\p{N}_-])", "$1 $2")
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(как)[‐‑-](будто)(?![\p{L}\p{N}_-])", "$1 $2")
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(потому)[‐‑-](что)(?![\p{L}\p{N}_-])", "$1 $2")
+        text := this.ApplyBuiltInPunctuationCommaRules(text, polishContext)
+        text := this.ApplyRussianHyphenatedWords(text, polishContext)
+        text := this.ApplyTranscriptStyle(text, polishContext)
+        text := this.ApplyTranscriptDirectSpeechQuotes(text)
+        text := this.RemoveTranscriptDuplicateRepeats(text)
+        text := this.RemoveTranscriptSpeakerBulletDashes(text)
+        return this.CleanupTranscriptText(text)
+    }
+
+    static IsSubtitleGapPlaceholderText(text) {
+        return Trim(text) = this.subtitleGapPlaceholderText
+    }
+
+    static SanitizeSonaRunawayText(text) {
+        if !this.IsSonaRunawayText(text)
+            return text
+
+        duplicate := this.FindSonaDuplicateFragment(text)
+        if (duplicate != "")
+            return duplicate
+
+        firstPhrase := this.FirstSonaPhrase(text)
+        if (firstPhrase != "")
+            return firstPhrase
+
+        markerPos := this.FirstSonaMarkerPosition(text)
+        if (markerPos > 1)
+            return SubStr(text, 1, markerPos - 1)
+
+        return text
+    }
+
+    static IsSonaRunawayText(text) {
+        if (StrLen(text) < this.sonaRunawayTextChars)
+            return false
+
+        begMarkers := this.RegexMatchCount(text, "\[_BEG_\]")
+        timeMarkers := this.RegexMatchCount(text, "\[_TT_[^\]]*\]")
+        return begMarkers >= this.sonaRunawayBegMarkers || timeMarkers >= this.sonaRunawayTimeMarkers
+    }
+
+    static FindSonaDuplicateFragment(text) {
+        markerPos := this.FirstSonaMarkerPosition(text)
+        if (markerPos <= 1)
+            return ""
+
+        leadingText := SubStr(text, 1, markerPos - 1)
+        leadingText := this.CleanupTranscriptText(this.RemoveSonaMarkers(this.RemoveUnicodeReplacementCharacters(
+            leadingText)))
+        prefix := this.SonaDuplicateSearchPrefix(leadingText)
+        if (prefix = "")
+            return ""
+
+        cleanedText := this.CleanupTranscriptText(this.RemoveSonaMarkers(this.RemoveUnicodeReplacementCharacters(text)))
+        lowerText := StrLower(cleanedText)
+        lowerPrefix := StrLower(prefix)
+        firstPos := InStr(lowerText, lowerPrefix)
+        if (firstPos <= 0)
+            return ""
+
+        secondPos := InStr(lowerText, lowerPrefix, false, firstPos + StrLen(lowerPrefix))
+        if (secondPos <= 0)
+            return ""
+
+        return this.TrimSubtitleFragment(SubStr(cleanedText, secondPos))
+    }
+
+    static SonaDuplicateSearchPrefix(text) {
+        words := []
+        normalized := RegExReplace(text, "[^А-Яа-яЁёA-Za-z0-9]+", " ")
+        for word in StrSplit(Trim(normalized), " ") {
+            word := Trim(word)
+            if (word != "")
+                words.Push(word)
+        }
+        if (words.Length < 4)
+            return ""
+
+        count := Min(6, words.Length)
+        prefixWords := []
+        loop count
+            prefixWords.Push(words[A_Index])
+        return this.JoinText(prefixWords, " ")
+    }
+
+    static FirstSonaPhrase(text) {
+        candidate := RegExReplace(text, "^\s*(?:\[_BEG_\]\s*)+", "")
+        markerPos := this.FirstSonaMarkerPosition(candidate)
+        if (markerPos > 1)
+            candidate := SubStr(candidate, 1, markerPos - 1)
+
+        candidate := this.CleanupTranscriptText(this.RemoveSonaMarkers(this.RemoveUnicodeReplacementCharacters(
+            candidate)))
+        return this.TrimSubtitleFragment(candidate)
+    }
+
+    static TrimSubtitleFragment(text) {
+        text := this.CleanupTranscriptText(text)
+        if (text = "")
+            return ""
+
+        if RegExMatch(text, "^(.{8,180}?[.!?…])(?:\s|$)", &match)
+            return match[1]
+
+        segments := this.SplitSubtitleTextForVlc(text)
+        return segments.Length > 0 ? segments[1] : text
+    }
+
+    static FirstSonaMarkerPosition(text) {
+        begPos := RegExMatch(text, "\[_BEG_\]?", &begMatch)
+        timePos := RegExMatch(text, "\[_TT_[^\]\r\n]*\]?", &timeMatch)
+        truncPos := RegExMatch(text, "\[_T(?![A-Za-z0-9_])", &truncMatch)
+
+        minPos := 0
+        for pos in [begPos, timePos, truncPos] {
+            if (pos > 0 && (minPos = 0 || pos < minPos))
+                minPos := pos
+        }
+        return minPos
+    }
+
+    static RemoveSonaMarkers(text) {
+        ; Complete Sona control markers from the ASR stream.
+        text := RegExReplace(text, "\[_BEG_\]", " ")
+        text := RegExReplace(text, "\[_TT_[^\]]*\]", " ")
+        ; Truncated leftovers when a marker was cut mid-token: [_T, [_TT_, [_BEG_, [_TT_01:19
+        text := RegExReplace(text, "\[_BEG_?", " ")
+        text := RegExReplace(text, "\[_TT_[^\]\r\n]*", " ")
+        text := RegExReplace(text, "\[_T(?![A-Za-z0-9_])", " ")
+        return text
+    }
+
+    static RemoveUnicodeReplacementCharacters(text) {
+        return StrReplace(text, Chr(0xFFFD), "")
+    }
+
+    static RegexMatchCount(text, pattern) {
+        count := 0
+        offset := 1
+        while RegExMatch(text, pattern, &match, offset) {
+            count += 1
+            offset := match.Pos(0) + Max(1, match.Len(0))
+        }
+        return count
+    }
+
+    static SplitCheckSentences(text, minChars := 10) {
+        sentences := []
+        source := text != "" ? text : ""
+        if (source = "")
+            return sentences
+
+        pos := 1
+        sourceLen := StrLen(source)
+        while (pos <= sourceLen) {
+            if !RegExMatch(source, "[^.!?…]+(?:[.!?…]+|$)", &match, pos)
+                break
+            raw := match[0]
+            rawLen := StrLen(raw)
+            if (rawLen <= 0)
+                break
+
+            trimmed := Trim(raw)
+            if (StrLen(trimmed) >= minChars) {
+                leading := 0
+                while (leading < rawLen && InStr(" `t`r`n", SubStr(raw, leading + 1, 1)))
+                    leading += 1
+                sentences.Push({
+                    text: trimmed,
+                    offset: match.Pos(0) + leading
+                })
+            }
+
+            nextPos := match.Pos(0) + rawLen
+            if (nextPos <= pos)
+                break
+            pos := nextPos
+        }
+        return sentences
+    }
+
+    static CollectSageCheckUnits(records) {
+        units := []
+        if !IsObject(records)
+            return units
+
+        for index, record in records {
+            if record.HasOwnProp("raw") || !record.HasOwnProp("text")
+                continue
+
+            text := record.text
+            flat := Trim(StrReplace(StrReplace(StrReplace(text, "`r`n", " "), "`r", " "), "`n", " "))
+            if (flat = "" || this.IsSubtitleGapPlaceholderText(flat) || !RegExMatch(flat, "[А-Яа-яЁё]"))
+                continue
+
+            ; One SRT cue = one Sage target (same idea as VS Code paragraph scope).
+            ; Splitting/packing short sentences hid context and inflated empty X/X ticks.
+            if (StrLen(flat) < 3)
+                continue
+            units.Push({
+                recordIndex: index,
+                offset: 1,
+                length: StrLen(flat),
+                text: flat,
+                cueText: flat
+            })
+        }
+        return units
+    }
+
+    static ApplyRussianGrammarToSubtitleRecords(records, &reviewChanges := unset, &suggestChanges := unset, mutateRecords := true, job := "", &paused := unset, resumeCheckpoint := "") {
+        if IsSet(reviewChanges)
+            reviewChanges := []
+        if IsSet(suggestChanges)
+            suggestChanges := []
+        if IsSet(paused)
+            paused := false
+        if !IsObject(records) || records.Length = 0
+            return 0
+
+        units := this.CollectSageCheckUnits(records)
+        if (units.Length = 0)
+            return 0
+
+        texts := []
+        for unit in units
+            texts.Push(unit.text)
+
+        polishToken := 0
+        sourceRevision := ""
+        if IsObject(job) {
+            polishToken := this.polishActiveToken
+            sourceRevision := this.PolishSourceRevision(job)
+        }
+
+        startIndex := 1
+        corrected := []
+        sageReviewRows := []
+        if IsObject(resumeCheckpoint)
+            && Integer(resumeCheckpoint.total) = texts.Length
+            && resumeCheckpoint.sourceRevision = sourceRevision {
+            startIndex := Max(1, Integer(resumeCheckpoint.done) + 1)
+            if IsObject(resumeCheckpoint.corrected) {
+                for value in resumeCheckpoint.corrected
+                    corrected.Push(value)
+            }
+            if IsObject(resumeCheckpoint.reviewRows) {
+                for row in resumeCheckpoint.reviewRows
+                    sageReviewRows.Push(row)
+            }
+        }
+
+        while (corrected.Length > startIndex - 1)
+            corrected.Pop()
+        while (corrected.Length < startIndex - 1)
+            corrected.Push(texts[corrected.Length + 1])
+
+        total := texts.Length
+        if IsObject(job)
+            this.WritePolishSentenceProgress(job, startIndex - 1, total, true)
+
+        appliedCount := 0
+        index := startIndex
+        while (index <= total) {
+            if IsObject(job) && this.ShouldAbortPolishRun(job, polishToken) {
+                if this.IsPolishPauseRequested(job) {
+                    this.SavePolishCheckpoint(job, sourceRevision, index - 1, total, corrected, sageReviewRows, true)
+                    this.WritePolishPausedProgress(job, index - 1, total)
+                    if IsSet(paused)
+                        paused := true
+                    return appliedCount
+                }
+                this.ClearPolishCheckpoint(job)
+                return 0
+            }
+
+            oneApplied := 0
+            oneRows := []
+            chunk := TypeMateSageApplyToTexts([texts[index]], &oneApplied, &oneRows, "", "", false)
+            value := texts[index]
+            if IsObject(chunk) && chunk.Length >= 1
+                value := chunk[1]
+            corrected.Push(value)
+            appliedCount += oneApplied
+            if IsObject(oneRows) {
+                for row in oneRows
+                    sageReviewRows.Push(row)
+            }
+            if IsObject(job) {
+                this.WritePolishSentenceProgress(job, index, total)
+                this.SavePolishCheckpoint(job, sourceRevision, index, total, corrected, sageReviewRows)
+            }
+            index += 1
+        }
+
+        if IsObject(job) && this.ShouldAbortPolishRun(job, polishToken) {
+            if this.IsPolishPauseRequested(job) {
+                this.SavePolishCheckpoint(job, sourceRevision, total, total, corrected, sageReviewRows, true)
+                this.WritePolishPausedProgress(job, total, total)
+                if IsSet(paused)
+                    paused := true
+                return appliedCount
+            }
+            this.ClearPolishCheckpoint(job)
+            return 0
+        }
+
+        if !IsObject(corrected) || corrected.Length != texts.Length
+            return 0
+
+        if IsObject(sageReviewRows) {
+            for row in sageReviewRows {
+                if !IsObject(row)
+                    continue
+                kind := row.HasOwnProp("kind") ? row.kind : "auto"
+                before := row.HasOwnProp("before") ? row.before : ""
+                after := row.HasOwnProp("after") ? row.after : ""
+                if (before = "" || after = "" || StrCompare(before, after, true) = 0)
+                    continue
+                timeLine := ""
+                for itemIndex, unit in units {
+                    if (StrCompare(unit.text, before, true) = 0) {
+                        record := records[unit.recordIndex]
+                        timeLine := record.HasOwnProp("timeLine") ? record.timeLine : ""
+                        break
+                    }
+                }
+                change := this.PolishReviewChange(timeLine, before, after)
+                if (kind = "suggest") {
+                    if IsSet(suggestChanges)
+                        suggestChanges.Push(change)
+                } else if IsSet(reviewChanges) {
+                    reviewChanges.Push(change)
+                }
+            }
+        }
+
+        if !mutateRecords
+            return appliedCount
+
+        ; Patch cues from the end so earlier offsets stay valid.
+        loop units.Length {
+            itemIndex := units.Length - A_Index + 1
+            unit := units[itemIndex]
+            value := this.CleanupTranscriptText(corrected[itemIndex])
+            if (value = "" || StrCompare(value, unit.text, true) = 0)
+                continue
+
+            record := records[unit.recordIndex]
+            cueText := StrReplace(StrReplace(StrReplace(record.text, "`r`n", " "), "`r", " "), "`n", " ")
+            start := unit.offset
+            end := start + unit.length - 1
+            if (start < 1 || end > StrLen(cueText))
+                continue
+            if (StrCompare(SubStr(cueText, start, unit.length), unit.text, true) != 0)
+                continue
+
+            record.text := SubStr(cueText, 1, start - 1) value SubStr(cueText, end + 1)
+            record.changed := true
+        }
+
+        changed := 0
+        for record in records {
+            if record.HasOwnProp("changed") && record.changed
+                changed += 1
+        }
+        return changed
+    }
+
+    static WritePolishSentenceProgress(job, done, total, forcePost := false) {
+        if !IsObject(job)
+            return false
+        total := Max(0, Integer(total))
+        done := Max(0, Min(total, Integer(done)))
+        ; Prefer Ceil so early units (e.g. 4/2092) move the bar past a dead 1% floor.
+        percent := 1
+        if (total > 0) {
+            if (done >= total)
+                percent := 99
+            else if (done > 0)
+                percent := Min(99, Max(1, Ceil((done * 100) / total)))
+        }
+        this.WriteProgress(job, "ready", percent, done "/" total, "polish_text")
+        this.PublishState()
+        ; Full JobSummariesJson is expensive — post at most ~2x/sec so Toggle stays responsive.
+        now := A_TickCount
+        if !forcePost && this.polishProgressLastPostTick && (now - this.polishProgressLastPostTick) < 750
+            && done > 0 && done < total
+            return true
+        this.polishProgressLastPostTick := now
+        try TypeMateDashboardPostJobSummary()
+        return true
+    }
+
+    static WritePolishPausedProgress(job, done, total) {
+        if !IsObject(job)
+            return false
+        total := Max(0, Integer(total))
+        done := Max(0, Min(total, Integer(done)))
+        percent := 1
+        if (total > 0) {
+            if (done >= total)
+                percent := 99
+            else if (done > 0)
+                percent := Min(99, Max(1, Ceil((done * 100) / total)))
+        }
+        this.WriteProgress(job, "ready", percent, done "/" total, "polish_paused")
+        this.PublishState()
+        try TypeMateDashboardPostJobSummary()
+        return true
+    }
+
+    static PolishLockPath(job) {
+        if !IsObject(job)
+            return ""
+        jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        return jobDir "\polish.lock"
+    }
+
+    static PolishWorkingSrtPath(job) {
+        if !IsObject(job)
+            return ""
+        jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        return jobDir "\polish.work.srt"
+    }
+
+    static PolishCheckpointMetaPath(job) {
+        if !IsObject(job)
+            return ""
+        jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        return jobDir "\polish.checkpoint.ini"
+    }
+
+    static PolishCheckpointCorrectionsPath(job) {
+        if !IsObject(job)
+            return ""
+        jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        return jobDir "\polish.corrections.jsonl"
+    }
+
+    static PolishCheckpointReviewsPath(job) {
+        if !IsObject(job)
+            return ""
+        jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        return jobDir "\polish.reviews.jsonl"
+    }
+
+    static PolishSourceRevision(job) {
+        path := this.SubtitlePathForJob(job)
+        return this.SubtitleFileRevisionLite(path)
+    }
+
+    static WritePolishWorkingSrt(job, content) {
+        path := this.PolishWorkingSrtPath(job)
+        if (path = "")
+            return false
+        return this.WriteTextAtomic(path, content)
+    }
+
+    static ReadPolishWorkingSrt(job) {
+        path := this.PolishWorkingSrtPath(job)
+        if (path = "" || !FileExist(path))
+            return ""
+        try return FileRead(path, "UTF-8")
+        catch
+            return ""
+    }
+
+    static HasPolishCheckpoint(job) {
+        metaPath := this.PolishCheckpointMetaPath(job)
+        workPath := this.PolishWorkingSrtPath(job)
+        return metaPath != "" && FileExist(metaPath) && workPath != "" && FileExist(workPath)
+    }
+
+    static ClearPolishCheckpoint(job) {
+        if !IsObject(job)
+            return false
+        for path in [
+            this.PolishCheckpointMetaPath(job),
+            this.PolishCheckpointCorrectionsPath(job),
+            this.PolishCheckpointReviewsPath(job),
+            this.PolishWorkingSrtPath(job)
+        ] {
+            if (path != "")
+                try FileDelete(path)
+        }
+        return true
+    }
+
+    static SavePolishCheckpoint(job, sourceRevision, done, total, corrected, reviewRows, force := false) {
+        if !IsObject(job)
+            return false
+        metaPath := this.PolishCheckpointMetaPath(job)
+        correctionsPath := this.PolishCheckpointCorrectionsPath(job)
+        reviewsPath := this.PolishCheckpointReviewsPath(job)
+        if (metaPath = "" || correctionsPath = "" || reviewsPath = "")
+            return false
+
+        done := Max(0, Integer(done))
+        total := Max(0, Integer(total))
+        ; Full rewrite of thousands of escaped lines every sentence was O(n²) and could
+        ; stall the run long enough for soft-timeout hard-abort to wipe progress.
+        if !force && done > 0 && done < total && Mod(done, 10) != 0
+            return true
+
+        lines := ""
+        if IsObject(corrected) {
+            limit := Min(done, corrected.Length)
+            index := 1
+            while (index <= limit) {
+                lines .= '"' this.JsonEscape(corrected[index]) '"`n'
+                index += 1
+            }
+        }
+        this.WriteTextAtomic(correctionsPath, lines)
+
+        reviewLines := ""
+        if IsObject(reviewRows) {
+            for row in reviewRows {
+                if !IsObject(row)
+                    continue
+                before := row.HasOwnProp("before") ? row.before : ""
+                after := row.HasOwnProp("after") ? row.after : ""
+                kind := row.HasOwnProp("kind") ? row.kind : "auto"
+                if (before = "" || after = "")
+                    continue
+                reviewLines .= '"' this.JsonEscape(before) '","' this.JsonEscape(after) '","' this.JsonEscape(kind) '"`n'
+            }
+        }
+        this.WriteTextAtomic(reviewsPath, reviewLines)
+
+        IniWrite(sourceRevision, metaPath, "Checkpoint", "sourceRevision")
+        IniWrite(done, metaPath, "Checkpoint", "done")
+        IniWrite(total, metaPath, "Checkpoint", "total")
+        return true
+    }
+
+    static LoadPolishCheckpoint(job) {
+        if !this.HasPolishCheckpoint(job)
+            return ""
+        metaPath := this.PolishCheckpointMetaPath(job)
+        correctionsPath := this.PolishCheckpointCorrectionsPath(job)
+        reviewsPath := this.PolishCheckpointReviewsPath(job)
+        sourceRevision := IniRead(metaPath, "Checkpoint", "sourceRevision", "")
+        done := Integer(IniRead(metaPath, "Checkpoint", "done", "0"))
+        total := Integer(IniRead(metaPath, "Checkpoint", "total", "0"))
+        if (total <= 0 || done < 0 || done > total)
+            return ""
+
+        corrected := []
+        try raw := FileRead(correctionsPath, "UTF-8")
+        catch
+            raw := ""
+        if (SubStr(raw, 1, 1) = Chr(0xFEFF))
+            raw := SubStr(raw, 2)
+        for line in StrSplit(raw, "`n", "`r") {
+            line := Trim(line)
+            if (line = "")
+                continue
+            if RegExMatch(line, '^"((?:\\.|[^"\\])*)"\s*$', &match)
+                corrected.Push(this.JsonUnescape(match[1]))
+        }
+        while (corrected.Length > done)
+            corrected.Pop()
+
+        reviewRows := []
+        try reviewRaw := FileRead(reviewsPath, "UTF-8")
+        catch
+            reviewRaw := ""
+        if (SubStr(reviewRaw, 1, 1) = Chr(0xFEFF))
+            reviewRaw := SubStr(reviewRaw, 2)
+        for line in StrSplit(reviewRaw, "`n", "`r") {
+            line := Trim(line)
+            if (line = "")
+                continue
+            if RegExMatch(line, '^"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)"\s*$', &match) {
+                reviewRows.Push({
+                    before: this.JsonUnescape(match[1]),
+                    after: this.JsonUnescape(match[2]),
+                    kind: this.JsonUnescape(match[3])
+                })
+            }
+        }
+
+        return {
+            sourceRevision: sourceRevision,
+            done: done,
+            total: total,
+            corrected: corrected,
+            reviewRows: reviewRows
+        }
+    }
+
+    static IsPolishCheckpointCompatible(job, checkpoint, content := "") {
+        if !IsObject(job) || !IsObject(checkpoint)
+            return false
+        if (checkpoint.total <= 0)
+            return false
+        currentRevision := this.PolishSourceRevision(job)
+        if (currentRevision = "" || checkpoint.sourceRevision = "" || checkpoint.sourceRevision != currentRevision)
+            return false
+        if (this.ReadPolishWorkingSrt(job) = "")
+            return false
+        return true
+    }
+
+    static ParseWorkingSubtitleRecords(content) {
+        records := []
+        normalized := StrReplace(content, "`r`n", "`n")
+        normalized := StrReplace(normalized, "`r", "`n")
+        lines := StrSplit(normalized, "`n")
+        current := []
+        for line in lines {
+            if (Trim(line) = "") {
+                if (current.Length > 0) {
+                    record := this.ParseWorkingSubtitleBlock(current)
+                    if IsObject(record)
+                        records.Push(record)
+                    current := []
+                }
+                continue
+            }
+            current.Push(line)
+        }
+        if (current.Length > 0) {
+            record := this.ParseWorkingSubtitleBlock(current)
+            if IsObject(record)
+                records.Push(record)
+        }
+        return records
+    }
+
+    static ParseWorkingSubtitleBlock(block) {
+        timeLineIndex := 0
+        for index, line in block {
+            if InStr(line, " --> ") {
+                timeLineIndex := index
+                break
+            }
+        }
+        if (timeLineIndex = 0 || timeLineIndex >= block.Length)
+            return ""
+
+        textLines := []
+        loop block.Length - timeLineIndex
+            textLines.Push(block[timeLineIndex + A_Index])
+        text := Trim(this.JoinText(textLines, " "))
+        if (text = "")
+            return ""
+        return {
+            timeLine: Trim(block[timeLineIndex]),
+            text: text,
+            changed: false
+        }
+    }
+
+    static SageCheckDonePath(job) {
+        if !IsObject(job)
+            return ""
+        jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        return jobDir "\sage-check.done"
+    }
+
+    static MarkSageCheckDone(job) {
+        path := this.SageCheckDonePath(job)
+        if (path = "")
+            return false
+        try FileDelete(path)
+        try FileAppend(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss"), path, "UTF-8")
+        catch
+            return false
+        this.ClearPolishCheckpoint(job)
+        return true
+    }
+
+    static IsSageCheckDone(job) {
+        path := this.SageCheckDonePath(job)
+        return path != "" && FileExist(path)
+    }
+
+    static BeginPolishLock(job) {
+        if !IsObject(job)
+            return false
+        this.ClearPolishCancel(job.id)
+        this.ClearPolishPause(job.id)
+        this.polishActiveToken += 1
+        this.polishRunningJobId := job.id
+        path := this.PolishLockPath(job)
+        if (path = "")
+            return false
+        try FileDelete(path)
+        try FileAppend(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss"), path, "UTF-8")
+        catch
+            return false
+        return true
+    }
+
+    static RequestPolishCancel(jobId) {
+        if (jobId = "")
+            return false
+        this.ClearPolishPause(jobId)
+        this.polishCancelJobId := jobId
+        return true
+    }
+
+    static RequestPolishPause(jobId) {
+        if (jobId = "")
+            return false
+        this.ClearPolishCancel(jobId)
+        this.polishPauseJobId := jobId
+        return true
+    }
+
+    static PausePolishJob(jobId) {
+        job := this.JobById(jobId)
+        if !IsObject(job)
+            return { ok: false, message: "Файл не выбран.", refreshJobs: true }
+        if this.IsJobPolishPaused(job)
+            return { ok: true, message: "ИИ-проверка уже на паузе. Нажмите «Продолжить».", refreshJobs: true }
+        if !this.IsJobPolishRunning(job)
+            return { ok: false, message: "ИИ-проверка сейчас не выполняется.", refreshJobs: true }
+        this.RequestPolishPause(jobId)
+        return { ok: true, message: "Ставлю ИИ-проверку на паузу…", refreshJobs: true }
+    }
+
+    static ClearPolishCancel(jobId := "") {
+        if (jobId = "" || this.polishCancelJobId = jobId)
+            this.polishCancelJobId := ""
+        return true
+    }
+
+    static ClearPolishPause(jobId := "") {
+        if (jobId = "" || this.polishPauseJobId = jobId)
+            this.polishPauseJobId := ""
+        return true
+    }
+
+    static IsPolishCancelRequested(job) {
+        return IsObject(job) && this.polishCancelJobId != "" && this.polishCancelJobId = job.id
+    }
+
+    static IsPolishPauseRequested(job) {
+        return IsObject(job) && this.polishPauseJobId != "" && this.polishPauseJobId = job.id
+    }
+
+    static ShouldAbortPolishRun(job, polishToken) {
+        if !IsObject(job)
+            return true
+        if this.IsPolishCancelRequested(job) || this.IsPolishPauseRequested(job)
+            return true
+        return polishToken != 0 && this.polishActiveToken != polishToken
+    }
+
+    static EndPolishLock(job, clearStuckProgress := false) {
+        if IsObject(job) && this.polishRunningJobId = job.id
+            this.polishRunningJobId := ""
+        path := this.PolishLockPath(job)
+        if (path = "")
+            return
+        try FileDelete(path)
+        if !clearStuckProgress || !IsObject(job)
+            return
+        ; Keep pause checkpoints so «Продолжить» survives a reclaim.
+        if this.HasPolishCheckpoint(job) {
+            checkpoint := this.LoadPolishCheckpoint(job)
+            if IsObject(checkpoint)
+                this.WritePolishPausedProgress(job, checkpoint.done, checkpoint.total)
+            return
+        }
+        this.ClearPolishCheckpoint(job)
+        ; Clear orphaned polish_text progress so the card shows «ИИ-проверка» again.
+        progress := this.ReadProgress(job)
+        if (progress.phase = "polish_text" || progress.phase = "polish_paused")
+            this.WriteProgress(job, "ready", 0, "", "complete")
+    }
+
+    static IsJobPolishRunning(job) {
+        if !IsObject(job)
+            return false
+        ; In-memory owner is authoritative for the current TypeMate process.
+        if (this.polishRunningJobId != "" && this.polishRunningJobId = job.id)
+            return true
+        ; Leftover lock from a crashed/aborted run — reclaim so the button returns.
+        path := this.PolishLockPath(job)
+        if (path != "" && FileExist(path))
+            this.EndPolishLock(job, true)
+        return false
+    }
+
+    static IsJobPolishPaused(job) {
+        if !IsObject(job) || this.IsJobPolishRunning(job)
+            return false
+        return this.HasPolishCheckpoint(job)
+    }
+
+    static ReclaimStalePolishLocks() {
+        for job in this.Jobs() {
+            if !IsObject(job)
+                continue
+            if (this.polishRunningJobId != "" && this.polishRunningJobId = job.id)
+                continue
+            path := this.PolishLockPath(job)
+            if (path != "" && FileExist(path))
+                this.EndPolishLock(job, true)
+            else if this.HasPolishCheckpoint(job) {
+                ; Lock gone but checkpoint remains (hard abort / crash) — show «Продолжить».
+                checkpoint := this.LoadPolishCheckpoint(job)
+                if IsObject(checkpoint)
+                    this.WritePolishPausedProgress(job, checkpoint.done, checkpoint.total)
+            } else {
+                ; Orphan polish.work.srt without meta would block nothing but confuses resume.
+                workPath := this.PolishWorkingSrtPath(job)
+                if (workPath != "" && FileExist(workPath))
+                    this.ClearPolishCheckpoint(job)
+            }
+        }
+    }

@@ -1,0 +1,18 @@
+{
+  "audio-enhance": 2,
+  "dashboard-alignment": 5,
+  "document-decorations": 3,
+  "extension-manifest": 1,
+  "extension-modules": 38,
+  "hotstring-abbr-conflict": 7,
+  "hotstrings": 24,
+  "jobs-ahk": 31,
+  "media-enhance-actions": 1,
+  "media-folder-watcher": 12,
+  "participants": 48,
+  "problems": 56,
+  "sage-correction": 41,
+  "subtitles": 70,
+  "typing": 56,
+  "vlc-config": 13
+}

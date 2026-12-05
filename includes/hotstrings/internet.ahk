@@ -1,0 +1,31 @@
+; Интернет
+; ПОИСКОВИКИ, СОЦСЕТИ, МЕССЕНДЖЕРЫ | ИНТЕРНЕТ
+::2г::"2ГИС"
+:C*:алматв::"Алма-ТВ"
+::ва::WhatsApp
+:c:вк::ВКонтакте
+::ге::Gemini
+::грок::Grok
+::гугл::Google
+::дискорд::Discord
+::иви::"Иви"
+::иг::Instagram
+::йк::QR
+::киноп::"КиноПоиск"
+:*:мсг::мессенджер
+::нф::Netflix
+::окко::Okko
+:c:олк::OLX
+::пе::Perplexity
+::сп::Spotify
+::тв::Twitter
+::твит::Twitter
+::тг::Telegram
+::тн::Tengrinews
+::тр::Threads
+:c*:тт::TikTok
+::фб::Facebook
+::хх::HeadHunter
+::ч::ChatGPT
+::юб::YouTube
+::ян::"Яндекс"

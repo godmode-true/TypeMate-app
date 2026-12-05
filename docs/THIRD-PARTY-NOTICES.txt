@@ -1,0 +1,95 @@
+Компоненты TypeMate
+===================
+
+AutoHotkey — среда исполнения Windows, встроенная в TypeMate.exe.
+Лицензия GPL 2.0 или более поздней версии. Текст GPL 2.0 и уведомление
+PCRE находятся в AutoHotkey-LICENSE.txt в комплекте приложения.
+Исходники среды для этой сборки (2.1-alpha.18):
+https://github.com/AutoHotkey/AutoHotkey/tree/v2.1-alpha.18
+
+Ahk2Exe используется при сборке TypeMate, условия его распространения
+приведены в файле COPYING в репозитории компилятора.
+https://github.com/AutoHotkey/Ahk2Exe
+
+WebView2Loader.dll версии 1.0.3595.46 — распространяемый загрузчик
+Microsoft Edge WebView2 SDK. Применяются условия Microsoft WebView2 SDK.
+https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3595.46
+
+Сценарии Time v3.2 (intf) для VLC основаны на расширении lubozle,
+доступном по GPL 2.0 или более поздней версии. Изменения TypeMate
+адаптируют формат времени для редактирования расшифровок.
+https://www.pling.me/p/1154032/
+
+WatchFolder.ahk распространяется по Unlicense, текст которой
+приведён в заголовке файла.
+
+WebView2.ahk и WinEvent.ahk распространяются по лицензии MIT.
+https://github.com/thqby/ahk2_lib
+https://github.com/Descolada/AHK-v2-libraries
+
+Copyright (c) 2023 thqby
+Copyright (c) 2023 Descolada
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+JetBrains Mono распространяется по SIL Open Font License 1.1.
+Уведомление находится в fonts/OFL.txt.
+
+Fluent Emoji от Microsoft используется по лицензии MIT.
+Уведомление находится в FLUENT-EMOJI-LICENSE.txt.
+
+Словари внутри typemate-vscode.vsix содержат собственные уведомления,
+указанные в vscode-extension/typemate-vscode/dictionaries/README.md
+и LICENSE-файлах рядом.
+
+Таблица resources/russian_word_forms.txt получена из словаря OpenCorpora
+скриптом scripts/import-russian-word-forms.ps1. Таблица распространяется
+на условиях Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0).
+https://opencorpora.org/?page=downloads
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Словарь подсказок для сокращений включает названия и поисковые варианты
+из Name Suggestion Index 9.0.20261121 и метки Wikidata (CC0).
+https://github.com/osmlab/name-suggestion-index
+https://www.wikidata.org/wiki/Wikidata:Licensing
+
+Name Suggestion Index — BSD 3-Clause
+Copyright 2026, name-suggestion-index contributors
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Установщик скачивает отдельные компоненты с сайтов их издателей.
+VLC — https://www.videolan.org/vlc/
+Vibe — https://github.com/thewh1teagle/vibe/releases/tag/v3.0.19
+FFprobe — https://www.gyan.dev/ffmpeg/builds/
+VS Code — https://code.visualstudio.com/
+
+Подготовка комплекта к распространению
+--------------------------------------
+Размещайте соответствующий исходный код встроенной среды AutoHotkey
+рядом с бинарным комплектом. Если используется другая версия среды,
+обновите указание версии и исходники для неё.

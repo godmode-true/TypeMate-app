@@ -1,0 +1,49 @@
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+!*.code-workspace
+
+# Built Visual Studio Code Extensions
+*.vsix
+
+# Build output
+dist/
+.build-cache/
+
+# Local runtime / probe artifacts (never ship)
+data/Sage/
+data/sage-temp/
+data/morph-temp/
+data/media-watcher.log
+data/state.json
+scripts/russian_word_forms.txt
+
+.tmp/
+.tmp-video-frames*/
+.tmp-sage-test*.txt
+.tmp-sage-live-probe.py
+.tmp-batch*.txt
+.tmp-video-frames-hover/
+.tmp-video-frames-sage/
+
+# Extension dependencies (installed during VSIX build)
+vscode-extension/typemate-vscode/node_modules/
+
+# Python bytecode cache
+__pycache__/
+*.pyc
+
+tools/
+
+# Win11 context menu local signing material
+resources/win11-context-menu/certs/*.pfx
+resources/win11-context-menu/_pkg/
+
+# User data and generated native packages
+/data/
+/resources/win11-context-menu/
+*.key
+*.p12
+*.pfx

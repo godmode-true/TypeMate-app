@@ -1,0 +1,54 @@
+[
+  {
+    "id": "agreement-feminine-verb",
+    "line": "Модератор: Я делала это, потом я сделал себе чай.",
+    "expect": {
+      "fragment": "сделал",
+      "replacement": "сделала",
+      "category": "agreement"
+    }
+  },
+  {
+    "id": "delete-comma-before-infinitive",
+    "line": "Модератор: Первое задание, которое я хочу вам, предложить, называется разминкой.",
+    "expect": {
+      "fragment": ",",
+      "replacement": "",
+      "category": "punctuation",
+      "context": "вам, предложить"
+    }
+  },
+  {
+    "id": "keep-informal-verb-pokreativit",
+    "line": "Модератор: Нам нужно сегодня покреативить, помыслить, открыть сознание.",
+    "reject": {
+      "fragment": "покреативить",
+      "replacement": "рекратить"
+    }
+  },
+  {
+    "id": "reject-short-function-word-rewrite",
+    "line": "Русиля: Если в нашем случае, то какое-то устройство придумать.",
+    "reject": {
+      "fragment": "то",
+      "replacement": "это"
+    }
+  },
+  {
+    "id": "reject-nonsense-akimata-rewrite",
+    "line": "Русиля: Все взаимодействия с госорганами, начиная с акимата, заканчивая правительством.",
+    "reject": {
+      "fragment": "акимата",
+      "replacement": "ппарата"
+    }
+  },
+  {
+    "id": "split-merged-words",
+    "line": "Модератор: Что, на вашвзгляд, ограничивает развитие бизнеса?",
+    "expect": {
+      "fragment": "вашвзгляд",
+      "replacement": "ваш взгляд",
+      "category": "spelling"
+    }
+  }
+]
