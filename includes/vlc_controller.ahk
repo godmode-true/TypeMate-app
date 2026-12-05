@@ -3493,8 +3493,10 @@ class VlcController {
 
             if (media.name = "" && media.path != "")
                 media.name := this.MediaNameNoExt(media.path)
-            if (media.fileName = "" && media.path != "")
-                SplitPath(media.path, &media.fileName)
+            if (media.fileName = "" && media.path != "") {
+                SplitPath(media.path, &fileName)
+                media.fileName := fileName
+            }
 
             this.CacheMediaInfo(media)
         } catch {

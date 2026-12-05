@@ -253,6 +253,7 @@ class BaseRules {
 class JobManager extends BaseRules {
     static confirmed := []
     static reloadPath := ""
+    static reloadContent := ""
     static TranscriptAutocorrectEntries() => this.confirmed
     static AddTranscriptAutocorrectRule(source, replacement, flags, applyToReady) {
         if applyToReady
@@ -260,20 +261,23 @@ class JobManager extends BaseRules {
         this.confirmed.Push(this.TranscriptAutocorrectEntry(source, replacement))
         return { ok: true, message: "Сохранено" }
     }
-    static Jobs() => [{ id: "fixture-job", file: A_WorkingDir "\linked.srt" },
-        { id: "other-job", file: A_WorkingDir "\other.srt" }]
+    static Jobs() => [{ id: "fixture-job", file: A_Args[1] "\linked.srt" },
+        { id: "other-job", file: A_Args[1] "\other.srt" }]
     static ActiveJob() => this.Jobs()[1]
     static SubtitlePathForJob(job) => job.file
     static UniqueBackupPath(file, label) => file ".backup"
     static WriteTextAtomic(file, text) => AppUtil.WriteTextAtomic(file, text)
     static SyncSubtitleSidecars(job, file) => true
     static PublishState() => true
-    static WriteVSCodeSubtitleReloadRequest(file, content) => this.reloadPath := file
+    static WriteVSCodeSubtitleReloadRequest(file, content) {
+        this.reloadPath := file
+        this.reloadContent := content
+    }
     static JoinText(values, separator := ", ") => AppUtil.JoinText(values, separator)
 }
 
 class AppPaths {
-    static PersistentUserDataDir() => A_WorkingDir
+    static PersistentUserDataDir() => A_Args[1]
 }
 class HotstringEditor {
     static UrlDecode(value) => value
@@ -300,13 +304,16 @@ if (JobManager.confirmed.Length != 0)
 result := SubtitleCorrectionSuggestions.Approve(list[1].documentKey, "вайп", "вайб")
 if (!result.ok || JobManager.confirmed.Length != 1 || SubtitleCorrectionSuggestions.Read().Length != 0)
     Fail("The approved rule should remove the proposal")
-if (!AppController.scheduled || JobManager.reloadPath != A_WorkingDir "\linked.srt")
-    Fail("The changed track must be reloaded in VS Code and VLC")
+if !AppController.scheduled
+    Fail("Approval must schedule the VLC subtitle reload. " result.message)
+linkedPath := A_Args[1] "\linked.srt"
+if (JobManager.reloadPath != linkedPath || JobManager.reloadContent != FileRead(linkedPath, "UTF-8"))
+    Fail("Approval must send VS Code the linked track and its updated contents. " result.message)
 ExitApp(0)
 `;
     const scriptPath = path.join(directory, "approve.ahk");
     await fs.writeFile(scriptPath, "\uFEFF" + script, "utf8");
-    const result = spawnSync(ahkExe, ["/ErrorStdOut", scriptPath], { cwd: directory, encoding: "utf8", timeout: 15000 });
+    const result = spawnSync(ahkExe, ["/ErrorStdOut", scriptPath, directory], { encoding: "utf8", timeout: 15000 });
     assert.equal(result.status, 0, result.stderr || result.stdout || String(result.error || "Approval failed"));
     const updated = (await fs.readFile(job.subtitlePath, "utf8")).replace(/^\uFEFF/u, "");
     assert.equal(updated, srt.replace("Вайп", "Вайб").replace("ВАЙП", "ВАЙБ"));

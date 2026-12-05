@@ -240,9 +240,11 @@ test("Apply commits only when the staged program acknowledges its boot", windows
   buildFixtureProgram(install.exe, "1.9.0", false);
   const original = fs.readFileSync(install.exe);
   const fixture = path.join(install.root, "download-fixture.exe");
+  const childMarker = path.join(install.updates, "fixture-child.txt");
 
   for (const acknowledge of [false, true]) {
     if (fs.existsSync(fixture)) fs.unlinkSync(fixture);
+    if (fs.existsSync(childMarker)) fs.unlinkSync(childMarker);
     buildFixtureProgram(fixture, "1.10.0", acknowledge);
     const candidate = fs.readFileSync(fixture);
     writeJson(path.join(install.updates, "offer.json"), signedOffer("1.10.0", candidate));
@@ -255,6 +257,7 @@ test("Apply commits only when the staged program acknowledges its boot", windows
     assert.equal(fs.readdirSync(install.updates).some((name) => name.startsWith("self-test-")), false);
 
     runWorker(install, "Apply", { startParent: true, expectedExitCode: acknowledge ? 0 : 1 });
+    assert.match(fs.readFileSync(childMarker, "utf8"), /^\d+$/u, "the test candidate actually started");
     assert.match(readStatus(install), acknowledge ? /^State=current\r?$/m : /^State=error\r?$/m);
     assert.deepEqual(fs.readFileSync(install.exe), acknowledge ? candidate : original);
     assert.equal(fs.existsSync(path.join(install.updates, "pending.json")), false);

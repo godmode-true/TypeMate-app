@@ -356,16 +356,37 @@ function Restore-Transaction {
     return @{ State = "error"; Version = $oldVersion; Message = "Предыдущая версия TypeMate восстановлена после прерванного обновления." }
 }
 
-function Wait-ForParent {
+function Open-UpdateParent {
     if (-not $ParentPid) { return }
     $parentProcess = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
     if ($null -eq $parentProcess) { return }
     try {
-        if (-not $parentProcess.HasExited -and $parentProcess.Path -ine $executablePath) {
-            if (-not $parentProcess.HasExited) { throw "TypeMate передал неверный идентификатор процесса." }
+        # Keep the same process handle through the shutdown handshake. The app may exit
+        # as soon as it sees State=applying, at which point its modules may be unavailable.
+        for ($attempt = 0; $attempt -lt 10; $attempt++) {
+            if ($parentProcess.WaitForExit(0)) { return $parentProcess }
+            $parentPath = $parentProcess.Path
+            if ($parentPath) {
+                $parentPath = $parentPath -replace '^\\\\\?\\(?=[A-Za-z]:)', ''
+                if ([IO.Path]::GetFullPath($parentPath) -ine $executablePath) {
+                    throw "TypeMate передал неверный идентификатор процесса."
+                }
+                $null = $parentProcess.Handle
+                return $parentProcess
+            }
+            if ($parentProcess.WaitForExit(50)) { return $parentProcess }
         }
-        if (-not $parentProcess.WaitForExit(20000)) { throw "TypeMate ещё работает. Повторите попытку после закрытия программы." }
-    } finally { $parentProcess.Dispose() }
+        throw "Не удалось проверить запущенный TypeMate."
+    } catch {
+        $parentProcess.Dispose()
+        throw
+    }
+}
+
+function Wait-ForParent($ParentProcess) {
+    if ($null -ne $ParentProcess -and -not $ParentProcess.WaitForExit(20000)) {
+        throw "TypeMate ещё работает. Повторите попытку после закрытия программы."
+    }
 }
 
 function Wait-ForReadiness($Process, [string] $ReadyPath) {
@@ -401,9 +422,10 @@ function Invoke-Apply {
     }
     $previousStopped = $false
     $candidate = $null
+    $parentProcess = Open-UpdateParent
     try {
         Write-UpdateStatus "applying" $offer.Version
-        Wait-ForParent
+        Wait-ForParent $parentProcess
         $previousStopped = $true
         if (Test-PlainFile $backupPath) { [IO.File]::Delete($backupPath) }
         Copy-DurableFile $executablePath $backupPath
@@ -422,7 +444,10 @@ function Invoke-Apply {
             (Start-TypeMateProcess $executablePath "--background").Dispose()
         }
         throw
-    } finally { if ($null -ne $candidate) { $candidate.Dispose() } }
+    } finally {
+        if ($null -ne $candidate) { $candidate.Dispose() }
+        if ($null -ne $parentProcess) { $parentProcess.Dispose() }
+    }
     Clear-Transaction $journal
     Write-UpdateStatus "current" $offer.Version
 }
@@ -467,7 +492,9 @@ function Invoke-ReleaseWorker {
             $pending = Test-PlainFile $pendingPath
             if ($Mode -eq "Recover") {
                 if ($pending) {
-                    Wait-ForParent
+                    $parentProcess = Open-UpdateParent
+                    try { Wait-ForParent $parentProcess }
+                    finally { if ($null -ne $parentProcess) { $parentProcess.Dispose() } }
                     $status = Restore-Transaction
                     try { Write-UpdateStatus @status }
                     finally { if ($ParentPid) { (Start-TypeMateProcess $executablePath "").Dispose() } }

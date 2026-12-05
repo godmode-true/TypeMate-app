@@ -131,7 +131,9 @@ class HotstringGuard {
     static LoadAbbreviations() => true
 }
 class AppErrorHandler {
-    static Report(context, err) => throw err
+    static Report(context, err) {
+      throw err
+    }
 }
 try {
     id := HotstringSettings.DefaultCategoryId()
