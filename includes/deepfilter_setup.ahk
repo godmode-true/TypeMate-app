@@ -2,14 +2,22 @@ class DeepFilterSetup {
     static version := "0.5.6"
     static assetName := "deep-filter-0.5.6-x86_64-pc-windows-msvc.exe"
     static downloadUrl := "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe"
+    static downloadSha256 := "75E11FA16445F560CB6B021521DDB89E89270D13B83089705D98776F58FD7915"
     static downloadPid := 0
     static downloadCheckCallback := ""
     static downloadFinalizeCallback := ""
 
     static Init() {
         DirCreate(this.InstallDir())
-        if this.FindInstallation().found
+        if this.FindInstallation().found {
             this.WriteDownloadProgress("complete", 100, "DeepFilterNet загружен.")
+            return
+        }
+
+        ; TypeMate 0.4.1 kept this message when PowerShell failed to start the script.
+        progress := this.ReadDownloadProgress()
+        if (progress.status = "failed" || progress.status = "running") && progress.message = "Скачиваю DeepFilterNet " this.version "."
+            this.StartDownload()
     }
 
     static InstallDir() {
@@ -48,9 +56,10 @@ class DeepFilterSetup {
         try {
             DirCreate(this.InstallDir())
             scriptPath := this.EnsureDownloadScript()
-            this.WriteDownloadProgress("running", -1, "Скачиваю DeepFilterNet " this.version ".")
-            command := "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File " this
-                .QuoteArg(scriptPath)
+            this.WriteDownloadProgress("running", -1, "Запускаю загрузку DeepFilterNet.")
+            powershell := A_WinDir "\System32\WindowsPowerShell\v1.0\powershell.exe"
+            command := AppUtil.QuoteArg(powershell) " -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "
+                . AppUtil.QuoteArg(scriptPath)
             HiddenProcess.Run(command, this.InstallDir(), &pid)
             this.downloadPid := pid
             this.StartDownloadMonitor()
@@ -97,11 +106,8 @@ class DeepFilterSetup {
         }
 
         progress := this.ReadDownloadProgress()
-        message := progress.message != ""
-            ? progress.message
-            : "DeepFilterNet не загрузился. Нажмите «Скачать» ещё раз."
-        if (progress.status != "failed")
-            this.WriteDownloadProgress("failed", 100, message)
+        if (progress.status != "failed" || progress.message = "")
+            this.WriteDownloadProgress("failed", 100, "Загрузка DeepFilterNet прервалась. Нажмите «Скачать» ещё раз.")
         this.NotifyProgressChanged()
     }
 
@@ -113,8 +119,10 @@ class DeepFilterSetup {
         script := "
 (
 $ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $url = '__DOWNLOAD_URL__'
+$expectedHash = '__DOWNLOAD_SHA256__'
 $target = '__TARGET_PATH__'
 $temp = '__TEMP_PATH__'
 $progressPath = '__PROGRESS_PATH__'
@@ -126,12 +134,26 @@ function Write-TypeMateProgress([string]$status, [int]$percent, [string]$message
         message = $message
         updatedAt = (Get-Date).ToString('s')
     } | ConvertTo-Json -Compress
-    Set-Content -LiteralPath $progressPath -Value $payload -Encoding UTF8
+    $pending = "$progressPath.$PID.tmp"
+    try {
+        [IO.File]::WriteAllText($pending, $payload, [Text.Encoding]::UTF8)
+        if ([IO.File]::Exists($progressPath)) {
+            [IO.File]::Replace($pending, $progressPath, [NullString]::Value)
+        } else {
+            [IO.File]::Move($pending, $progressPath)
+        }
+    } catch [IO.IOException] {
+        # A dashboard reader may have the status file open. Keep downloading.
+    } finally {
+        Remove-Item -LiteralPath $pending -ErrorAction SilentlyContinue
+    }
 }
-Write-TypeMateProgress 'running' -1 'Скачиваю DeepFilterNet.'
 try {
+Write-TypeMateProgress 'running' -1 'Скачиваю DeepFilterNet.'
 $request = [System.Net.HttpWebRequest]::Create($url)
 $request.UserAgent = 'TypeMate'
+$request.Timeout = 30000
+$request.ReadWriteTimeout = 45000
 $response = $request.GetResponse()
 $total = [int64]$response.ContentLength
 $stream = $response.GetResponseStream()
@@ -167,8 +189,8 @@ finally {
     $stream.Close()
     $response.Close()
 }
-if (-not (Test-Path -LiteralPath $temp) -or (Get-Item -LiteralPath $temp).Length -lt 1000000) {
-    throw 'Downloaded DeepFilterNet binary is too small.'
+if ((Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash -ne $expectedHash) {
+    throw 'Файл DeepFilterNet не прошёл проверку целостности. Нажмите «Скачать» ещё раз.'
 }
 if (Test-Path -LiteralPath $target) {
     Remove-Item -LiteralPath $target -Force
@@ -189,6 +211,7 @@ Write-TypeMateProgress 'complete' 100 'DeepFilterNet загружен.'
 )"
 
         script := StrReplace(script, "__DOWNLOAD_URL__", this.EscapePowerShellSingleQuoted(this.downloadUrl))
+        script := StrReplace(script, "__DOWNLOAD_SHA256__", this.downloadSha256)
         script := StrReplace(script, "__TARGET_PATH__", this.EscapePowerShellSingleQuoted(target))
         script := StrReplace(script, "__TEMP_PATH__", this.EscapePowerShellSingleQuoted(temp))
         script := StrReplace(script, "__PROGRESS_PATH__", this.EscapePowerShellSingleQuoted(progressPath))
@@ -301,10 +324,5 @@ Write-TypeMateProgress 'complete' 100 'DeepFilterNet загружен.'
 
     static EscapePowerShellSingleQuoted(text) {
         return StrReplace(text, "'", "''")
-    }
-
-    static QuoteArg(text) {
-        text := StrReplace(text, "'", "''")
-        return "'" text "'"
     }
 }

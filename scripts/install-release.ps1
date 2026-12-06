@@ -39,7 +39,20 @@ function Install-VSCode {
     }
 }
 
+function Get-RegisteredFontFile {
+    param([string] $Key, [string] $Name, [string] $Directory)
+    $file = [Microsoft.Win32.Registry]::GetValue($Key, $Name, $null)
+    if ($file -isnot [string] -or -not $file) { return }
+    try { $file = [IO.Path]::Combine($Directory, $file) }
+    catch [ArgumentException] { return }
+    if ([IO.File]::Exists($file)) { return $file }
+}
+
 function Install-TranscriberFont {
+    param(
+        [string] $UserFonts = "HKEY_CURRENT_USER\Software\Microsoft\Windows NT\CurrentVersion\Fonts",
+        [string] $SystemFonts = "HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\Fonts"
+    )
     $styles = [ordered]@{
         "Regular" = "Regular"
         "Bold" = "Bold"
@@ -47,26 +60,19 @@ function Install-TranscriberFont {
         "BoldItalic" = "Bold Italic"
     }
     $fontDirectory = Join-Path $env:LOCALAPPDATA "Microsoft\Windows\Fonts"
-    $fontSubkey = "Software\Microsoft\Windows NT\CurrentVersion\Fonts"
-    $userFonts = "HKCU:\$fontSubkey"
-    $systemFonts = "HKLM:\$fontSubkey"
     $changed = $false
 
     foreach ($style in $styles.Keys) {
         $label = "JetBrains Mono $($styles[$style]) (TrueType)"
-        $userFont = Get-ItemPropertyValue -LiteralPath $userFonts -Name $label -ErrorAction SilentlyContinue
-        $systemFont = Get-ItemPropertyValue -LiteralPath $systemFonts -Name $label -ErrorAction SilentlyContinue
-        if ($systemFont -and -not [IO.Path]::IsPathRooted($systemFont)) {
-            $systemFont = Join-Path "$env:WINDIR\Fonts" $systemFont
-        }
-        if (($userFont -and (Test-Path -LiteralPath $userFont -PathType Leaf)) -or
-            ($systemFont -and (Test-Path -LiteralPath $systemFont -PathType Leaf))) {
+        if ((Get-RegisteredFontFile $UserFonts $label $fontDirectory) -or
+            (Get-RegisteredFontFile $SystemFonts $label (Join-Path $env:WINDIR "Fonts"))) {
             continue
         }
 
         if (-not $changed) {
             Write-Host "Устанавливаю шрифт JetBrains Mono для текущего пользователя..."
-            Add-Type @'
+            if (-not ("TypeMateFontInstaller" -as [type])) {
+                Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class TypeMateFontInstaller {
@@ -78,20 +84,21 @@ public static class TypeMateFontInstaller {
         IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
 }
 '@
+            }
             New-Item -ItemType Directory -Force -Path $fontDirectory | Out-Null
-            if (-not (Test-Path -LiteralPath $userFonts)) { New-Item -Path $userFonts | Out-Null }
             $changed = $true
         }
 
         $fileName = "JetBrainsMono-$style.ttf"
+        $source = Join-Path $PSScriptRoot "fonts\$fileName"
         $target = Join-Path $fontDirectory $fileName
-        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "fonts\$fileName") -Destination $target
+        if (-not [IO.File]::Exists($target) -or (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+            Copy-Item -LiteralPath $source -Destination $target -Force
         }
         if ([TypeMateFontInstaller]::AddFontResource($target) -eq 0) {
             throw "Windows не смогла загрузить шрифт $fileName."
         }
-        New-ItemProperty -LiteralPath $userFonts -Name $label -Value $target -PropertyType String -Force | Out-Null
+        [Microsoft.Win32.Registry]::SetValue($UserFonts, $label, $target)
     }
 
     if ($changed) {
@@ -185,6 +192,10 @@ function Test-ReleaseExecutable {
     $info.WorkingDirectory = $Candidate
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $info.EnvironmentVariables["TYPEMATE_SELF_TEST_ROOT"] = $Scratch
     foreach ($name in @("APPDATA", "LOCALAPPDATA", "USERPROFILE")) {
         $path = Join-Path $Scratch $name
@@ -193,11 +204,27 @@ function Test-ReleaseExecutable {
     }
     $process = [Diagnostics.Process]::Start($info)
     try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(45000)) {
             $process.Kill()
             throw "Проверка TypeMate заняла слишком много времени."
         }
-        if ($process.ExitCode -ne 0) { throw "Проверка TypeMate завершилась с кодом $($process.ExitCode)." }
+        if ($process.ExitCode -ne 0) {
+            $message = "Проверка TypeMate завершилась с кодом $($process.ExitCode)."
+            $details = (@($stdout.GetAwaiter().GetResult(), $stderr.GetAwaiter().GetResult()) -join [Environment]::NewLine).Trim()
+            if ($details) {
+                $firstLine = ($details -split '\r?\n', 2)[0]
+                $message += [Environment]::NewLine + $firstLine.Substring(0, [Math]::Min(300, $firstLine.Length))
+            }
+            try {
+                $logPath = Join-Path ([IO.Path]::GetTempPath()) "TypeMate-setup-check.log"
+                [IO.File]::WriteAllLines($logPath, @($message, "Windows $([Environment]::OSVersion.Version)", $details),
+                    [Text.UTF8Encoding]::new($false))
+                $message += [Environment]::NewLine + "Журнал: $logPath"
+            } catch {}
+            throw $message
+        }
     } finally { $process.Dispose() }
 }
 

@@ -27,7 +27,7 @@ class RussianMorph {
         return AppUtil.QuoteArg(value)
     }
 
-    static EnsureReady() {
+    static EnsureReady(installDependencies := true) {
         if (this.readyCache = true)
             return true
         if (this.readyCache = false && this.ensureAttempted)
@@ -45,7 +45,7 @@ class RussianMorph {
             return true
         }
 
-        if !this.ensureAttempted {
+        if (installDependencies && !this.ensureAttempted) {
             this.ensureAttempted := true
             this.InstallDeps(python)
             if this.RunReadyCheck(python, cli) {

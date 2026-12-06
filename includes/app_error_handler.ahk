@@ -77,7 +77,7 @@ class AppErrorHandler {
     }
 
     static WriteStdOut(message) {
-        try FileAppend(message "`n", "*")
+        try FileAppend(message "`n", "*", "UTF-8-RAW")
     }
 
     static LogPath() {

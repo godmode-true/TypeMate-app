@@ -451,31 +451,35 @@ if (-not $SkipSelfTest) {
         Copy-Item -LiteralPath $output -Destination $smokeExe
         $info = New-Object System.Diagnostics.ProcessStartInfo
         $info.FileName = $smokeExe
-        $info.Arguments = "--self-test"
         $info.WorkingDirectory = $smokeDir
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
         $info.RedirectStandardOutput = $true
         $info.RedirectStandardError = $true
-        $info.EnvironmentVariables["TYPEMATE_SELF_TEST_ROOT"] = $smokeDir
-        $selfTest = [System.Diagnostics.Process]::Start($info)
-        try {
-            $stdout = $selfTest.StandardOutput.ReadToEndAsync()
-            $stderr = $selfTest.StandardError.ReadToEndAsync()
-            if (-not $selfTest.WaitForExit(60000)) {
-                $selfTest.Kill()
-                $selfTest.WaitForExit()
-                throw "Compiled exe self-test timed out."
+        foreach ($mode in @("install", "morphology")) {
+            $testRoot = Join-Path $smokeDir $mode
+            $info.Arguments = if ($mode -eq "install") { "--self-test" } else { "--self-test --with-morphology" }
+            $info.EnvironmentVariables["TYPEMATE_SELF_TEST_ROOT"] = $testRoot
+            $selfTest = [System.Diagnostics.Process]::Start($info)
+            try {
+                $stdout = $selfTest.StandardOutput.ReadToEndAsync()
+                $stderr = $selfTest.StandardError.ReadToEndAsync()
+                if (-not $selfTest.WaitForExit(60000)) {
+                    $selfTest.Kill()
+                    $selfTest.WaitForExit()
+                    throw "Compiled exe $mode self-test timed out."
+                }
+                if ($selfTest.ExitCode -ne 0) {
+                    $stdout.GetAwaiter().GetResult() | Out-Host
+                    $stderr.GetAwaiter().GetResult() | Out-Host
+                    throw "Compiled exe $mode self-test failed with exit code $($selfTest.ExitCode)."
+                }
+            } finally { $selfTest.Dispose() }
+            if ($mode -eq "install" -and (Test-Path -LiteralPath (Join-Path $testRoot "Roaming\TypeMate\morph-temp"))) {
+                throw "Installation self-test started the optional Russian morphology worker."
             }
-            if ($selfTest.ExitCode -ne 0) {
-                $stdout.GetAwaiter().GetResult() | Out-Host
-                $stderr.GetAwaiter().GetResult() | Out-Host
-                throw "Compiled exe self-test failed with exit code $($selfTest.ExitCode)."
-            }
-        } finally {
-            $selfTest.Dispose()
         }
-        Write-Host "Compiled exe passed its self-test from a clean directory."
+        Write-Host "Compiled exe passed installation and morphology self-tests from clean directories."
     } finally {
         $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
         $resolvedSmoke = (Resolve-Path -LiteralPath $smokeDir).Path

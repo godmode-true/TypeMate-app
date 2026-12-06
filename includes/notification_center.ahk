@@ -180,11 +180,14 @@ class NotificationCenter {
                 duration: durationMs > 0 ? durationMs : NotificationSettings.DurationMs(),
                 createdAt: now,
                 count: 1,
-                played: false,
                 editorAnchor: ""
             }
-            if (item.kind = "reward" && IsObject(editorStatusBar))
-                item.editorAnchor := this.RewardStatusBarAnchor(editorStatusBar)
+            if (item.kind = "reward") {
+                try DllCall("winmm\PlaySoundW", "Str", AppPaths.TranscriptRewardSoundPath(), "Ptr", 0,
+                    "UInt", 0x00020003, "Int")
+                if IsObject(editorStatusBar)
+                    item.editorAnchor := this.RewardStatusBarAnchor(editorStatusBar)
+            }
             if IsObject(item.editorAnchor)
                 this.DismissEditorFeedback()
             if !this.Coalesce(item, now)
@@ -449,11 +452,6 @@ class NotificationCenter {
             else {
                 stackIndex += 1
                 card.ShowAt(bounds[stackIndex], now, this.motion, stackIndex = 1 ? this.queue.Length : 0)
-            }
-            if (card.item.kind = "reward" && !card.item.played) {
-                card.item.played := true
-                try DllCall("winmm\PlaySoundW", "Str", AppPaths.TranscriptRewardSoundPath(), "Ptr", 0,
-                    "UInt", 0x00020003, "Int")
             }
         }
     }

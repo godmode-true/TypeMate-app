@@ -151,8 +151,12 @@ if (A_Args.Length > 0 && A_Args[1] = "--self-test") {
         if DirExist(AppPaths.selfTestRoot)
             ExitApp(2)
     }
-    try selfTestCode := RunSelfTest()
-    finally {
+    includeMorphology := A_Args.Length = 2 && A_Args[2] = "--with-morphology"
+    try selfTestCode := RunSelfTest(includeMorphology)
+    catch as err {
+        AppErrorHandler.WriteStdOut("TypeMate self-test: " err.Message " (" err.What ", line " err.Line ")")
+        selfTestCode := 1
+    } finally {
         if temporarySelfTest && DirExist(AppPaths.selfTestRoot)
             try DirDelete(AppPaths.selfTestRoot, true)
     }
@@ -265,7 +269,7 @@ if !AppUpdate.ConfirmBoot()
 AppBootstrap.CompleteStartupActions()
 AppUpdate.Start()
 
-RunSelfTest() {
+RunSelfTest(includeMorphology := false) {
     missing := []
 
     try AppAssets.InstallCompiledAssets()
@@ -279,6 +283,8 @@ RunSelfTest() {
     AddMissingFile(missing, "hotstrings catalog", AppPaths.HotstringsCatalogPath())
     AddMissingFile(missing, "brand names", AppPaths.HotstringBrandNamesPath())
     AddMissingFile(missing, "Telegram video worker", AppPaths.RuntimeFile("scripts\prepare-telegram-media.ps1"))
+    AddMissingFile(missing, "Russian morphology worker", AppPaths.RuntimeFile("scripts\russian-morph-cli.py"))
+    AddMissingFile(missing, "Russian morphology library", AppPaths.RuntimeFile("scripts\russian_morph_lib.py"))
 
     ; Установка расширения работает либо из source-каталога, либо из VSIX
     ; (см. VSCodeExtensionSetup.EnsureInstalled), поэтому source-каталог
@@ -683,89 +689,6 @@ RunSelfTest() {
         "list lemma keeps quoted title headers",
         JobManager.TranscriptAutocorrectListLemma("«метформин»"),
         "«Метформин»"
-    )
-    sameCaseForms := JobManager.ProposeTranscriptAutocorrectWordForms("Гастроэнтеролог", "Гастроэнтеролог")
-    AssertSelfTestEqual(
-        missing,
-        "same-lemma unquoted pairs propose no identity word forms",
-        sameCaseForms.Length = 0 ? "ok" : "bad:" sameCaseForms.Length,
-        "ok"
-    )
-    wordForms := JobManager.ProposeTranscriptAutocorrectWordForms("ГЛИКИЗИТ", '"Гликизит"')
-    wordFormsText := SelfTestJoinPairLabels(wordForms)
-    AssertSelfTestEqual(
-        missing,
-        "transcript word forms proposal available for glykizit",
-        wordForms.Length >= 5 ? "ok" : "too-few:" wordForms.Length,
-        "ok"
-    )
-    AssertSelfTestContains(
-        missing,
-        "transcript word forms proposal includes nominative",
-        wordFormsText,
-        "гликизит => «Гликизит»"
-    )
-    AssertSelfTestContains(
-        missing,
-        "transcript word forms proposal includes instrumental",
-        wordFormsText,
-        "гликизитом => «Гликизитом»"
-    )
-    verbForms := JobManager.ProposeTranscriptAutocorrectWordForms("дилать", "делать")
-    verbFormsText := SelfTestJoinPairFinds(verbForms)
-    AssertSelfTestEqual(
-        missing,
-        "verb word forms use conjugation not noun endings",
-        verbForms.Length >= 5 ? "ok" : "too-few:" verbForms.Length,
-        "ok"
-    )
-    AssertSelfTestContains(
-        missing,
-        "verb word forms include 3rd person",
-        verbFormsText,
-        "дилает"
-    )
-    AssertSelfTestNotContains(
-        missing,
-        "verb word forms reject nonsense noun-like endings",
-        verbFormsText,
-        "делатя"
-    )
-    sameLemmaForms := JobManager.ProposeTranscriptAutocorrectWordForms("койки", "коек")
-    AssertSelfTestEqual(
-        missing,
-        "same-lemma word forms keep only the typed correction",
-        sameLemmaForms.Length = 1
-            && sameLemmaForms[1].find = "койки"
-            && sameLemmaForms[1].replacement = "коек" ? "ok" : "bad",
-        "ok"
-    )
-    identityForms := JobManager.ProposeTranscriptAutocorrectWordForms("делать", "делать")
-    AssertSelfTestEqual(
-        missing,
-        "identical find/replace proposes no identity word forms",
-        identityForms.Length = 0 ? "ok" : "bad:" identityForms.Length,
-        "ok"
-    )
-    brandForms := JobManager.ProposeTranscriptAutocorrectWordForms("роженту", '"Траженту"')
-    brandFormsText := SelfTestJoinPairLabels(brandForms)
-    AssertSelfTestEqual(
-        missing,
-        "brand word forms inferred from base lemma",
-        brandForms.Length >= 5 ? "ok" : "too-few:" brandForms.Length,
-        "ok"
-    )
-    AssertSelfTestContains(
-        missing,
-        "brand word forms include nominative base",
-        brandFormsText,
-        "рожента => «Тражента»"
-    )
-    AssertSelfTestContains(
-        missing,
-        "brand word forms keep typed oblique pair",
-        brandFormsText,
-        "роженту => «Траженту»"
     )
     adjForms := JobManager.InflectedCyrillicForms("гликозилированный")
     AssertSelfTestEqual(
@@ -1495,6 +1418,9 @@ RunSelfTest() {
         "ммд,"
     )
 
+    if includeMorphology
+        RunMorphologySelfTest(missing)
+
     if (missing.Length = 0)
         return 0
 
@@ -1502,6 +1428,97 @@ RunSelfTest() {
         AppErrorHandler.WriteStdOut("TypeMate self-test: " message)
 
     return 1
+}
+
+RunMorphologySelfTest(missing) {
+    if !RussianMorph.EnsureReady(false) {
+        missing.Push("Russian morphology tests require Python with pymorphy3 and pymorphy3-dicts-ru.")
+        return
+    }
+
+    sameCaseForms := JobManager.ProposeTranscriptAutocorrectWordForms("Гастроэнтеролог", "Гастроэнтеролог")
+    AssertSelfTestEqual(
+        missing,
+        "same-lemma unquoted pairs propose no identity word forms",
+        sameCaseForms.Length = 0 ? "ok" : "bad:" sameCaseForms.Length,
+        "ok"
+    )
+    wordForms := JobManager.ProposeTranscriptAutocorrectWordForms("ГЛИКИЗИТ", '"Гликизит"')
+    wordFormsText := SelfTestJoinPairLabels(wordForms)
+    AssertSelfTestEqual(
+        missing,
+        "transcript word forms proposal available for glykizit",
+        wordForms.Length >= 5 ? "ok" : "too-few:" wordForms.Length,
+        "ok"
+    )
+    AssertSelfTestContains(
+        missing,
+        "transcript word forms proposal includes nominative",
+        wordFormsText,
+        "гликизит => «Гликизит»"
+    )
+    AssertSelfTestContains(
+        missing,
+        "transcript word forms proposal includes instrumental",
+        wordFormsText,
+        "гликизитом => «Гликизитом»"
+    )
+    verbForms := JobManager.ProposeTranscriptAutocorrectWordForms("дилать", "делать")
+    verbFormsText := SelfTestJoinPairFinds(verbForms)
+    AssertSelfTestEqual(
+        missing,
+        "verb word forms use conjugation not noun endings",
+        verbForms.Length >= 5 ? "ok" : "too-few:" verbForms.Length,
+        "ok"
+    )
+    AssertSelfTestContains(
+        missing,
+        "verb word forms include 3rd person",
+        verbFormsText,
+        "дилает"
+    )
+    AssertSelfTestNotContains(
+        missing,
+        "verb word forms reject nonsense noun-like endings",
+        verbFormsText,
+        "делатя"
+    )
+    sameLemmaForms := JobManager.ProposeTranscriptAutocorrectWordForms("койки", "коек")
+    AssertSelfTestEqual(
+        missing,
+        "same-lemma word forms keep only the typed correction",
+        sameLemmaForms.Length = 1
+            && sameLemmaForms[1].find = "койки"
+            && sameLemmaForms[1].replacement = "коек" ? "ok" : "bad",
+        "ok"
+    )
+    identityForms := JobManager.ProposeTranscriptAutocorrectWordForms("делать", "делать")
+    AssertSelfTestEqual(
+        missing,
+        "identical find/replace proposes no identity word forms",
+        identityForms.Length = 0 ? "ok" : "bad:" identityForms.Length,
+        "ok"
+    )
+    brandForms := JobManager.ProposeTranscriptAutocorrectWordForms("роженту", '"Траженту"')
+    brandFormsText := SelfTestJoinPairLabels(brandForms)
+    AssertSelfTestEqual(
+        missing,
+        "brand word forms inferred from base lemma",
+        brandForms.Length >= 5 ? "ok" : "too-few:" brandForms.Length,
+        "ok"
+    )
+    AssertSelfTestContains(
+        missing,
+        "brand word forms include nominative base",
+        brandFormsText,
+        "рожента => «Тражента»"
+    )
+    AssertSelfTestContains(
+        missing,
+        "brand word forms keep typed oblique pair",
+        brandFormsText,
+        "роженту => «Траженту»"
+    )
 }
 
 AddMissingFile(missing, label, path) {
