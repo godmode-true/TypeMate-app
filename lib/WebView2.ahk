@@ -2558,7 +2558,7 @@ class WebViewToo {
 	static TempDir := A_Temp "\" WebViewToo.UniqueId
 	static DllPath := WebViewToo.TempDir "\" (A_PtrSize * 8) "bit\WebView2Loader.dll"
 
-	__New(Html := WebViewToo.Template.Html, Css := WebViewToo.Template.Css, JavaScript := WebViewToo.Template.JavaScript, CustomCaption := False) {
+	__New(Html := WebViewToo.Template.Html, Css := WebViewToo.Template.Css, JavaScript := WebViewToo.Template.JavaScript, CustomCaption := False, SharedEnvironment := 0, InitializationTimeout := -1) {
 		this.Gui := Gui("+Resize")
 		this.Gui.BackColor := "000000"
 		this.CustomCaption := CustomCaption
@@ -2566,10 +2566,27 @@ class WebViewToo {
 		this.LastKnownX := this.LastKnownY := this.LastKnownWidth := this.LastKnownHeight := 0
 		this.Gui.Add("Text", "x0 y0 w100 h100 vWebViewTooContainer BackgroundTrans", "If you can see this, something went wrong.")
 		this.Gui.Show("Hide x-32000 y-32000 w100 h100")
-		this.wvc := !A_IsCompiled ? WebView2.CreateControllerAsync(this.Gui["WebViewTooContainer"].Hwnd).await2() : WebView2.CreateControllerAsync(this.Gui["WebViewTooContainer"].Hwnd, , , , WebViewToo.DllPath).await2()
-		this.IsVisible := 1, this.wv := this.wvc.CoreWebView2, this.IsNonClientRegionSupportEnabled := 1
-		this.Gui.OnEvent("Size", this.Size.Bind(this))
-		this.wv.InjectAhkComponent().await2()
+		container := this.Gui["WebViewTooContainer"].Hwnd
+		try {
+			controller := IsObject(SharedEnvironment)
+				? SharedEnvironment.CreateCoreWebView2ControllerAsync(container)
+				: WebView2.CreateControllerAsync(container, , , , A_IsCompiled ? WebViewToo.DllPath : "WebView2Loader.dll")
+			this.wvc := controller.await2(InitializationTimeout)
+			this.IsVisible := 1, this.wv := this.wvc.CoreWebView2, this.IsNonClientRegionSupportEnabled := 1
+			this.Gui.OnEvent("Size", this.Size.Bind(this))
+			bridge := this.wv.InjectAhkComponent()
+			bridge.await2(InitializationTimeout)
+		} catch as err {
+			if err is TimeoutError {
+				if IsSet(bridge)
+					bridge.onCompleted((*) => 0)
+				else if IsSet(controller)
+					controller.onSettled(CloseUnusedController, (*) => 0)
+			}
+			try this.wvc.Close()
+			try this.Gui.Destroy()
+			throw err
+		}
 		this.AddCallbackToScript("Close", this.Close)
 		this.AddCallbackToScript("Restore", this.Restore)
 		this.AddCallbackToScript("Minimize", this.Minimize)
@@ -2579,6 +2596,10 @@ class WebViewToo {
 		this.NavigateToString(Format(WebViewToo.Template.Framework, Html, Css, JavaScript))
 		if (this.CustomCaption) {
 			this.CustomCaptionBarInit()
+		}
+
+		CloseUnusedController(value) {
+			try value.Close()
 		}
 	}
 

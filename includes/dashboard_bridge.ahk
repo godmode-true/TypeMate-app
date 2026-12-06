@@ -58,8 +58,12 @@ class DashboardBridge {
                     if (parts.Length = 3)
                         DashboardBridge.HandleFeatureMessage(parts[2], parts[3])
                 case "action":
-                    if (parts.Length >= 2)
+                    if (parts.Length >= 2) {
+                        ; The file chooser and setup WebView must run after this COM callback returns.
+                        if (parts[2] = "newJobFromFile")
+                            Critical("On")
                         DashboardBridge.HandleActionMessage(parts[2], parts.Length >= 3 ? parts[3] : "")
+                    }
                 case "transcriptStyle":
                     if (parts.Length >= 2)
                         DashboardBridge.HandleTranscriptStyleMessage(StrSplit(message, "|"))
@@ -682,6 +686,11 @@ class DashboardBridge {
     }
 
     static HandleActionMessage(action, arg := "") {
+        if (action = "newJobFromFile") {
+            DashboardBridge.PostSettingsActionResult(DashboardBridge.ExecuteDashboardAction(action, arg), false)
+            return
+        }
+
         if (action = "refreshJobs") {
             DashboardBridge.PostJobSummary()
             return

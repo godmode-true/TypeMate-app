@@ -763,7 +763,7 @@ class AppBootstrap {
         SafeCall("NamesManager.Init", (*) => NamesManager.Init())
         SafeCall("StartupSettings.Init", (*) => StartupSettings.Init())
         if AppUpdate.bootNonce = ""
-            SafeCall("ShellContextMenu.Init", (*) => ShellContextMenu.Init())
+            SafeCall("ShellContextMenu.Init", (*) => ShellContextMenu.Init(AppLaunch.setupComponents))
         SafeCall("VlcBehaviorSettings.Init", (*) => VlcBehaviorSettings.Init())
         if VlcSetup.FindInstallation().found
             SafeCall("VlcSetup.ApplyConfig", (*) => VlcSetup.ApplyConfig(true))

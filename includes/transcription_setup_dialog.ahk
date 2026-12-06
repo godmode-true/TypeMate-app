@@ -34,11 +34,14 @@ class TranscriptionSetupDialog {
             topic := IsObject(defaults) && defaults.HasOwnProp("topic") ? defaults.topic : ""
             WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
             preview := this.BuildVideoPreview(sourcePath)
+            environment := 0
+            if Dashboard.HasWindow()
+                try environment := Dashboard.window.Environment
             dialog := WebViewToo(
                 this.Html(fileName, topic, preview.uri, contextNote, state.enhanceAudioEnabled),
                 "",
                 this.Script(this.TopicCategoriesJson()),
-                false)
+                false, environment, 4500)
             try dialog.DefaultBackgroundColor := "111318"
             dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
             dialog.Gui.Title := this.WindowTitle(contextNote)
@@ -67,7 +70,8 @@ class TranscriptionSetupDialog {
                 return ""
 
             return this.SetupResult(state.topic, state.enhanceAudioEnabled)
-        } catch {
+        } catch as err {
+            AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.WebViewPrompt", err))
             return this.FallbackPrompt(defaults)
         } finally {
             try {
@@ -300,13 +304,13 @@ class TranscriptionSetupDialog {
         stdoutPath := previewPath ".out"
         stderrPath := previewPath ".log"
         filter := "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:color=0x0f1217"
-        command := this.QuoteArg(ffmpegPath) " -hide_banner -loglevel error -y "
+        command := this.QuoteArg(ffmpegPath) " -nostdin -hide_banner -loglevel error -y "
         if useSeek
             command .= "-ss 00:00:02 "
         command .= "-i " this.QuoteArg(sourcePath) " -frames:v 1 -vf " this.QuoteArg(filter) " -q:v 4 " this.QuoteArg(previewPath)
 
         try {
-            exitCode := HiddenProcess.RunWithOutputWait(command, AppPaths.UserDataDir(), stdoutPath, stderrPath)
+            exitCode := HiddenProcess.RunWithOutputWait(command, AppPaths.UserDataDir(), stdoutPath, stderrPath, 4000)
             try FileDelete(stdoutPath)
             try FileDelete(stderrPath)
             return exitCode = 0 && FileExist(previewPath)

@@ -65,7 +65,7 @@ test("startup keeps autostart enabled by default and repairs registry paths", ()
   assert.match(launch, /StartupSettings\.Apply/u);
   assert.match(launch, /ShellContextMenu\.Init/u);
   const shell = read("includes/shell_context_menu.ahk");
-  assert.match(shell, /SetTimer\(ObjBindMethod\(this, "ApplyWin11ContextMenu"\), -\d+\)/u);
+  assert.match(shell, /SetTimer\(ObjBindMethod\(this, "ApplyWin11ContextMenu", offerPublisherTrust\), -\d+\)/u);
   assert.match(launch, /NotifyFirstRunReadiness/u);
 });
 

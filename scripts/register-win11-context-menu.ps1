@@ -1,14 +1,49 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param(
     [Parameter(Mandatory = $true)]
     [string]$ExternalLocation,
     [string]$RepoRoot = "",
     [string]$AssetsDir = "",
-    [switch]$Unregister
+    [switch]$Unregister,
+    [switch]$OfferPublisherTrust
 )
 
 $ErrorActionPreference = "Stop"
 $pkgName = "TypeMate.ContextMenu"
+
+function Install-TypeMatePublisher([Security.Cryptography.X509Certificates.X509Certificate2]$Certificate) {
+    if (-not $Certificate) { throw "Не удалось прочитать подпись пакета меню TypeMate." }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $thumbprint = [BitConverter]::ToString($sha.ComputeHash($Certificate.RawData)).Replace('-', '') }
+    finally { $sha.Dispose() }
+    if ($thumbprint -cne 'BD321F1B703EA5022F6E8F93A0CDACB3849B61BEB62C29D124C8E42B4F7ED95C') {
+        throw "Сертификат пакета меню не совпадает с сертификатом релизов TypeMate."
+    }
+
+    # Elevate only the leaf certificate import. Never run a script from a user-writable path as admin.
+    $certificateBytes = [Convert]::ToBase64String($Certificate.RawData)
+    $importTemplate = @'
+$ErrorActionPreference = 'Stop'
+$store = [Security.Cryptography.X509Certificates.X509Store]::new('TrustedPeople', 'LocalMachine')
+$publisher = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String('__TYPEMATE_CERTIFICATE__'))
+try {
+    $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    $store.Add($publisher)
+} finally {
+    $store.Close()
+    $publisher.Dispose()
+}
+'@
+    $importCommand = $importTemplate.Replace('__TYPEMATE_CERTIFICATE__', $certificateBytes)
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($importCommand))
+    $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $process = Start-Process -FilePath $powershell -Verb RunAs -ArgumentList @(
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded
+    ) -WindowStyle Hidden -Wait -PassThru
+    try {
+        if ($process.ExitCode -ne 0) { throw "Не удалось подключить издателя меню TypeMate." }
+    } finally { $process.Dispose() }
+}
 
 if (-not $RepoRoot) {
     if ($PSScriptRoot) {
@@ -79,7 +114,7 @@ if (Test-Path -LiteralPath $dllDst) {
 }
 $stampCurrent = ""
 if (Test-Path -LiteralPath $stampPath) {
-    $stampCurrent = (Get-Content -LiteralPath $stampPath -Raw -ErrorAction SilentlyContinue).Trim()
+    $stampCurrent = ([string](Get-Content -LiteralPath $stampPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)).Trim()
 }
 
 $icoDst = Join-Path $ExternalLocation "TypeMate.ico"
@@ -99,8 +134,10 @@ if ($existingPkg -and ($dllCurrentHash -eq $dllHash) -and ($stampCurrent -eq $st
 
 $signature = Get-AuthenticodeSignature -LiteralPath $msix
 if ($signature.Status -ne "Valid") {
-    Write-Host "The Windows 11 package publisher is not trusted. The classic Explorer menu remains available."
-    return
+    if (-not $OfferPublisherTrust) { throw "Windows не доверяет издателю пакета меню TypeMate." }
+    Install-TypeMatePublisher $signature.SignerCertificate
+    $signature = Get-AuthenticodeSignature -LiteralPath $msix
+    if ($signature.Status -ne "Valid") { throw "Подпись пакета меню TypeMate не прошла проверку Windows." }
 }
 
 # The shell resolves sparse package logos alongside the external executable.
@@ -129,5 +166,5 @@ $registered = Get-AppxPackage -Name $pkgName -ErrorAction SilentlyContinue
 if (-not $registered) {
     throw "Package registered but Get-AppxPackage did not find $pkgName"
 }
-Set-Content -LiteralPath $stampPath -Value $stampValue -Encoding ASCII
+Set-Content -LiteralPath $stampPath -Value $stampValue -Encoding UTF8
 Write-Host "Registered $($registered.PackageFullName)"

@@ -65,7 +65,7 @@ class AppUpdate {
         }
         this.bootNonce := ""
         SafeCall("AppAssets.InstallExplorerDll", (*) => AppAssets.InstallExplorerDll())
-        SafeCall("ShellContextMenu.Init", (*) => ShellContextMenu.Init())
+        SafeCall("ShellContextMenu.Init", (*) => ShellContextMenu.Init(true))
         return true
     }
 
@@ -115,7 +115,7 @@ class AppUpdate {
         return IsObject(JobManager.RunningJob()) || JobManager.mediaPreparationPid
             || JobManager.transcriptionPid || JobManager.polishRunningJobId != ""
             || MediaActions.IsActive() || Dashboard.HasUnsavedNames() || Dashboard.nativeDialogActive
-            || DashboardBridge.userConfigBusy || IsObject(ThemedDialog.activeState)
+            || DashboardBridge.userConfigBusy || ShellContextMenu.win11Registering || IsObject(ThemedDialog.activeState)
     }
 
     static BeginWorker(mode, parentPid := 0) {

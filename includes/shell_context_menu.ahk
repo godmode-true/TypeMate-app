@@ -8,16 +8,18 @@ class ShellContextMenu {
     static telegramMediaLabel := "Сжать для Telegram (до 2 ГБ)"
     static initialized := false
     static win11Applied := false
+    static win11Registering := false
+    static retryLabel := "Восстановить меню Проводника"
 
-    static Init() {
+    static Init(offerPublisherTrust := false) {
         if this.initialized
             return
 
-        this.Apply()
+        this.Apply(offerPublisherTrust)
         this.initialized := true
     }
 
-    static Apply() {
+    static Apply(offerPublisherTrust := false) {
         if (!A_IsCompiled && A_AhkPath = "")
             return
 
@@ -45,7 +47,8 @@ class ShellContextMenu {
             this.RemoveLegacyVerbs(ext)
         }
 
-        SetTimer(ObjBindMethod(this, "ApplyWin11ContextMenu"), -3500)
+        this.RefreshExplorer()
+        SetTimer(ObjBindMethod(this, "ApplyWin11ContextMenu", offerPublisherTrust), -3500)
     }
 
     static Remove() {
@@ -81,8 +84,8 @@ class ShellContextMenu {
         return entries
     }
 
-    static ApplyWin11ContextMenu(*) {
-        if this.win11Applied
+    static ApplyWin11ContextMenu(offerPublisherTrust := false, *) {
+        if this.win11Applied || this.win11Registering || VerCompare(A_OSVersion, "10.0.22000") < 0
             return
 
         external := this.ExternalLocation()
@@ -97,17 +100,38 @@ class ShellContextMenu {
         if !FileExist(assets "\TypeMate.ContextMenu.msix") || !FileExist(assets "\TypeMateContextMenu.dll")
             return
 
-        command := 'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File '
+        powershell := A_WinDir "\System32\WindowsPowerShell\v1.0\powershell.exe"
+        command := AppUtil.QuoteArg(powershell) " -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "
             . this.QuoteArg(script)
             . " -ExternalLocation " this.QuoteArg(external)
             . " -AssetsDir " this.QuoteArg(assets)
+        if offerPublisherTrust && AppUpdate.IsManaged()
+            command .= " -OfferPublisherTrust"
 
+        this.win11Registering := true
         try {
-            this.win11Applied := HiddenProcess.Run(command)
+            exitCode := HiddenProcess.RunWait(command)
+            this.win11Applied := exitCode = 0
+            if !this.win11Applied
+                AppErrorHandler.WriteLog(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")
+                    " [ShellContextMenu.ApplyWin11ContextMenu] code=" exitCode)
         } catch as err {
-            try AppErrorHandler.WriteLog(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")
-                " [ShellContextMenu.ApplyWin11ContextMenu] failed | error=" err.Message)
+            AppErrorHandler.Report("ShellContextMenu.ApplyWin11ContextMenu", err)
+        } finally {
+            this.win11Registering := false
         }
+
+        if this.win11Applied {
+            try A_TrayMenu.Delete(this.retryLabel)
+            this.RefreshExplorer()
+        } else if AppUpdate.IsManaged() {
+            try A_TrayMenu.Add(this.retryLabel, ObjBindMethod(this, "ApplyWin11ContextMenu", true))
+        }
+    }
+
+    static RefreshExplorer() {
+        ; SHCNE_ASSOCCHANGED invalidates Explorer's cached verbs and associations.
+        try DllCall("shell32\SHChangeNotify", "Int", 0x08000000, "UInt", 0, "Ptr", 0, "Ptr", 0)
     }
 
     static RemoveWin11ContextMenu() {
