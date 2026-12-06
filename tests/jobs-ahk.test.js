@@ -745,7 +745,7 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
   assert.match(appUtilSource, /"data:" mimeType ";base64,"/u);
   assert.doesNotMatch(setupDialogSource, /FileUri|UriPathEncode/u);
   assert.match(setupDialogSource, /<div class='media-preview'><img src='/u);
-  assert.match(setupDialogSource, /this\.FirstTopicName\(\)/u);
+  assert.match(setupDialogSource, /placeholder='Введите или выберите тему'/u);
   assert.match(
     setupDialogSource,
     /class='field-label-row'[\s\S]*?<label for='topicInput'>[^<]+<\/label>[\s\S]*?id='validationMessage'/u,
@@ -2918,8 +2918,9 @@ test("dashboard opens as a maximized desktop window and parks VLC", () => {
     /SWP_HIDEWINDOW[\s\S]*?SyncWebViewBounds\(true\)[\s\S]*?this\.window\.Gui\.Show\("Maximize"\)/u,
   );
   assert.match(showDashboard, /ClearTopmost\(guiHwnd\)/u);
-  assert.doesNotMatch(showDashboard, /EnsureTopmost/u);
-  assert.doesNotMatch(dashboardSource, /this\.EnsureTopmost\(hwnd\)/u);
+  assert.match(showDashboard, /this\.EnsureTopmost\(hwnd\)[\s\S]*?WinActivate/u);
+  assert.match(showDashboard, /ReleaseOpeningTopmost", hwnd, this\.hideGeneration\), -350/u);
+  assert.match(dashboardSource, /static ReleaseOpeningTopmost\(hwnd, generation, \*\)[\s\S]*?generation = this\.hideGeneration[\s\S]*?this\.ClearTopmost\(hwnd\)/u);
   assert.match(dashboardSource, /static PeekGuiHwnd\(\)/u);
   assert.match(dashboardSource, /static OpenOnStartup\(\)/u);
   assert.match(dashboardSource, /static PrimeLayoutWhileHidden\(\)/u);

@@ -114,7 +114,8 @@ class AppUpdate {
     static HasActiveWork() {
         return IsObject(JobManager.RunningJob()) || JobManager.mediaPreparationPid
             || JobManager.transcriptionPid || JobManager.polishRunningJobId != ""
-            || MediaActions.IsActive() || Dashboard.HasUnsavedNames() || Dashboard.nativeDialogActive
+            || MediaActions.IsActive() || (VibeSetup.modelDownloadPid && ProcessExist(VibeSetup.modelDownloadPid))
+            || Dashboard.HasUnsavedNames() || Dashboard.nativeDialogActive
             || DashboardBridge.userConfigBusy || ShellContextMenu.win11Registering || IsObject(ThemedDialog.activeState)
     }
 

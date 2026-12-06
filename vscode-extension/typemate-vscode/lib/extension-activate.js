@@ -225,7 +225,6 @@ function activate(context) {
     shouldHideTypeMateAuxiliaryStatus: d.shouldHideTypeMateAuxiliaryStatus,
     readParticipantNames: d.readParticipantNames,
     participantNameStatusEntries: d.participantNameStatusEntries,
-    formatParticipantNamesStatusText: d.formatParticipantNamesStatusText,
     participantStatusBarPriority: d.PARTICIPANT_STATUS_BAR_PRIORITY,
     isTypeMateAppRunning: d.isTypeMateAppRunning,
     getCachedTypeMateAppRunning: d.getCachedTypeMateAppRunning,

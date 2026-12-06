@@ -19,6 +19,8 @@ class VibeSetup {
             this.MarkInstalled(installed)
             if this.IsOutdated(installed)
                 this.MarkError("installWarning", "Установлен Vibe " installed.version ", рекомендуется " this.minimumRecommendedVersion "+.")
+            if this.FindModel() = "" && FileExist(this.ModelProgressPath())
+                this.StartModelDownload()
             return true
         }
 
@@ -308,51 +310,68 @@ function Write-TypeMateProgress([string]$status, [int]$percent, [string]$message
     } | ConvertTo-Json -Compress
     Set-Content -LiteralPath $progressPath -Value $payload -Encoding UTF8
 }
-Write-TypeMateProgress 'running' -1 'Скачиваю языковую модель для распознавания.'
-$request = [System.Net.HttpWebRequest]::Create($url)
-$request.UserAgent = 'TypeMate'
-$response = $request.GetResponse()
-$total = [int64]$response.ContentLength
-$stream = $response.GetResponseStream()
-$file = [System.IO.File]::Open($temp, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+# Size and SHA-256 belong to the same pinned Whisper artifact.
+$total = [int64]1624555275
 $buffer = New-Object byte[] 1048576
-$downloaded = [int64]0
-$lastPercent = -2
-$lastWrite = Get-Date
+$percent = 0
+$lastPercent = -1
+$failures = 0
 try {
-    while (($count = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-        $file.Write($buffer, 0, $count)
-        $downloaded += $count
-        if ($total -gt 0) {
-            $percent = [Math]::Min(99, [Math]::Floor(($downloaded * 100) / $total))
-        } else {
-            $percent = -1
-        }
-        $now = Get-Date
-        if ($percent -ne $lastPercent -or ($now - $lastWrite).TotalSeconds -ge 1) {
-            if ($percent -ge 0) {
-                $message = 'Скачиваю языковую модель: ' + $percent + '%.'
-            } else {
-                $message = 'Скачиваю языковую модель для распознавания.'
+    $file = [IO.File]::Open($temp, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+    try {
+        if ($file.Length -gt $total) { $file.SetLength(0) }
+        $file.Position = $file.Length
+        while ($file.Position -lt $total) {
+            $start = $file.Position
+            $end = [Math]::Min($total - 1, $start + 32MB - 1)
+            $response = $null
+            $stream = $null
+            try {
+                $request = [Net.HttpWebRequest]::Create($url)
+                $request.UserAgent = 'TypeMate'
+                $request.Timeout = 20000
+                $request.ReadWriteTimeout = 30000
+                $request.AddRange($start, $end)
+                $response = $request.GetResponse()
+                if ([int]$response.StatusCode -ne 206 -or $response.Headers['Content-Range'] -cne ('bytes {0}-{1}/{2}' -f $start, $end, $total)) {
+                    throw 'Сервер не подтвердил диапазон модели.'
+                }
+                $stream = $response.GetResponseStream()
+                while ($file.Position -le $end) {
+                    $count = $stream.Read($buffer, 0, [int][Math]::Min($buffer.Length, $end - $file.Position + 1))
+                    if ($count -le 0) { throw 'Соединение с сервером прервалось.' }
+                    $file.Write($buffer, 0, $count)
+                    $percent = [int][Math]::Min(99, [Math]::Floor($file.Position * 100.0 / $total))
+                    if ($percent -ne $lastPercent) {
+                        Write-TypeMateProgress 'running' $percent ('Скачиваю языковую модель: ' + $percent + '%.')
+                        $lastPercent = $percent
+                    }
+                }
+                $failures = 0
+            } catch {
+                if ($file.Position -gt $start) { $failures = 0 }
+                if ((++$failures) -ge 5) { throw }
+                Write-TypeMateProgress 'running' $percent 'Связь прервалась. Продолжаю загрузку.'
+                Start-Sleep -Seconds $failures
+            } finally {
+                if ($stream) { $stream.Dispose() }
+                if ($response) { $response.Dispose() }
             }
-            Write-TypeMateProgress 'running' $percent $message
-            $lastPercent = $percent
-            $lastWrite = $now
         }
+    } finally {
+        $file.Dispose()
     }
+    Write-TypeMateProgress 'running' 99 'Проверяю загруженную модель.'
+    if ((Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash -ne '__MODEL_SHA256__') {
+        [IO.File]::Delete($temp)
+        throw 'Контрольная сумма модели не совпала. Запустите загрузку ещё раз.'
+    }
+    Move-Item -LiteralPath $temp -Destination $target -Force
+    Write-TypeMateProgress 'complete' 100 'Языковая модель загружена.'
+} catch {
+    Write-TypeMateProgress 'failed' $percent $_.Exception.Message
+    throw
 }
-finally {
-    $file.Close()
-    $stream.Close()
-    $response.Close()
-}
-Write-TypeMateProgress 'running' 99 'Проверяю загруженную модель.'
-if ((Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash -ne '__MODEL_SHA256__') {
-    [IO.File]::Delete($temp)
-    throw 'Downloaded Whisper model failed checksum verification.'
-}
-Move-Item -LiteralPath $temp -Destination $target -Force
-Write-TypeMateProgress 'complete' 100 'Языковая модель загружена.'
 )"
         script := StrReplace(script, "__MODEL_URL__", this.EscapePowerShellSingleQuoted(this.modelUrl))
         script := StrReplace(script, "__MODEL_SHA256__", this.modelSha256)
@@ -385,8 +404,14 @@ Write-TypeMateProgress 'complete' 100 'Языковая модель загру�
             return
         }
 
-        this.MarkError("modelDownloadError", "Языковая модель не найдена после загрузки.")
-        this.WriteModelProgress("failed", 100, "Языковая модель не загрузилась.")
+        message := "Языковая модель не загрузилась."
+        try {
+            progress := FileRead(this.ModelProgressPath(), "UTF-8")
+            if RegExMatch(progress, '"status"\s*:\s*"failed"') && RegExMatch(progress, '"message"\s*:\s*"((?:\\.|[^"\\])*)"', &match)
+                message := AppUtil.JsonUnescape(match[1])
+        }
+        this.MarkError("modelDownloadError", message)
+        this.WriteModelProgress("failed", this.ModelProgressPercent(), message)
         SetTimer(this.modelCheckCallback, 0)
         this.NotifyProgressChanged()
     }

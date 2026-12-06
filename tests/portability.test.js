@@ -139,10 +139,23 @@ test("profile setup uses the VS Code exit code when Windows PowerShell receives 
       name: "Transcriber", settings: {}, keybindings: [], extensions: [],
       typingGuards: { blocked: ["alt+up", "alt+down"], requiresSelection: ["ctrl+x"] },
     }));
+    const editorSettings = path.join(data, "User", "settings.json");
+    fs.writeFileSync(editorSettings, `{
+  // "window.newWindowProfile": "Example"
+  "window.newWindowProfile": "Default",
+  "window.newWindowDimensions": "default",
+  "[markdown]": { "editor.wordWrap": "off" }
+}`);
     const profileDir = path.join(data, "User", "profiles", "Transcriber");
     const bindingsPath = path.join(profileDir, "keybindings.json");
     const userBindings = '[\n  // My personal shortcut\n  { "key": "alt+up", "command": "my.command" }\n]\n';
     fs.mkdirSync(profileDir, { recursive: true });
+    const transcriptSettings = path.join(profileDir, "settings.json");
+    fs.writeFileSync(transcriptSettings, JSON.stringify({
+      "editor.padding.top": 700,
+      "editor.padding.bottom": 48,
+      "[markdown]": { "editor.padding.top": 700 },
+    }));
     fs.writeFileSync(bindingsPath, userBindings);
     const cli = path.join(root, "code.cmd");
     const cliLog = path.join(root, "code-arguments.log");
@@ -164,7 +177,17 @@ test("profile setup uses the VS Code exit code when Windows PowerShell receives 
     const env = { ...process.env, TYPEMATE_TEST_PROFILE_CLI_FAILURE: "", TYPEMATE_TEST_PROFILE_CLI_LOG: cliLog };
     const success = spawnSync("powershell.exe", args, { env, encoding: "utf8", windowsHide: true });
     assert.equal(success.status, 0, success.stderr);
-    assert.ok(fs.existsSync(path.join(data, "User", "profiles", "Transcriber", "settings.json")));
+    const appSettings = fs.readFileSync(editorSettings, "utf8");
+    assert.match(appSettings, /\/\/ "window.newWindowProfile": "Example"/u);
+    assert.deepEqual(JSON.parse(appSettings.replace(/^\s*\/\/.*$/gmu, "")), {
+      "window.newWindowProfile": "Transcriber",
+      "window.newWindowDimensions": "default",
+      "[markdown]": { "editor.wordWrap": "off" },
+    });
+    const editor = JSON.parse(fs.readFileSync(transcriptSettings, "utf8"));
+    assert.notEqual(editor["editor.padding.top"], 700);
+    assert.equal(editor["editor.padding.bottom"], 48);
+    assert.deepEqual(editor["[markdown]"], { "editor.padding.top": 700 });
     const bindings = fs.readFileSync(bindingsPath, "utf8");
     const updated = JSON.parse(bindings.replace(/^\s*\/\/.*$/gmu, ""));
     assert.deepEqual(updated.map((entry) => entry.key), ["alt+up", "alt+down", "ctrl+x", "alt+up"]);

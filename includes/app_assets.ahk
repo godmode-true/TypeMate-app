@@ -64,6 +64,10 @@ class AppAssets {
             "vlc\lua\intf\modules\time_intf.lua"))
         this.InstallLiteralAsset("resources\vscode\install-profile-extension.ps1", AppPaths.RuntimeFile(
             "vscode-extension\install-profile-extension.ps1"), true)
+        this.InstallLiteralAsset("scripts\setup-transcriber-profile.ps1", AppPaths.RuntimeFile(
+            "vscode-extension\setup-transcriber-profile.ps1"), true)
+        this.InstallLiteralAsset("resources\vscode\transcriber-profile.json", AppPaths.RuntimeFile(
+            "vscode-extension\transcriber-profile.json"), true)
         this.InstallLiteralAsset("resources\vscode\typemate-vscode.vsix", AppPaths.RuntimeFile(
             "vscode-extension\typemate-vscode.vsix"), true)
         this.InstallLiteralAsset("vscode-extension\typemate-vscode\package.json", AppPaths.RuntimeFile(
@@ -192,6 +196,10 @@ class AppAssets {
                     FileInstall "resources\vlc\lua\intf\modules\time_intf.lua", destination, 0
                 else if (source = "resources\vscode\install-profile-extension.ps1")
                     FileInstall "resources\vscode\install-profile-extension.ps1", destination, 0
+                else if (source = "scripts\setup-transcriber-profile.ps1")
+                    FileInstall "scripts\setup-transcriber-profile.ps1", destination, 0
+                else if (source = "resources\vscode\transcriber-profile.json")
+                    FileInstall "resources\vscode\transcriber-profile.json", destination, 0
                 else if (source = "resources\vscode\typemate-vscode.vsix")
                     FileInstall "resources\vscode\typemate-vscode.vsix", destination, 0
                 else if (source = "vscode-extension\typemate-vscode\package.json")
@@ -276,6 +284,10 @@ class AppAssets {
                 FileInstall "resources\vlc\lua\intf\modules\time_intf.lua", pendingDestination, 1
             else if (source = "resources\vscode\install-profile-extension.ps1")
                 FileInstall "resources\vscode\install-profile-extension.ps1", pendingDestination, 1
+            else if (source = "scripts\setup-transcriber-profile.ps1")
+                FileInstall "scripts\setup-transcriber-profile.ps1", pendingDestination, 1
+            else if (source = "resources\vscode\transcriber-profile.json")
+                FileInstall "resources\vscode\transcriber-profile.json", pendingDestination, 1
             else if (source = "resources\vscode\typemate-vscode.vsix")
                 FileInstall "resources\vscode\typemate-vscode.vsix", pendingDestination, 1
             else if (source = "vscode-extension\typemate-vscode\package.json")

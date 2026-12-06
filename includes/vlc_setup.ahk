@@ -436,6 +436,7 @@ class VlcSetup {
         IniWrite("0", this.SettingsPath(), this.settingsSection, "missingInstallPromptShown")
         IniWrite(installed.path, this.SettingsPath(), this.settingsSection, "path")
         IniWrite(installed.version, this.SettingsPath(), this.settingsSection, "version")
+        try ShellContextMenu.RegisterFileHandler(true)
     }
 
     static MarkMissingPromptShown() {

@@ -6,7 +6,7 @@ class VlcController {
     static rewindBaseStepSeconds := 0.6
     static rewindMaxStepSeconds := 1.1
     static rewindPlayWindowMs := 180
-    static forwardScrubHoldThresholdMs := 90
+    static forwardScrubHoldThresholdMs := 180
     static forwardScrubIntervalMs := 140
     static forwardScrubBaseStepSeconds := 0.35
     static forwardScrubMaxStepSeconds := 2.5
@@ -3730,11 +3730,14 @@ class VlcController {
         workWidth := bounds.right - bounds.left
         workHeight := bounds.bottom - bounds.top
         windowW := Round(workWidth * VlcBehaviorSettings.LayoutWidthFraction())
-        windowH := Round(workHeight * VlcBehaviorSettings.LayoutHeightFraction())
+        ; Leave space for the caret, preceding lines, and VS Code's status bar.
+        editorSpace := Min(workHeight // 2, Round(176 * NotificationCenter.MonitorDpi(WindowBounds.PrimaryMonitor()) / 96))
+        topOffset := Min(VlcBehaviorSettings.LayoutTopOffsetValue(), Max(0, workHeight - editorSpace - 1))
+        windowH := Max(1, Min(Round(workHeight * VlcBehaviorSettings.LayoutHeightFraction()), workHeight - editorSpace - topOffset))
 
         return {
             x: bounds.left + ((workWidth - windowW) // 2),
-            y: bounds.top + VlcBehaviorSettings.LayoutTopOffsetValue(),
+            y: bounds.top + topOffset,
             width: windowW,
             height: windowH
         }

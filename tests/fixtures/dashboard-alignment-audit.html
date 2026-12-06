@@ -7541,6 +7541,11 @@
                     overflow: hidden;
                 }
 
+                .hotstring-modal:has(> .hotstring-form:not(.is-hidden)) {
+                    grid-template-rows: auto auto auto minmax(4rem, 1fr);
+                    overflow-y: auto;
+                }
+
                 .hotstring-modal > .hotstring-modal-header {
                     position: static;
                     top: auto;

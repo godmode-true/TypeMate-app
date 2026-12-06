@@ -2059,7 +2059,7 @@ class AppController {
                 if !opened
                     return { ok: false, message: "Файл записи недоступен. Текст можно открыть через меню карточки." }
             }
-            Run(AppUtil.QuoteArg(editor.path) ' --profile "Transcriber" --locale ru --reuse-window ' AppUtil.QuoteArg(path), , "Max")
+            VSCodeExtensionSetup.OpenTranscript(path, editor)
         } catch as err {
             return { ok: false, message: "Не удалось открыть VS Code: " err.Message }
         }

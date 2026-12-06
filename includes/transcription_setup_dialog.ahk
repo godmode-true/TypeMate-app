@@ -45,7 +45,7 @@ class TranscriptionSetupDialog {
             try dialog.DefaultBackgroundColor := "111318"
             dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
             dialog.Gui.Title := this.WindowTitle(contextNote)
-            dialog.WebMessageReceived(ObjBindMethod(this, "OnMessage", state))
+            dialog.WebMessageReceived(ObjBindMethod(this, "OnMessage", state, dialog))
             dialog.Gui.OnEvent("Close", (*) => this.Resolve(state, "cancel"), 1)
             dialogHwnd := dialog.Hwnd
 
@@ -116,7 +116,7 @@ class TranscriptionSetupDialog {
         return this.SetupResult(topic, enhanceAudioEnabled)
     }
 
-    static OnMessage(state, sender, args) {
+    static OnMessage(state, dialog, sender, args) {
         message := ""
         try message := args.TryGetWebMessageAsString()
         catch
@@ -143,9 +143,16 @@ class TranscriptionSetupDialog {
         switch action {
             case "start":
                 topic := parts.Length >= 2 ? this.UrlDecode(parts[2]) : ""
-                category := this.ResolveTopicCategory(topic)
-                if !IsObject(category)
+                if (state.result != "")
                     return
+                category := ""
+                try category := this.ResolveTopicCategory(topic)
+                catch as err
+                    AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.ResolveTopicCategory", err))
+                if !IsObject(category) {
+                    try dialog.ExecuteScriptAsync("window.TypeMateShowTopicError()")
+                    return
+                }
                 state.topic := category.name
                 state.enhanceAudioEnabled := parts.Length < 3 || parts[3] != "0"
                 state.result := "start"
@@ -262,12 +269,6 @@ class TranscriptionSetupDialog {
         value := StrLower(StrReplace(value, "ё", "е"))
         value := StrReplace(value, "_", " ")
         return RegExReplace(value, "\s+", " ")
-    }
-
-    static FirstTopicName() {
-        for category in this.TopicCategories()
-            return category.name
-        return "Авто"
     }
 
     static BuildVideoPreview(sourcePath) {
@@ -799,7 +800,7 @@ class TranscriptionSetupDialog {
                     <span class='topic-combo' id='topicCombo'>
                         <span class='topic-combo-shell'>
                             <span class='inline-hint' id='inlineHint' aria-hidden='true'></span>
-                            <input id='topicInput' type='text' maxlength='48' autocomplete='off' spellcheck='false' placeholder='__TOPIC_PLACEHOLDER__' value='__TOPIC__'>
+                            <input id='topicInput' type='text' maxlength='48' autocomplete='off' spellcheck='false' placeholder='Введите или выберите тему' aria-describedby='validationMessage' value='__TOPIC__'>
                         </span>
                         <button class='topic-menu-button' id='topicMenuButton' type='button' aria-label='Открыть список тем' aria-haspopup='listbox' aria-expanded='false'>
                             <svg class='topic-menu-icon' width='12' height='12' viewBox='0 0 12 12' aria-hidden='true'>
@@ -831,7 +832,6 @@ class TranscriptionSetupDialog {
         html := StrReplace(html, "__FILE_NAME__", this.HtmlEscape(fileName != "" ? fileName : "Медиафайл"))
         html := StrReplace(html, "__FILE_LABEL__", this.HtmlEscape(fileLabel))
         html := StrReplace(html, "__TOPIC__", this.HtmlEscape(topic))
-        html := StrReplace(html, "__TOPIC_PLACEHOLDER__", this.HtmlEscape(this.FirstTopicName()))
         html := StrReplace(html, "__PREVIEW_HTML__", previewHtml)
         html := StrReplace(html, "__ENHANCE_AUDIO_CHECKED__", enhanceAudioEnabled ? " checked" : "")
         html := StrReplace(html, "__DIALOG_TOKENS__", ThemedDialog.WebViewDesignTokensCss())
@@ -1071,8 +1071,17 @@ class TranscriptionSetupDialog {
             validationMessage.textContent = '';
         }
 
+        window.TypeMateShowTopicError = function () {
+            startButton.disabled = false;
+            validationMessage.classList.remove('is-new');
+            validationMessage.classList.add('is-error');
+            validationMessage.textContent = 'Не удалось сохранить тему. Проверьте название.';
+            topicInput.focus();
+        };
+
         form.addEventListener('submit', function (event) {
             event.preventDefault();
+            if (startButton.disabled) return;
             const category = exactCategory();
             const topic = topicInput.value.trim();
             if (!topic) {
@@ -1080,6 +1089,7 @@ class TranscriptionSetupDialog {
                 topicInput.focus();
                 return;
             }
+            startButton.disabled = true;
             chrome.webview.postMessage('start|' + encodeURIComponent(category ? category.name : topic) + '|' + (enhanceAudioToggle.checked ? '1' : '0'));
         });
         const refreshTopicCompletion = attachInlineInputCompletion(topicInput, findInlineSuggestion, {

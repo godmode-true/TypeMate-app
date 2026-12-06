@@ -105,19 +105,19 @@ function typeMateExecutableCandidates() {
       candidates.push(candidate);
     }
   };
-  const workspaceFolders = Array.isArray(vscode.workspace && vscode.workspace.workspaceFolders)
-    ? vscode.workspace.workspaceFolders
-    : [];
-  for (const folder of workspaceFolders) {
-    const root = folder && folder.uri && folder.uri.fsPath ? folder.uri.fsPath : "";
-    addCandidate(path.join(root, "dist", "TypeMate.exe"));
-    addCandidate(path.join(root, "TypeMate.exe"));
+  if (vscode.workspace?.isTrusted !== false) {
+    for (const folder of vscode.workspace?.workspaceFolders || []) {
+      const root = folder?.uri?.fsPath;
+      if (!root) continue;
+      addCandidate(path.join(root, "dist", "TypeMate.exe"));
+      addCandidate(path.join(root, "TypeMate.exe"));
+    }
+    const context = lifecycleConfig.getExtensionContext();
+    const extensionRoot = context?.extensionPath || path.join(__dirname, "..");
+    addCandidate(path.resolve(extensionRoot, "..", "..", "dist", "TypeMate.exe"));
+    addCandidate(path.resolve(extensionRoot, "..", "..", "..", "dist", "TypeMate.exe"));
+    addCandidate(path.resolve(process.cwd(), "dist", "TypeMate.exe"));
   }
-  const context = lifecycleConfig.getExtensionContext();
-  const extensionRoot = (context && context.extensionPath) || path.join(__dirname, "..");
-  addCandidate(path.resolve(extensionRoot, "..", "..", "dist", "TypeMate.exe"));
-  addCandidate(path.resolve(extensionRoot, "..", "..", "..", "dist", "TypeMate.exe"));
-  addCandidate(path.resolve(process.cwd(), "dist", "TypeMate.exe"));
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
   const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
   addCandidate(path.join(localAppData, "TypeMate", "TypeMate.exe"));

@@ -1408,7 +1408,7 @@ class UiWebView {
                 }
 
                 .inline-hint-line[hidden] {
-                    display: none;
+                    display: none !important;
                 }
 
                 .inline-hint-prefix,

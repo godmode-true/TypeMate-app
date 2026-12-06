@@ -47,6 +47,7 @@ class ShellContextMenu {
             this.RemoveLegacyVerbs(ext)
         }
 
+        SafeCall("ShellContextMenu.RegisterFileHandler", (*) => this.RegisterFileHandler(false))
         this.RefreshExplorer()
         SetTimer(ObjBindMethod(this, "ApplyWin11ContextMenu", offerPublisherTrust), -3500)
     }
@@ -219,7 +220,7 @@ class ShellContextMenu {
             if !ThemedDialog.Confirm("Текст уже есть", AppUtil.FileName(textPath), "Открыть текст", "Отмена")
                 return 0
             try {
-                Run(AppUtil.QuoteArg(textPath))
+                VSCodeExtensionSetup.OpenTranscript(textPath)
                 return 0
             } catch as err {
                 MsgBox("Не удалось открыть файл.`n`n" err.Message, "TypeMate", 0x10)
@@ -248,6 +249,53 @@ class ShellContextMenu {
 
     static VerbKeyPath(ext, verb) {
         return "HKCU\Software\Classes\SystemFileAssociations\." ext "\shell\" verb
+    }
+
+    static RegisterFileHandler(media) {
+        app := media ? VlcSetup.FindInstallation() : VSCodeExtensionSetup.FindStableVSCode()
+        if !app.found
+            return ""
+
+        id := media ? "TypeMate.VLC" : "TypeMate.VSCode"
+        title := media ? "VLC media player (TypeMate)" : "Visual Studio Code (Transcriber)"
+        description := media ? "Открывает аудио и видео в VLC." : "Открывает текст в профиле Transcriber."
+        args := media ? ' -- "%1"' : ' --profile "Transcriber" --locale ru --new-window "%1"'
+        capabilities := "Software\TypeMate\FileAssociations\" id
+        classes := "HKCU\Software\Classes\" id
+        values := [
+            [classes, "", title],
+            [classes "\DefaultIcon", "", AppUtil.QuoteArg(app.path) ",0"],
+            [classes "\shell\open\command", "", AppUtil.QuoteArg(app.path) args],
+            ["HKCU\" capabilities, "ApplicationName", title],
+            ["HKCU\" capabilities, "ApplicationDescription", description],
+            ["HKCU\" capabilities, "ApplicationIcon", AppUtil.QuoteArg(app.path) ",0"]
+        ]
+        for ext in (media ? this.MediaExtensions() : ["txt", "md", "srt", "vtt", "log"])
+            values.Push(["HKCU\" capabilities "\FileAssociations", "." ext, id])
+        values.Push(["HKCU\Software\RegisteredApplications", id, capabilities])
+
+        changed := false
+        for entry in values {
+            if RegRead(entry[1], entry[2], "") != entry[3] {
+                RegWrite(entry[3], "REG_SZ", entry[1], entry[2])
+                changed := true
+            }
+        }
+        if changed
+            this.RefreshExplorer()
+        return id
+    }
+
+    static OpenDefaultAppSettings(media) {
+        try {
+            id := this.RegisterFileHandler(media)
+            if (id = "")
+                return { ok: false, message: media ? "Сначала установите VLC." : "Microsoft VS Code не найден." }
+            Run("ms-settings:defaultapps?registeredAppUser=" id)
+            return { ok: true, message: "Выберите нужные типы файлов в параметрах Windows." }
+        } catch as err {
+            return { ok: false, message: "Не удалось открыть параметры Windows: " err.Message }
+        }
     }
 
     static MediaExtensions() {

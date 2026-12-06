@@ -1,6 +1,6 @@
 const vscode = require("vscode");
 const { DEFAULT_NAMES, PARTICIPANT_KEYS } = require("./participant-names");
-const { createLineStartReplacementPlan } = require("./line-start-utils");
+const { createLineStartReplacementPlan, isAtExpandableLineStart } = require("./line-start-utils");
 
 let actionsConfig = {
   readParticipantNames: () => DEFAULT_NAMES.slice(),
@@ -51,7 +51,10 @@ async function handleParticipantDigit(index) {
   const typedKey = PARTICIPANT_KEYS[index - 1] || String(index);
   const config = vscode.workspace.getConfiguration("typemate");
   const enabled = config.get("expandParticipantDigitsOnBlankLine", true);
-  if (!enabled) {
+  const editor = vscode.window.activeTextEditor;
+  const position = editor?.selection?.active;
+  if (!enabled || !position || !editor.selection.isEmpty || editor.selections.length !== 1 ||
+      !isAtExpandableLineStart(editor.document.lineAt(position.line).text, position.character)) {
     await typeText(typedKey);
     return;
   }

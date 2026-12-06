@@ -41,7 +41,6 @@ let statusBarConfig = {
   shouldHideTypeMateAuxiliaryStatus: () => false,
   readParticipantNames: () => [],
   participantNameStatusEntries: () => [],
-  formatParticipantNamesStatusText: () => "",
   participantStatusBarPriority: 99998,
   isTypeMateAppRunning: async () => false,
   getCachedTypeMateAppRunning: () => null,
@@ -266,9 +265,8 @@ function updateParticipantNamesStatusBar() {
     participantNamesStatusBar.hide();
     return;
   }
-  const mapping = statusBarConfig.formatParticipantNamesStatusText(entries);
   showStatusBarItem(participantNamesStatusBar, {
-    text: mapping.length > 42 ? `$(organization) ${entries.length}` : mapping,
+    text: `$(organization) ${entries.length}`,
     tooltip: [
       "TypeMate: участники",
       "Нажмите, чтобы открыть назначения и словарь имён.",

@@ -279,13 +279,15 @@ test("line-start speaker role expansion preserves text after the caret", () => {
   );
 });
 
-test("participant keybindings only intercept expandable line starts", () => {
+test("participant keybindings reach the live caret after a text edit in a transcript", () => {
   const bindings = packageJson.contributes.keybindings;
 
   for (let index = 1; index <= api.PARTICIPANT_KEYS.length; index += 1) {
     const binding = bindings.find((entry) => entry.command === `typemate.insertParticipant${index}`);
     assert.ok(binding);
-    assert.equal(binding.when, "editorTextFocus && !editorReadonly && typemate.activeLineStart");
+    assert.match(binding.when, /editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections/u);
+    assert.match(binding.when, /config\.typemate\.expandParticipantDigitsOnBlankLine/u);
+    assert.match(binding.when, /typemate\.activeLineStart \|\| editorLangId == plaintext \|\| editorLangId == markdown/u);
   }
 });
 

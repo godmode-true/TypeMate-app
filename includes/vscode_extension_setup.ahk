@@ -23,48 +23,58 @@ class VSCodeExtensionSetup {
     }
 
     static InstallManagedVsix(*) {
-        vsixPath := AppPaths.RuntimeFile("vscode-extension\typemate-vscode.vsix")
         editor := this.FindStableVSCode()
-        if !FileExist(vsixPath) || !editor.found
+        folder := AppPaths.RuntimeFile("vscode-extension")
+        vsix := folder "\typemate-vscode.vsix"
+        script := folder "\setup-transcriber-profile.ps1"
+        profile := folder "\transcriber-profile.json"
+        if !editor.found || !FileExist(vsix) || !FileExist(script) || !FileExist(profile)
             return this.ScheduleNextCheck(false)
+
+        version := this.SourceVersion(folder "\typemate-vscode")
         SplitPath(editor.path, , &editorDirectory)
         cli := editorDirectory "\bin\code.cmd"
-        version := this.SourceVersion(AppPaths.RuntimeFile("vscode-extension\typemate-vscode"))
         if !FileExist(cli) || !RegExMatch(version, "^\d+\.\d+\.\d+$")
             return this.ScheduleNextCheck(false)
 
-        output := A_Temp "\typemate-vsix-" DllCall("GetCurrentProcessId", "UInt") "-" A_TickCount ".txt"
-        installedNew := false
+        marker := AppPaths.UserDataFile("vscode-profile-repair.version")
+        revision := AppUpdate.Version() "|" version
+        profiles := this.ProfileNames()
         try {
-            for profile in this.ProfileNames() {
-                if profile != "Transcriber" && profile != "TypeMate"
-                    continue
-                command := this.QuoteArg(cli) " --profile " this.QuoteArg(profile)
-                prefix := A_ComSpec ' /d /s /c "' command
-                code := HiddenProcess.RunWithOutputWait(prefix ' --list-extensions --show-versions"',
-                    A_ScriptDir, output, output, 30000)
-                if code != 0
-                    throw Error("VS Code could not list profile extensions.")
-                installed := FileRead(output, "UTF-8")
-                if RegExMatch(installed, "im)^typemate\.typemate-vscode@(\d+\.\d+\.\d+)\s*$", &match)
-                    && VerCompare(match[1], version) >= 0
-                    continue
-                if HiddenProcess.RunWait(prefix " --install-extension " this.QuoteArg(vsixPath) '"',
-                    A_ScriptDir, 60000) != 0
-                    throw Error("VS Code could not install the updated TypeMate VSIX.")
-                installedNew := true
+            if !this.ContainsValue(profiles, "Transcriber") || !FileExist(marker)
+                || Trim(FileRead(marker, "UTF-8")) != revision {
+                powershell := EnvGet("SystemRoot") "\System32\WindowsPowerShell\v1.0\powershell.exe"
+                command := this.QuoteArg(powershell) " -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "
+                    . this.QuoteArg(script) " -CodeCli " this.QuoteArg(cli) " -VsixPath " this.QuoteArg(vsix)
+                    . " -ProfilePath " this.QuoteArg(profile) " -ManagedRepair -ExtensionVersion " version
+                exitCode := HiddenProcess.RunWait(command, A_ScriptDir, 180000)
+                if exitCode != 0 || !this.ContainsValue(this.ProfileNames(), "Transcriber")
+                    throw Error("Не удалось подготовить Transcriber в VS Code (код " exitCode ").")
+
+                ; Older TypeMate installs can still have a second, explicitly used profile.
+                if this.ContainsValue(profiles, "TypeMate") {
+                    command := A_ComSpec ' /d /s /c "' this.QuoteArg(cli) ' --profile TypeMate --install-extension '
+                        . this.QuoteArg(vsix) '"'
+                    if HiddenProcess.RunWait(command, A_ScriptDir, 60000) != 0
+                        throw Error("Не удалось обновить расширение в профиле TypeMate.")
+                }
+                AppUtil.WriteTextAtomic(marker, revision, "UTF-8-RAW")
+                this.NotifyInstalledIfNeeded()
             }
             this.version := version
             SetTimer(this.checkTimerCallback, 0)
-            if installedNew
-                this.NotifyInstalledIfNeeded()
         } catch as err {
-            AppErrorHandler.Report("VSCodeExtensionSetup.InstallManagedVsix", err)
+            AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("VSCodeExtensionSetup.InstallManagedVsix", err))
             this.ScheduleNextCheck(false)
-        } finally {
-            if FileExist(output)
-                try FileDelete(output)
         }
+    }
+
+    static OpenTranscript(path, editor := "") {
+        if !IsObject(editor)
+            editor := this.FindStableVSCode()
+        if !editor.found
+            throw Error("Microsoft VS Code не найден.")
+        Run(AppUtil.QuoteArg(editor.path) ' --profile "Transcriber" --locale ru --new-window ' AppUtil.QuoteArg(path), , "Max")
     }
 
     static InstallIfPossible(*) {

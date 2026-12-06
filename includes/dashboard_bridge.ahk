@@ -1075,6 +1075,10 @@ class DashboardBridge {
                 return DashboardBridge.StartSageSetup(false)
             case "reinstallSage":
                 return DashboardBridge.StartSageSetup(true)
+            case "defaultMediaApp":
+                return ShellContextMenu.OpenDefaultAppSettings(true)
+            case "defaultTextApp":
+                return ShellContextMenu.OpenDefaultAppSettings(false)
             case "openDataDir":
                 return DashboardBridge.OpenDataDir()
             case "openErrorLog":
@@ -1097,7 +1101,7 @@ class DashboardBridge {
             "openActiveJobDir", "openJobDir", "openJobInVSCode", "continueTranscriptWork", "openJobSubtitle", "openJobLog", "openJobTranscriptionPrompt",
             "openJobMedia", "forceJobSubtitleToVlc", "openJobsDir", "openMediaOutput", "openMediaLog", "openDesktop",
             "openTranscriptStyleDictionary", "openTranscriptStyleOverrides",
-            "openDataDir", "openWatchFolder", "checkDependencies",
+            "openDataDir", "openWatchFolder", "checkDependencies", "defaultMediaApp", "defaultTextApp",
             "installWebView2", "installVlc",
             "installVibe", "reinstallVibe", "downloadVibeModel", "redownloadVibeModel",
             "installDeepFilter", "installSage", "reinstallSage", "openErrorLog", "openAcceptedWordsFile"

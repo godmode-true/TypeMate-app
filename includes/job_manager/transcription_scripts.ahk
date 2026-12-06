@@ -961,18 +961,29 @@ function Invoke-SonaAudio([string]$AudioPath, [string]$OutPath, [string]$ErrPath
 
         $gpuLabel = if ($candidateGpuDevice -ne '') { $candidateGpuDevice } else { 'default' }
         $promptLabel = if ($UseMemoryPrompt -and $memoryPrompt -ne '') { 'with-prompt' } else { 'no-prompt' }
-        Write-Log ('sona ' + $Label + ' gpu-device=' + $gpuLabel + ' ' + $promptLabel)
-        if ($useProgress) {
-            $estimate = if ($EstimatedSeconds -gt 0) { $EstimatedSeconds } else { 45 }
-            $lastExitCode = Invoke-ToolWithSmoothProgress $sona $sonaArgs $OutPath $ErrPath 'transcription' $ProgressMessage $ProgressStart $ProgressEnd $estimate ''
-        } else {
-            $lastExitCode = Invoke-Tool $sona $sonaArgs $OutPath $ErrPath
+        $coopMatPreference = [Environment]::GetEnvironmentVariable('GGML_VK_DISABLE_COOPMAT')
+        foreach ($compatibility in @($false, $true)) {
+            # Some Vulkan drivers abort in cooperative matrix kernels (0xC0000409).
+            if ($compatibility -and ($lastExitCode -ne -1073740791 -or $null -ne $coopMatPreference)) { break }
+            $modeLabel = if ($compatibility) { ' without Vulkan cooperative matrix kernels' } else { '' }
+            Write-Log ('sona ' + $Label + ' gpu-device=' + $gpuLabel + ' ' + $promptLabel + $modeLabel)
+            try {
+                if ($compatibility) { [Environment]::SetEnvironmentVariable('GGML_VK_DISABLE_COOPMAT', '1') }
+                if ($useProgress) {
+                    $estimate = if ($EstimatedSeconds -gt 0) { $EstimatedSeconds } else { 45 }
+                    $lastExitCode = Invoke-ToolWithSmoothProgress $sona $sonaArgs $OutPath $ErrPath 'transcription' $ProgressMessage $ProgressStart $ProgressEnd $estimate ''
+                } else {
+                    $lastExitCode = Invoke-Tool $sona $sonaArgs $OutPath $ErrPath
+                }
+            } finally {
+                if ($compatibility) { Remove-Item Env:GGML_VK_DISABLE_COOPMAT }
+            }
+            Append-FileToLog ($Label + ' sona stderr gpu-device=' + $gpuLabel + ' ' + $promptLabel) $ErrPath
+            if ($lastExitCode -eq 0) {
+                return @{ ok = $true; exitCode = 0 }
+            }
+            Write-Log ('sona ' + $Label + ' failed on gpu-device=' + $gpuLabel + ' exit=' + $lastExitCode)
         }
-        Append-FileToLog ($Label + ' sona stderr gpu-device=' + $gpuLabel + ' ' + $promptLabel) $ErrPath
-        if ($lastExitCode -eq 0) {
-            return @{ ok = $true; exitCode = 0 }
-        }
-        Write-Log ('sona ' + $Label + ' failed on gpu-device=' + $gpuLabel + ' exit=' + $lastExitCode)
     }
 
     $script:SonaGpuDeviceCandidates = $null

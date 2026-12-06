@@ -45,7 +45,7 @@ class Dashboard {
     static Toggle() {
         referenceHwnd := WinExist("A")
         hwnd := this.WindowHwnd()
-        isOpen := hwnd && this.isVisible && this.IsWindowActuallyVisible(hwnd)
+        isOpen := hwnd && this.isVisible && this.IsWindowActuallyVisible(hwnd) && WinActive("ahk_id " hwnd)
 
         if this.IsBusy() || this.pendingOpen || this.pendingHide {
             if this.pendingOpen || (isOpen && !this.pendingHide)
@@ -137,11 +137,18 @@ class Dashboard {
         try DashboardTaskbarHost.Hide()
         this.QueueWebViewSync()
         this.QueueJobSummaryRefresh()
+        this.EnsureTopmost(hwnd)
         try WinActivate("ahk_id " hwnd)
         SetTimer(ObjBindMethod(this, "FocusWebView"), -80)
+        SetTimer(ObjBindMethod(this, "ReleaseOpeningTopmost", hwnd, this.hideGeneration), -350)
         this.StartSyncTimer()
         ; Park VLC after the dashboard is already on-screen — WinMinimize must not gate reveal.
         SetTimer(ObjBindMethod(this, "SuspendVlcAfterShow"), -1)
+    }
+
+    static ReleaseOpeningTopmost(hwnd, generation, *) {
+        if generation = this.hideGeneration && hwnd = this.PeekWindowHwnd()
+            this.ClearTopmost(hwnd)
     }
 
     static SuspendVlcAfterShow(*) {

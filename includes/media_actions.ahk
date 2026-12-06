@@ -365,7 +365,9 @@ class MediaActions {
         if (outputPath = "" || !FileExist(outputPath))
             return this.Result(false, "Готовый файл пока не найден.")
 
-        return this.OpenPath(outputPath, "Готовый файл открыт.")
+        return AppController.OpenVlcPlaybackChoice(outputPath)
+            ? this.Result(true, "Готовый файл открыт в VLC.")
+            : this.Result(false, "Не удалось открыть готовый файл в VLC.")
     }
 
     static OpenLastLog() {

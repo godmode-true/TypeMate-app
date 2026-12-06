@@ -745,6 +745,16 @@ class DashboardPanels {
             )
             html .= DashboardPanels.VSCodeSettingsGroupClose()
 
+            html .= DashboardPanels.SettingsCollapsibleGroupOpen("Приложения по умолчанию", false)
+            html .= "
+            (
+                                <div class='settings-actions'>
+                                    <button class='secondary-button setting-action' type='button' data-action='defaultMediaApp'>Медиа в VLC</button>
+                                    <button class='secondary-button setting-action' type='button' data-action='defaultTextApp'>Текст в VS Code</button>
+                                </div>
+            )"
+            html .= DashboardPanels.VSCodeSettingsGroupClose()
+
             html .= DashboardPanels.SettingsCollapsibleGroupOpen("Обслуживание", false)
             html .= "
             (

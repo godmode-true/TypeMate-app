@@ -2,7 +2,7 @@
   "name": "typemate-vscode",
   "displayName": "TypeMate",
   "description": "Инструменты TypeMate для расшифровки и проверки текста в VS Code.",
-  "version": "0.3.101",
+  "version": "0.3.105",
   "publisher": "typemate",
   "icon": "icon.png",
   "engines": {
@@ -12,6 +12,20 @@
     "Other"
   ],
   "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Набор, подсказки и проверка доступны. Пути, команды и подключения из настроек папки требуют доверия.",
+      "restrictedConfigurations": [
+        "typemate.namesPath",
+        "typemate.statePath",
+        "typemate.vlcStatusUrl",
+        "typemate.vlcHttpAuthHeader",
+        "typemate.sageModelId",
+        "typemate.workbenchNavMenuItems"
+      ]
+    }
+  },
   "activationEvents": [
     "onStartupFinished",
     "onLanguage:plaintext",
@@ -715,62 +729,62 @@
       {
         "key": "1",
         "command": "typemate.insertParticipant1",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "2",
         "command": "typemate.insertParticipant2",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "3",
         "command": "typemate.insertParticipant3",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "4",
         "command": "typemate.insertParticipant4",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "5",
         "command": "typemate.insertParticipant5",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "6",
         "command": "typemate.insertParticipant6",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "7",
         "command": "typemate.insertParticipant7",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "8",
         "command": "typemate.insertParticipant8",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "9",
         "command": "typemate.insertParticipant9",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "0",
         "command": "typemate.insertParticipant10",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "-",
         "command": "typemate.insertParticipant11",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "=",
         "command": "typemate.insertParticipant12",
-        "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart"
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && config.typemate.expandParticipantDigitsOnBlankLine && (typemate.activeLineStart || editorLangId == plaintext || editorLangId == markdown)"
       },
       {
         "key": "shift+tab",

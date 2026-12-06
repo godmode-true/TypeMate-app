@@ -4,7 +4,9 @@
     [Parameter(Mandatory)] [string] $ProfilePath,
     [string] $UserDataDir = (Join-Path $env:APPDATA "Code"),
     [string] $ExtensionsDir = "",
-    [switch] $CleanExisting
+    [version] $ExtensionVersion,
+    [switch] $CleanExisting,
+    [switch] $ManagedRepair
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,7 +19,9 @@ $extensionsRoot = if ($ExtensionsDir) { $ExtensionsDir } else { Join-Path $env:U
 function Get-TranscriberProfileDir {
     $path = Join-Path $UserDataDir "User\globalStorage\storage.json"
     if (-not (Test-Path -LiteralPath $path)) { return "" }
-    $storage = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    try { $storage = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { return "" }
+    if ($null -eq $storage) { return "" }
     if (-not $storage.PSObject.Properties["userDataProfiles"]) { return "" }
     $entry = $storage.userDataProfiles | Where-Object { $_.name -ceq $profile.name } | Select-Object -First 1
     if ($null -eq $entry) { return "" }
@@ -27,9 +31,8 @@ function Get-TranscriberProfileDir {
 }
 
 function Invoke-CodeCli {
-    param([string[]] $Arguments, [switch] $UseDefaultProfile)
-    $codeArgs = @("--user-data-dir", $UserDataDir)
-    if (-not $UseDefaultProfile) { $codeArgs += @("--profile", $profile.name) }
+    param([string[]] $Arguments)
+    $codeArgs = @("--user-data-dir", $UserDataDir, "--profile", $profile.name)
     if ($ExtensionsDir) { $codeArgs += @("--extensions-dir", $ExtensionsDir) }
     # Windows PowerShell also reports harmless native stderr lines as errors.
     $ErrorActionPreference = "Continue"
@@ -66,26 +69,64 @@ function Initialize-ProfileResource {
     }
 }
 
-function Initialize-CodeStartupDimensions {
-    $target = Join-Path $UserDataDir "User\settings.json"
+function Get-TranscriberTopPadding {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $height = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height
+        if ($height -le 0) { return 16 }
+        # Use the same work-area reserve as the VLC window. Leave room for the workbench chrome.
+        $reservedHeight = [Math]::Min(176, [Math]::Floor($height / 2))
+        $playerBottom = [Math]::Min($height - $reservedHeight, $height * 0.777 + 15)
+        return [Math]::Max(16, [int][Math]::Floor($playerBottom - 30))
+    } catch {
+        return 16
+    }
+}
+
+function Set-CodeSetting {
+    param([string] $Target, [string] $Key, $Value, [string] $ReplaceValue = "")
+
     [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
     $existing = [IO.File]::Exists($target)
     $original = if ($existing) { [IO.File]::ReadAllText($target) } else { '{}' }
-    if ($original -match '"window\.newWindowDimensions"\s*:') { return }
-    $trivia = '(?:\s|//[^\r\n]*|/\*[\s\S]*?\*/)*'
-    $open = [regex]::Match($original, '\A' + $trivia + '\{')
-    if (-not $open.Success) { return }
-    $tail = $original.Substring($open.Length)
-    $comma = if ($tail -match ('\A' + $trivia + '\}')) { '' } else { ',' }
-    $updated = $open.Value + "`r`n    `"window.newWindowDimensions`": `"maximized`"$comma`r`n" + $tail
+    $serialized = ConvertTo-Json -InputObject $Value -Compress
+    # Scan JSONC tokens so keys in comments, strings and nested objects are left alone.
+    $tokens = @([regex]::Matches($original, '(?s)//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^{}\[\]:,"/\s]+') |
+        Where-Object { -not $_.Value.StartsWith('/') })
+    if ($tokens.Count -lt 2 -or $tokens[0].Value -ne '{' -or $tokens[-1].Value -ne '}') {
+        throw "В settings.json ожидался объект: $target"
+    }
+    $property = '"' + $Key + '"'
+    $depth = 0
+    $setting = $null
+    for ($index = 0; $index -lt $tokens.Count; $index += 1) {
+        $token = $tokens[$index].Value
+        if ($token -in '{', '[') { $depth += 1 }
+        elseif ($token -in '}', ']') { $depth -= 1 }
+        elseif ($depth -eq 1 -and $token -ceq $property -and $index + 2 -lt $tokens.Count -and
+            $tokens[$index + 1].Value -eq ':') {
+            $setting = $tokens[$index + 2]
+        }
+    }
+    if ($setting) {
+        if ($setting.Value -ceq $serialized -or -not $ReplaceValue -or $setting.Value -cnotmatch $ReplaceValue) { return }
+        $updated = $original.Remove($setting.Index, $setting.Length).Insert($setting.Index, $serialized)
+    } else {
+        if ($Key -like 'editor.*' -or $Key -eq 'workbench.colorTheme') { return }
+        $at = $tokens[0].Index + 1
+        $comma = if ($tokens[1].Value -eq '}') { '' } else { ',' }
+        $newLine = [Environment]::NewLine
+        $updated = $original.Insert($at, "$newLine    ${property}: $serialized$comma$newLine")
+    }
     $temporary = "$target.$PID.startup.tmp"
     try {
         [IO.File]::WriteAllText($temporary, $updated, [Text.UTF8Encoding]::new($false))
         if ($existing) {
-            if ([IO.File]::ReadAllText($target) -ceq $original) {
-                [IO.File]::Replace($temporary, $target, [NullString]::Value)
+            if ([IO.File]::ReadAllText($target) -cne $original) {
+                throw "VS Code изменил $target во время настройки. Повторите запуск TypeMate."
             }
-        } elseif (-not [IO.File]::Exists($target)) {
+            [IO.File]::Replace($temporary, $target, [NullString]::Value)
+        } else {
             [IO.File]::Move($temporary, $target)
         }
     } finally {
@@ -130,11 +171,9 @@ function Update-TranscriberTypingGuards {
     }
 }
 
-Initialize-CodeStartupDimensions
 $profileDir = Get-TranscriberProfileDir
 $profileCreated = -not $profileDir
 if ($profileCreated) {
-    Invoke-CodeCli -UseDefaultProfile -Arguments @("--install-extension", "ms-ceintl.vscode-language-pack-ru") | Write-Host
     $editorRoot = Split-Path -Parent (Split-Path -Parent $CodeCli)
     $editor = Join-Path $editorRoot "Code.exe"
     $launch = @("--user-data-dir", ('"' + $UserDataDir + '"'), "--profile", $profile.name,
@@ -149,33 +188,52 @@ if ($profileCreated) {
     if (-not $profileDir) { throw "VS Code не создал профиль Transcriber. Если редактор показал запрос, ответьте на него и повторите установку." }
 }
 New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
+$padding = Get-TranscriberTopPadding
+if ($profile.settings.PSObject.Properties["editor.padding.top"]) {
+    $profile.settings."editor.padding.top" = $padding
+}
 Initialize-ProfileResource -FileName "settings.json" -Value $profile.settings
 Initialize-ProfileResource -FileName "keybindings.json" -Value $profile.keybindings
 if ($profile.PSObject.Properties["typingGuards"]) { Update-TranscriberTypingGuards }
+$userSettings = Join-Path $UserDataDir "User\settings.json"
+Set-CodeSetting -Target $userSettings -Key "window.newWindowDimensions" -Value "maximized"
+$transcriberSettings = Join-Path $profileDir "settings.json"
+Set-CodeSetting -Target $transcriberSettings -Key "editor.padding.top" -Value $padding -ReplaceValue '^700$'
 
 $current = Get-ProfileExtensions
-Invoke-CodeCli -Arguments @("--install-extension", $VsixPath, "--force") | Write-Host
-$required = @{ "typemate.typemate-vscode" = "" }
-foreach ($extension in $profile.extensions) {
-    $id, $version = $extension -split '@', 2
-    $required[$id] = if ($profileCreated) { $version } else { "" }
-    $existing = $current[$id]
-    if ($existing -and $existing.HasFiles -and (-not $required[$id] -or $existing.Version -eq $version)) { continue }
-    try {
-        if ($existing -and -not $existing.HasFiles) {
-            Invoke-CodeCli -Arguments @("--uninstall-extension", $id) | Write-Host
+$vsixId = "typemate.typemate-vscode"
+$installed = $current[$vsixId]
+if (-not $ManagedRepair -or -not $installed -or -not $installed.HasFiles -or
+    ($ExtensionVersion -and [version]$installed.Version -lt $ExtensionVersion)) {
+    Invoke-CodeCli -Arguments @("--install-extension", $VsixPath, "--force") | Write-Host
+}
+$required = @($vsixId)
+if (-not $ManagedRepair -or $profileCreated) {
+    foreach ($extension in $profile.extensions) {
+        $id, $version = $extension -split '@', 2
+        $required += $id
+        $existing = $current[$id]
+        if ($existing -and $existing.HasFiles) { continue }
+        try {
+            if ($existing) {
+                Invoke-CodeCli -Arguments @("--uninstall-extension", $id) | Write-Host
+            }
+            Invoke-CodeCli -Arguments @("--install-extension", $extension, "--force") | Write-Host
         }
-        Invoke-CodeCli -Arguments @("--install-extension", $extension, "--force") | Write-Host
+        catch { Write-Warning $_.Exception.Message }
     }
-    catch { Write-Warning $_.Exception.Message }
 }
 
 $working = Get-ProfileExtensions
-$missing = @($required.Keys | Where-Object { -not $working[$_] -or -not $working[$_].HasFiles -or
-    ($required[$_] -and $working[$_].Version -ne $required[$_]) })
-if ($missing.Count) {
-    throw "В профиле Transcriber не установились расширения $($missing -join ', '). Проверьте интернет и запустите Install-TypeMate.cmd ещё раз."
+if (-not $working[$vsixId] -or -not $working[$vsixId].HasFiles -or
+    ($ExtensionVersion -and [version]$working[$vsixId].Version -lt $ExtensionVersion)) {
+    throw "В профиле Transcriber не установилось расширение TypeMate."
 }
+$theme = $working["beardedbear.beardedtheme"]
+if ($theme -and $theme.HasFiles) {
+    Set-CodeSetting -Target $transcriberSettings -Key "workbench.colorTheme" -Value "Bearded Theme Coffee" -ReplaceValue '^"Bearded Theme Black & Gold"$'
+}
+Set-CodeSetting -Target $userSettings -Key "window.newWindowProfile" -Value $profile.name -ReplaceValue '^(?:"(?:\\.|[^"\\])*"|null)$'
 
 foreach ($id in @("noorashuvo.simple-coding-time-tracker", "alexandretoubiana.vscode-world-clock", "taptic.live-word-count")) {
     if ($working.ContainsKey($id)) {
@@ -186,7 +244,7 @@ foreach ($id in @("noorashuvo.simple-coding-time-tracker", "alexandretoubiana.vs
 
 if ($CleanExisting) {
     foreach ($extension in $current.Keys) {
-        if ($current[$extension].HasFiles -and -not $required.ContainsKey($extension)) {
+        if ($current[$extension].HasFiles -and $extension -notin $required) {
             Invoke-CodeCli -Arguments @("--uninstall-extension", $extension) | Write-Host
         }
     }

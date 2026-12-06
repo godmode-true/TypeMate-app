@@ -47,7 +47,7 @@
     "editor.scrollbar.horizontalScrollbarSize": 0,
     "editor.scrollbar.ignoreHorizontalScrollbarInContentHeight": true,
     "editor.scrollbar.verticalScrollbarSize": 20,
-    "editor.padding.top": 700,
+    "editor.padding.top": 16,
     "editor.padding.bottom": 48,
     "editor.lineNumbers": "off",
     "editor.glyphMargin": false,
@@ -102,7 +102,7 @@
     "accessibility.signals.lineHasInlineSuggestion": {
       "sound": "off"
     },
-    "workbench.colorTheme": "Bearded Theme Black & Gold",
+    "workbench.colorTheme": "Bearded Theme Coffee",
     "breadcrumbs.enabled": false,
     "workbench.activityBar.location": "hidden",
     "workbench.notifications.position": "top-right",

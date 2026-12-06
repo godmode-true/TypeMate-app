@@ -108,6 +108,8 @@ $dllHash = (Get-FileHash -LiteralPath $dllSrc -Algorithm SHA256).Hash
 $msixHash = (Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash
 $stampValue = "$dllHash|$msixHash|$([System.IO.Path]::GetFullPath($ExternalLocation))"
 $existingPkg = Get-AppxPackage -Name $pkgName -ErrorAction SilentlyContinue
+$registrationKey = "HKEY_CURRENT_USER\Software\TypeMate\Explorer"
+$registeredStamp = [Microsoft.Win32.Registry]::GetValue($registrationKey, "RegistrationStamp", "")
 $dllCurrentHash = $null
 if (Test-Path -LiteralPath $dllDst) {
     $dllCurrentHash = (Get-FileHash -LiteralPath $dllDst -Algorithm SHA256).Hash
@@ -127,7 +129,8 @@ $logoFolder = "TypeMateContextMenuAssets"
 $logoDir = Join-Path $ExternalLocation $logoFolder
 $logoFiles = @("StoreLogo.png", "Square44x44Logo.png", "Square150x150Logo.png")
 $missingLogos = @($logoFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $logoDir $_) -PathType Leaf) })
-if ($existingPkg -and ($dllCurrentHash -eq $dllHash) -and ($stampCurrent -eq $stampValue) -and $missingLogos.Count -eq 0) {
+if ($existingPkg -and ($registeredStamp -ceq $stampValue) -and ($dllCurrentHash -eq $dllHash) -and
+    ($stampCurrent -eq $stampValue) -and $missingLogos.Count -eq 0) {
     Write-Host "Win11 context menu already registered ($($existingPkg.PackageFullName))."
     return
 }
@@ -161,10 +164,11 @@ if ($dllCurrentHash -ne $dllHash) {
 }
 
 Write-Host "Registering sparse package with ExternalLocation=$ExternalLocation"
-Add-AppxPackage -Path $msix -ExternalLocation $ExternalLocation -ErrorAction Stop
+Add-AppxPackage -Path $msix -ExternalLocation $ExternalLocation -ForceUpdateFromAnyVersion -ErrorAction Stop
 $registered = Get-AppxPackage -Name $pkgName -ErrorAction SilentlyContinue
 if (-not $registered) {
     throw "Package registered but Get-AppxPackage did not find $pkgName"
 }
 Set-Content -LiteralPath $stampPath -Value $stampValue -Encoding UTF8
+[Microsoft.Win32.Registry]::SetValue($registrationKey, "RegistrationStamp", $stampValue)
 Write-Host "Registered $($registered.PackageFullName)"

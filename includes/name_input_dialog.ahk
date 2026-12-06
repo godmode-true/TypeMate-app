@@ -73,8 +73,8 @@ class NameInputDialog {
     }
 
     static FallbackPrompt(index, currentName) {
-        ThemedDialog.Alert("Изменение имени участника", "Не удалось открыть окно изменения имени. Проверьте WebView2 Runtime.")
-        return ""
+        result := InputBox("Введите имя участника.", "Изменение имени участника №" index, "w360 h125", currentName)
+        return result.Result = "OK" ? result.Value : ""
     }
 
     static OnMessage(state, message) {
@@ -263,7 +263,9 @@ class NameInputDialog {
             }
         }
         WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
-        dialog := WebViewToo(html, css, script, false)
+        environment := 0
+        try environment := Dashboard.HasWindow() ? Dashboard.window.Environment : 0
+        dialog := WebViewToo(html, css, script, false, environment, 4500)
         try dialog.DefaultBackgroundColor := "111318"
         dialog.Gui.BackColor := "111318"
         dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
