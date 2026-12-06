@@ -13,7 +13,7 @@
   <Identity
     Name="TypeMate.ContextMenu"
     Publisher="CN=TypeMate Local"
-    Version="1.0.14.0"
+    Version="1.0.15.0"
     ProcessorArchitecture="neutral" />
   <Properties>
     <DisplayName>TypeMate</DisplayName>

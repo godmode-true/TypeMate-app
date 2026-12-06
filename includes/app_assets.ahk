@@ -28,6 +28,7 @@ class AppAssets {
         this.InstallLiteralAsset("resources\hotstrings.txt", AppPaths.HotstringsIndexPath())
         this.InstallLiteralAsset("resources\hotstrings_catalog.txt", AppPaths.HotstringsCatalogPath())
         this.InstallLiteralAsset("resources\hotstring-brand-names.json", AppPaths.HotstringBrandNamesPath(), true)
+        this.InstallLiteralAsset("resources\transcript_autocorrect_defaults.txt", AppPaths.TranscriptAutocorrectDefaultsPath(), true)
         this.InstallLiteralAsset("resources\russian_word_forms.txt", AppPaths.RussianWordFormsPath())
         this.InstallLiteralAsset("resources\hyphen_words.tsv", AppPaths.HyphenWordsPath(), true)
         this.InstallLiteralAsset("resources\hyphen_instant_words.tsv", AppPaths.HyphenInstantWordsPath(), true)
@@ -152,6 +153,8 @@ class AppAssets {
                     FileInstall "resources\hotstrings_catalog.txt", destination, 0
                 else if (source = "resources\hotstring-brand-names.json")
                     FileInstall "resources\hotstring-brand-names.json", destination, 0
+                else if (source = "resources\transcript_autocorrect_defaults.txt")
+                    FileInstall "resources\transcript_autocorrect_defaults.txt", destination, 0
                 else if (source = "resources\russian_word_forms.txt")
                     FileInstall "resources\russian_word_forms.txt", destination, 0
                 else if (source = "resources\hyphen_words.tsv")
@@ -236,6 +239,8 @@ class AppAssets {
                 FileInstall "resources\hotstrings_catalog.txt", pendingDestination, 1
             else if (source = "resources\hotstring-brand-names.json")
                 FileInstall "resources\hotstring-brand-names.json", pendingDestination, 1
+            else if (source = "resources\transcript_autocorrect_defaults.txt")
+                FileInstall "resources\transcript_autocorrect_defaults.txt", pendingDestination, 1
             else if (source = "resources\russian_word_forms.txt")
                 FileInstall "resources\russian_word_forms.txt", pendingDestination, 1
             else if (source = "resources\hyphen_words.tsv")

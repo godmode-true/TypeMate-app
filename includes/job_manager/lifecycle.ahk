@@ -171,6 +171,9 @@
                 IniWrite(sourceSignature.size, this.JobInfoPath(jobId), "Job", "sourceSize")
                 IniWrite(sourceSignature.modified, this.JobInfoPath(jobId), "Job", "sourceModified")
             }
+            duration := TranscriptMediaDuration.Read(mediaPath)
+            if (duration > 0)
+                this.SetJobMediaDuration(jobId, duration)
             pendingJobDir := ""
             this.AppendJobToPipelineQueue(jobId)
             ; Do not auto-promote a newly added job to «Текущая» — the user picks

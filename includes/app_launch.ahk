@@ -753,6 +753,7 @@ class AppBootstrap {
         if AppUpdate.bootNonce != "" {
             AppAssets.InstallCompiledAssets()
             if !FileExist(AppPaths.WebView2LoaderDll()) || !FileExist(AppPaths.HotstringsIndexPath())
+                || !FileExist(AppPaths.HyphenInstantWordsPath()) || !FileExist(AppPaths.TranscriptAutocorrectDefaultsPath())
                 throw Error("The updated TypeMate runtime is incomplete.")
         } else {
             SafeCall("AppAssets.InstallCompiledAssets", (*) => AppAssets.InstallCompiledAssets())
@@ -891,6 +892,10 @@ class AppBootstrap {
     }
 
     static CompleteStartupActions() {
+        SafeCall("AppPaths.PublishRuntimeSelection", (*) => AppPaths.PublishRuntimeSelection())
+        SafeCall("SpellingReplacementManager.SeedDefaults", (*) => SpellingReplacementManager.SeedDefaults())
+        if A_IsCompiled
+            SafeCall("JobManager.SchedulePreparedSubtitleRefresh", (*) => JobManager.SchedulePreparedSubtitleRefresh())
         this.ScheduleDeferredInit()
         if AppLaunch.mediaToolAction != "" {
             SetTimer(ObjBindMethod(this, "StartMediaTool", AppLaunch.mediaToolAction, AppLaunch.mediaToolPath), -1)

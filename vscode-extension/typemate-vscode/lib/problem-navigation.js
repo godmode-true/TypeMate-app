@@ -34,6 +34,7 @@ const {
 } = require("./problem-fix-utils");
 const { RUSSIAN_SPELLING_SOURCE } = require("./russian-spelling-problems");
 const { RUSSIAN_CASE_GOVERNMENT_SOURCE } = require("./russian-case-government");
+const { RUSSIAN_AGREEMENT_SOURCE } = require("./russian-agreement");
 const { isSpellingReplacementPair, saveSpellingReplacement, disposeSpellingReplacements } = require("./spelling-replacements");
 const {
   clearSageDocumentProblems,
@@ -246,7 +247,7 @@ function createProblemCodeActions(document, problem, kind = vscode.CodeActionKin
 
 function sageCorrectionExceptionFromProblem(problem) {
   if (!problem || problem.kind !== PROBLEM_KIND_TEXT_CORRECTION ||
-      [RUSSIAN_SPELLING_SOURCE, RUSSIAN_CASE_GOVERNMENT_SOURCE].includes(problem.source)) {
+      [RUSSIAN_SPELLING_SOURCE, RUSSIAN_CASE_GOVERNMENT_SOURCE, RUSSIAN_AGREEMENT_SOURCE].includes(problem.source)) {
     return "";
   }
   return normalizeSageCorrectionIgnoreEntry(problem.ignoreFragment || problem.fragment);
@@ -673,7 +674,7 @@ function revealNavigatedProblem(editor, problem) {
     const range = createProblemRange(problem);
     const landing = navigatedProblemCursorPosition(range);
     editor.selection = new vscode.Selection(landing, landing);
-    editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
   });
   setCurrentProblemHighlight(editor, problem);
 }

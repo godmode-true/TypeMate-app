@@ -89,9 +89,10 @@ function showCenteredHotstringPreview(document, feedback) {
 
   async function show() {
     if (!await publishEditorFeedback(file, content, () => !disposed && isFocusedEditorDocument(document))) return false;
-    if (!disposed) {
-      await delay(650);
-      if (!disposed && await fs.access(displayed).then(() => true, () => false)) return true;
+    const expiresAt = Date.now() + 650;
+    while (!disposed && Date.now() < expiresAt) {
+      if (await fs.access(displayed).then(() => true, () => false)) return !disposed;
+      await delay(25);
     }
     await clear();
     return false;

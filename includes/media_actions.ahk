@@ -686,24 +686,24 @@ class MediaActions {
         return AppUtil.FindOnPath(fileName)
     }
 
-    static ProbeDuration(inputPath, ffmpegPath) {
-        probeId := FormatTime(A_Now, "yyyyMMdd-HHmmss") "-" A_TickCount
+    static ProbeDuration(inputPath, ffmpegPath, timeoutMs := 0) {
+        DirCreate(this.WorkDir())
+        probeId := ProcessExist() "-" A_TickCount "-" Random(1000, 9999)
         stdoutPath := this.WorkDir() "\probe-" probeId ".out"
         stderrPath := this.WorkDir() "\probe-" probeId ".log"
         command := this.QuoteArg(ffmpegPath) " -hide_banner -i " this.QuoteArg(inputPath)
 
-        try HiddenProcess.RunWithOutputWait(command, this.WorkDir(), stdoutPath, stderrPath)
-        catch {
+        try {
+            HiddenProcess.RunWithOutputWait(command, this.WorkDir(), stdoutPath, stderrPath, timeoutMs)
+            text := FileRead(stderrPath, "UTF-8") "`n" FileRead(stdoutPath, "UTF-8")
+        } catch {
             return 0
+        } finally {
+            try FileDelete(stdoutPath)
+            try FileDelete(stderrPath)
         }
 
-        text := ""
-        try text .= FileRead(stderrPath, "UTF-8")
-        try text .= "`n" FileRead(stdoutPath, "UTF-8")
-        try FileDelete(stdoutPath)
-        try FileDelete(stderrPath)
-
-        if RegExMatch(text, "Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)", &match) {
+        if RegExMatch(text, "Duration:\s*(\d{2,}):(\d{2}):(\d{2}(?:\.\d+)?)", &match) {
             try return Integer(match[1]) * 3600 + Integer(match[2]) * 60 + Number(match[3])
         }
 

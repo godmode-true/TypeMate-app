@@ -391,6 +391,7 @@ function handleConfigurationChange(event) {
     event.affectsConfiguration("typemate.paragraphPunctuationCheckEnabled") ||
     event.affectsConfiguration("typemate.sageCorrectionEnabled") ||
     event.affectsConfiguration("typemate.russianSpellingEnabled") ||
+    event.affectsConfiguration("typemate.transcriptAutocorrectRulesEnabled") ||
     event.affectsConfiguration("typemate.sageCorrectionDebounceMs") ||
     event.affectsConfiguration("typemate.sageCorrectionTimeoutMs") ||
     event.affectsConfiguration("typemate.sageModelId") ||
@@ -475,9 +476,10 @@ function registerEditorEventHandlers(context) {
       // retire it inside the provider.
       handlersConfig.reconcileVisibleInlineCompletionForSelection(event);
       handlersConfig.updateActiveLineStartContext();
-      // Typing already ran the heavy document-change path a few ms ago. Skip the
-      // duplicate ghost/hint/decoration/status/prefetch burst; keep caret moves.
+      // The new caret position can arrive after the document event. Refresh
+      // the abbreviation preview here while skipping the heavier duplicate work.
       if (isTypingDrivenSelectionChange(event)) {
+        if (textEditor === vscode.window.activeTextEditor) handlersConfig.updateHotstringHintUi();
         scrollAfterTyping(event.textEditor);
         return;
       }

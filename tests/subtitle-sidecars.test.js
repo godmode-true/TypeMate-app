@@ -252,11 +252,15 @@ test(
     const appPathsPath = path.resolve(__dirname, "../includes/app_paths.ahk");
     const appUtilPath = path.resolve(__dirname, "../includes/app_util.ahk");
     const jobsPath = path.resolve(__dirname, "../includes/jobs.ahk");
+    const transcriptMediaDurationPath = path.resolve(__dirname, "../includes/transcript_media_duration.ahk");
+    const wordExportPath = path.resolve(__dirname, "../includes/word_export.ahk");
     const harness = String.raw`#Requires AutoHotkey v2
 #Warn VarUnset, Off
 #Include ${appPathsPath}
 #Include ${appUtilPath}
 #Include ${jobsPath}
+#Include ${transcriptMediaDurationPath}
+#Include ${wordExportPath}
 
 Fail(message) {
     FileAppend(message, "*")
@@ -328,13 +332,39 @@ Expect(!JobManager.IsPathUnderDir(JobManager.PathKey(AppPaths.JobsDir()), workin
 archiveId := "20260801-120200"
 archiveDir := JobManager.JobDir(archiveId)
 DirCreate(archiveDir)
+AppPaths.selfTestRoot := A_ScriptDir "\isolation"
 original := externalDir "\archive.mkv"
 FileAppend("original media", original, "UTF-8-RAW")
 archiveJob := { id: archiveId, mediaPath: original, sourcePath: original }
 archiveText := JobManager.WorkingTranscriptPath(archiveJob)
 Rewrite(archiveText, "preserved transcript")
+JobManager.SetJobMediaDuration(archiveId, 123.5)
 JobManager.ArchiveWorkingTranscript(archiveJob)
+FileDelete(JobManager.JobInfoPath(archiveId))
 DirDelete(archiveDir)
+Expect(TranscriptMediaDuration.ForTranscript(archiveText) = 123.5,
+    "archiving discarded the duration needed for Word export")
+finishedText := externalDir "\finished.txt"
+body := "Модератор: Тест."
+oldTimecode := "(02:47:25)"
+duration := "(00:02:04)"
+endLine := "Конец записи."
+cr := Chr(13)
+lf := Chr(10)
+finished := body cr lf cr lf oldTimecode cr lf endLine cr lf
+for text in [body, body lf endLine, body lf oldTimecode, finished, body cr cr duration cr endLine] {
+    Expect(WordExport.WithRecordingEnd(text, duration) = body cr cr duration cr endLine,
+        "Word export did not write one recording end with the measured duration")
+}
+Expect(InStr(WordExport.WithRecordingEnd(oldTimecode lf body, duration), oldTimecode) = 1,
+    "Word export removed a timecode inside the transcript")
+Rewrite(finishedText, finished)
+IniWrite("10045|", TranscriptMediaDuration.StoragePath(), "Durations", TranscriptMediaDuration.StorageKey(finishedText))
+rejected := false
+try WordExport.Export(finishedText, "")
+catch as err
+    rejected := InStr(err.Message, AppUtil.FileName(finishedText)) > 0
+Expect(rejected, "Word export accepted a duration without a matching recording")
 readded := { id: "20260801-120201", sourcePath: original, mediaPath: original }
 Expect(JobManager.WorkingTranscriptPath(readded, false) = archiveText,
     "re-adding the same media did not reconnect its working transcript")
@@ -347,6 +377,24 @@ Expect(JobManager.WorkingTranscriptPath({ id: readded.id, sourcePath: unrelated,
 Rewrite(original, "changed media contents")
 Expect(JobManager.WorkingTranscriptPath(readded, false) != archiveText,
     "stale transcript attached to replaced media")
+Expect(TranscriptMediaDuration.Stored(archiveText) = 0,
+    "replacing the media retained a stale export duration")
+
+catalogText := externalDir "\catalog.txt"
+for index, seconds in [125, 128] {
+    catalogId := "20260801-12030" index
+    catalogDir := JobManager.JobDir(catalogId)
+    DirCreate(catalogDir)
+    catalogMedia := catalogDir "\catalog.wav"
+    Rewrite(catalogMedia, "fixture recording")
+    IniWrite(catalogMedia, JobManager.JobInfoPath(catalogId), "Job", "mediaPath")
+    JobManager.SetJobMediaDuration(catalogId, seconds)
+    if (index = 1)
+        Expect(TranscriptMediaDuration.ForTranscript(catalogText) = seconds,
+            "export did not find a unique same-name recording in TypeMate")
+}
+Expect(TranscriptMediaDuration.ForTranscript(otherDir "\catalog.txt") = 0,
+    "export selected an ambiguous same-name recording")
 
 ; BOM bytes are part of both equality and revision identity. Equal BOM files must
 ; compare equal, while same-size files with different BOM bytes must not collide.

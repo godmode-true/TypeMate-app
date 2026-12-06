@@ -2,6 +2,7 @@ const childProcess = require("child_process");
 const os = require("os");
 const path = require("path");
 const vscode = require("vscode");
+const { readTypeMateState } = require("./typemate-job-actions");
 const {
   TYPEMATE_APP_PROCESS_NAMES,
   parseTasklistHasProcess,
@@ -98,15 +99,16 @@ async function isTypeMateAppRunning() {
   return pendingTypeMateAppRunningPromise;
 }
 
-function typeMateExecutableCandidates() {
+function typeMateExecutableCandidates(includeDevelopment = true) {
   const candidates = [];
   const addCandidate = (candidate) => {
     if (candidate && !candidates.includes(candidate)) {
       candidates.push(candidate);
     }
   };
-  if (vscode.workspace?.isTrusted !== false) {
-    for (const folder of vscode.workspace?.workspaceFolders || []) {
+  if (includeDevelopment && vscode.workspace?.isTrusted !== false) {
+    const workspaceFolders = vscode.workspace?.workspaceFolders || [];
+    for (const folder of workspaceFolders) {
       const root = folder?.uri?.fsPath;
       if (!root) continue;
       addCandidate(path.join(root, "dist", "TypeMate.exe"));
@@ -124,6 +126,18 @@ function typeMateExecutableCandidates() {
   addCandidate(path.join(localAppData, "Programs", "TypeMate", "TypeMate.exe"));
   addCandidate(path.join(appData, "TypeMate", "TypeMate.exe"));
   return candidates;
+}
+
+function findTypeMateWordExportExecutable() {
+  // The editor snapshot is handed to the installed app, including a locally
+  // rebuilt copy that published its executable path on launch.
+  const publishedPath = readTypeMateState()?.executablePath;
+  const candidates = typeMateExecutableCandidates(false);
+  if (typeof publishedPath === "string" && path.isAbsolute(publishedPath) &&
+      path.basename(publishedPath).toLowerCase() === "typemate.exe") {
+    candidates.unshift(publishedPath);
+  }
+  return findExistingTypeMateExecutablePath(candidates);
 }
 
 function readTypeMateStartupCommand() {
@@ -203,6 +217,7 @@ module.exports = {
   clearTypeMateAppRunningCache,
   isTypeMateAppRunning,
   findTypeMateLaunchCommand,
+  findTypeMateWordExportExecutable,
   stopTypeMateApp,
   typeMateExecutableCandidates,
   readTypeMateStartupCommand,

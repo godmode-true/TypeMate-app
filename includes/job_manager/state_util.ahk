@@ -11,11 +11,13 @@
 
         DirCreate(AppPaths.UserDataDir())
         job := this.ActiveJob()
+        stateHeader := "{"
+            . '"version":2,'
+            . '"updatedAt":"' this.JsonEscape(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")) '",'
+            . '"executablePath":"' this.JsonEscape(A_IsCompiled ? A_ScriptFullPath : "") '",'
 
         if !IsObject(job) {
-            json := "{"
-                . '"version":2,'
-                . '"updatedAt":"' this.JsonEscape(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")) '",'
+            json := stateHeader
                 . '"activeJobId":"",'
                 . '"hasActive":false,'
                 . '"job":null,'
@@ -31,9 +33,7 @@
         transcriptPolished := this.IsJobTranscriptPolished(job, hasSubtitle)
         progress := this.ProgressSummary(job, status, hasSubtitle, transcriptPolished)
 
-        json := "{"
-            . '"version":2,'
-            . '"updatedAt":"' this.JsonEscape(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")) '",'
+        json := stateHeader
             . '"activeJobId":"' this.JsonEscape(job.id) '",'
             . '"hasActive":true,'
             . '"job":{'

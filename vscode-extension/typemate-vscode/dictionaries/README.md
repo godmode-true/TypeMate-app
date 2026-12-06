@@ -129,6 +129,11 @@ extension uses these entries after prepositions that take a specific case.
 The index is distributed under CC BY-SA 3.0 with the same source attribution
 as `ru-spacing.bin`.
 
+`ru-agreement.bin` uses the same sources for adjacent adjective–noun pairs and
+personal pronouns with indicative verbs. It records shared readings and a
+replacement only when the dictionary paradigms agree on one spelling. The
+index is distributed under CC BY-SA 3.0.
+
 ```powershell
 python scripts/build-russian-case-government.py
 ```

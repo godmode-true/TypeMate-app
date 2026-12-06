@@ -50,7 +50,7 @@ $sourcePatterns = @(
     '\Atests/(?:(?:lib/)?[a-z0-9_.-]+\.js|categories\.json|fixtures/(?:dashboard-alignment-audit\.html|sage-real-error-corpus\.json))\z'
     '\Alib/(?:WatchFolder\.ahk|WebView2\.ahk|WinEvent\.ahk|64bit/WebView2Loader\.dll)\z'
     '\Anative/win11-context-menu/(?:AppxManifest\.xml|TypeMateContextMenu\.(?:c|def))\z'
-    '\Aresources/(?:FLUENT-EMOJI-LICENSE\.txt|hotstrings(?:_catalog)?\.txt|hotstring-brand-names\.json|hyphen_(?:engine\.json|(?:instant_)?words\.tsv|suffix_rules(?:\.source)?\.json)|media-enhance\.ps1|russian_word_forms\.txt|typemate(?:-icon\.png|\.ico)|transcript-reward\.wav|transcript-reward-emoji\.png|task-(?:ready|attention)\.wav)\z'
+    '\Aresources/(?:FLUENT-EMOJI-LICENSE\.txt|hotstrings(?:_catalog)?\.txt|hotstring-brand-names\.json|hyphen_(?:engine\.json|(?:instant_)?words\.tsv|suffix_rules(?:\.source)?\.json)|media-enhance\.ps1|russian_word_forms\.txt|typemate(?:-icon\.png|\.ico)|transcript_autocorrect_defaults\.txt|transcript-reward\.wav|transcript-reward-emoji\.png|task-(?:ready|attention)\.wav)\z'
     '\Aresources/vlc/lua/(?:extensions/time_ext\.lua|intf/(?:modules/)?time_intf\.lua)\z'
     '\Aresources/vscode/(?:install-profile-extension\.ps1|transcriber-profile\.json|jetbrains-mono/(?:OFL\.txt|JetBrainsMono-(?:Regular|Bold|Italic|BoldItalic)\.ttf))\z'
     '\Avscode-extension/typemate-vscode/(?:README\.md|package(?:-lock)?\.json|extension\.js|icon\.png|tenge\.woff|\.vscodeignore)\z'

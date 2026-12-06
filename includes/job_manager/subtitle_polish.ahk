@@ -51,6 +51,133 @@
         return written
     }
 
+    static SchedulePreparedSubtitleRefresh() {
+        if (IniRead(this.SettingsPath(), this.settingsSection, "preparedSubtitlesV1", "0") != "1")
+            SetTimer(ObjBindMethod(this, "StartPreparedSubtitleRefresh"), -50)
+    }
+
+    static StartPreparedSubtitleRefresh(*) {
+        jobs := this.Jobs()
+        for index, job in jobs {
+            if (job.id = this.activeJobId) {
+                jobs.InsertAt(1, jobs.RemoveAt(index))
+                break
+            }
+        }
+        this.RefreshNextPreparedSubtitle({ jobs: jobs, index: 1, retry: false })
+    }
+
+    static RefreshNextPreparedSubtitle(batch, *) {
+        if (batch.index > batch.jobs.Length) {
+            if batch.retry
+                SetTimer(ObjBindMethod(this, "StartPreparedSubtitleRefresh"), -60000)
+            else
+                IniWrite("1", this.SettingsPath(), this.settingsSection, "preparedSubtitlesV1")
+            return
+        }
+
+        job := this.JobById(batch.jobs[batch.index++].id)
+        try {
+            if IsObject(job) && !this.RefreshPreparedSubtitle(job)
+                batch.retry := true
+        } catch as err {
+            batch.retry := true
+            AppErrorHandler.Report("JobManager.RefreshPreparedSubtitle", err)
+        } finally {
+            SetTimer(ObjBindMethod(this, "RefreshNextPreparedSubtitle", batch), -25)
+        }
+    }
+
+    static RefreshPreparedSubtitle(job) {
+        infoPath := this.JobInfoPath(job.id)
+        if (IniRead(infoPath, "Job", "preparedSubtitlesV1", "0") = "1")
+            return true
+        if !FileExist(this.SonaRawPath(job))
+            return true
+
+        subtitlePath := this.SubtitlePathForJob(job)
+        if (subtitlePath = "")
+            return true
+        SplitPath(subtitlePath, , &parent)
+        if (this.PathKey(parent) != this.PathKey(job.dir)
+            || (DllCall("GetFileAttributesW", "Str", job.dir, "UInt") & 0x400)
+            || (DllCall("GetFileAttributesW", "Str", subtitlePath, "UInt") & 0x400))
+            return true
+        if this.IsJobRunning(job.id) || this.IsJobPolishRunning(job) || this.HasPolishCheckpoint(job)
+            return false
+
+        original := FileRead(subtitlePath, "UTF-8")
+        prepared := this.PrepareExistingSubtitleCues(original, this.TranscriptTextRulesContext(job))
+        if (prepared != "" && prepared !== original) {
+            if !this.CommitPreparedSubtitle(job, subtitlePath, original, prepared)
+                return false
+            this.PublishState()
+            this.WriteVSCodeSubtitleReloadRequest(subtitlePath, prepared)
+            try this.SyncSubtitleSidecars(job, subtitlePath)
+            if (job.id = this.activeJobId)
+                try AppController.ScheduleActiveSubtitleLoad()
+        }
+        IniWrite("1", infoPath, "Job", "preparedSubtitlesV1")
+        return true
+    }
+
+    static CommitPreparedSubtitle(job, path, original, prepared) {
+        previousCritical := A_IsCritical
+        Critical("On")
+        try {
+            if this.IsJobRunning(job.id) || this.IsJobPolishRunning(job) || this.HasPolishCheckpoint(job)
+                || FileRead(path, "UTF-8") !== original
+                return false
+            backup := this.UniqueBackupPath(path, "before-preparation-update")
+            FileCopy(path, backup, false)
+            if (FileRead(backup, "UTF-8") !== original || FileRead(path, "UTF-8") !== original)
+                return false
+            return this.WriteTextAtomic(path, prepared)
+        } finally Critical(previousCritical)
+    }
+
+    static PrepareExistingSubtitleCues(content, polishContext) {
+        ; Match only cue text and use its original span. Leave headers, cue IDs,
+        ; timestamp offsets, untouched cue lines and blank separators as stored.
+        visibleLine := "[^\r\n]*[^ \t\r\n][^\r\n]*"
+        cuePattern := "m)^([ \t]*\d\d:\d\d:\d\d[,.]\d{3}[ \t]+-->[ \t]+\d\d:\d\d:\d\d[,.]\d{3}[^\r\n]*)\R("
+            . visibleLine "(?:\R" visibleLine ")*)"
+        records := []
+        offset := 1
+        hasSpeech := false
+        while RegExMatch(content, cuePattern, &match, offset) {
+            offset := match.Pos(0) + match.Len(0)
+            text := this.CleanupTranscriptText(match[2])
+            if this.IsSubtitleGapPlaceholderText(text) {
+                records.Push({ raw: true })
+                continue
+            }
+            if RegExMatch(text, "<[^<>]+>") {
+                records.Push({ raw: true })
+                hasSpeech := true
+                continue
+            }
+            prepared := this.ApplyTranscriptTextRules(text, polishContext)
+            if (prepared != "")
+                hasSpeech := true
+            records.Push({ timeLine: Trim(match[1]), text: prepared != "" ? prepared : this.subtitleGapPlaceholderText,
+                original: text, start: match.Pos(2), length: match.Len(2) })
+        }
+        if !hasSpeech
+            return content
+
+        this.ApplyReliableSubtitleBoundaryCommas(records, polishContext)
+        result := ""
+        offset := 1
+        for record in records {
+            if !record.HasOwnProp("text") || record.text == record.original
+                continue
+            result .= SubStr(content, offset, record.start - offset) record.text
+            offset := record.start + record.length
+        }
+        return result SubStr(content, offset)
+    }
+
     static SplitSrtBlocks(content) {
         normalized := StrReplace(content, "`r`n", "`n")
         normalized := StrReplace(normalized, "`r", "`n")
@@ -647,17 +774,24 @@
         }
     }
 
-    static TranscriptPolishContext(job := "") {
+    static TranscriptTextRulesContext(job := "") {
         topic := IsObject(job) && job.HasOwnProp("topic") ? job.topic : ""
+        rules := this.TranscriptAutocorrectRulesForTopic(topic)
         return {
             fillerPatterns: this.TranscriptFillerPatterns(),
-            autocorrectRules: this.TranscriptAutocorrectRulesForTopic(topic),
+            autocorrectRules: rules,
+            autocorrectIndex: this.IndexTranscriptAutocorrectRules(rules),
             punctuationCommaRules: this.EnabledPunctuationCommaRules(),
-            russianHyphenatedRules: this.RussianHyphenatedWordRules(),
-            hotstringStyleRules: this.TranscriptHotstringStyleRules(),
-            transcriptStyleRules: this.TranscriptStyleRules(),
-            hotstringCanonicalSet: this.TranscriptHotstringCanonicalSet()
+            russianHyphenatedRules: this.RussianHyphenatedWordRules()
         }
+    }
+
+    static TranscriptPolishContext(job := "") {
+        context := this.TranscriptTextRulesContext(job)
+        context.hotstringStyleRules := this.TranscriptHotstringStyleRules()
+        context.transcriptStyleRules := this.TranscriptStyleRules()
+        context.hotstringCanonicalSet := this.TranscriptHotstringCanonicalSet()
+        return context
     }
 
     static SubtitleRecordsToSrt(records) {
@@ -1100,6 +1234,15 @@
         text := this.RemoveSonaMarkers(text)
         text := this.CleanupTranscriptText(text)
         text := this.RemoveTranscriptSpeakerBulletDashes(text)
+        text := this.ApplyTranscriptTextRules(text, polishContext)
+        text := this.ApplyTranscriptStyle(text, polishContext)
+        text := this.ApplyTranscriptDirectSpeechQuotes(text)
+        text := this.RemoveTranscriptDuplicateRepeats(text)
+        text := this.RemoveTranscriptSpeakerBulletDashes(text)
+        return this.CleanupTranscriptText(text)
+    }
+
+    static ApplyTranscriptTextRules(text, polishContext) {
         fillerPatterns := IsObject(polishContext) && polishContext.HasOwnProp("fillerPatterns")
             ? polishContext.fillerPatterns
             : this.TranscriptFillerPatterns()
@@ -1107,17 +1250,13 @@
         autocorrectRules := IsObject(polishContext) && polishContext.HasOwnProp("autocorrectRules")
             ? polishContext.autocorrectRules
             : this.TranscriptAutocorrectRules()
-        text := this.ApplyTranscriptAutocorrectRules(text, autocorrectRules)
+        searchIndex := IsObject(polishContext) && polishContext.HasOwnProp("autocorrectIndex") ? polishContext.autocorrectIndex : ""
+        text := this.ApplyTranscriptAutocorrectRules(text, autocorrectRules, searchIndex)
         text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(что|едва|вряд)[‐‑-](ли)(?![\p{L}\p{N}_-])", "$1 $2")
         text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(как)[‐‑-](будто)(?![\p{L}\p{N}_-])", "$1 $2")
         text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(потому)[‐‑-](что)(?![\p{L}\p{N}_-])", "$1 $2")
         text := this.ApplyBuiltInPunctuationCommaRules(text, polishContext)
-        text := this.ApplyRussianHyphenatedWords(text, polishContext)
-        text := this.ApplyTranscriptStyle(text, polishContext)
-        text := this.ApplyTranscriptDirectSpeechQuotes(text)
-        text := this.RemoveTranscriptDuplicateRepeats(text)
-        text := this.RemoveTranscriptSpeakerBulletDashes(text)
-        return this.CleanupTranscriptText(text)
+        return this.ApplyRussianHyphenatedWords(text, polishContext)
     }
 
     static IsSubtitleGapPlaceholderText(text) {

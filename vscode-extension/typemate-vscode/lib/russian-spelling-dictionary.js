@@ -182,7 +182,15 @@ function readCaseGovernment(bytes) {
   return data.entries;
 }
 
-function createDictionary(cspell, russpell, transcriptWords, placeNames, spacing, inflectedForms, caseGovernment) {
+function readAgreement(bytes) {
+  const data = JSON.parse(gunzipSync(bytes).toString("utf8"));
+  if (data.version !== 1 || !data.nouns || !data.adjectives || !data.subjects || !data.verbs || !data.prepositions) {
+    throw new Error("Invalid TypeMate Russian agreement index");
+  }
+  return data;
+}
+
+function createDictionary(cspell, russpell, transcriptWords, placeNames, spacing, inflectedForms, caseGovernment, agreement) {
   const words = new Map();
   function hasCSpellWord(word, lower = word.toLowerCase()) {
     return (word !== lower && cspell.exact(word)) || cspell.exact(lower) ||
@@ -249,6 +257,7 @@ function createDictionary(cspell, russpell, transcriptWords, placeNames, spacing
   return {
     hasWord, hasBaseWord, hasCSpellWord, hasPlaceName, hasPossibleNegatedAdjective, suggestWordSplit,
     caseGovernmentForm: (word) => caseGovernment?.[spellingKey(word)],
+    agreementForm: (kind, word) => agreement?.[kind][spellingKey(word)],
     wordFrequency, forEachTwoEditWord: cspell.forEachTwoEditWord,
   };
 }
@@ -262,8 +271,9 @@ function loadRussianSpellingDictionary() {
     loadOptionalDictionaryFile("ru-spacing.bin", readWordSpacing),
     loadOptionalDictionaryFile("ru-inflected-forms.bin", (bytes) => readWordList(gunzipSync(bytes))),
     loadOptionalDictionaryFile("ru-case-government.bin", readCaseGovernment),
-  ]).then(([cspell, russpell, transcriptWords, placeNames, spacing, inflectedForms, caseGovernment]) =>
-    loadedDictionary = createDictionary(cspell, russpell, transcriptWords, placeNames, spacing, inflectedForms, caseGovernment),
+    loadOptionalDictionaryFile("ru-agreement.bin", readAgreement),
+  ]).then(([cspell, russpell, transcriptWords, placeNames, spacing, inflectedForms, caseGovernment, agreement]) =>
+    loadedDictionary = createDictionary(cspell, russpell, transcriptWords, placeNames, spacing, inflectedForms, caseGovernment, agreement),
   );
   return dictionaryLoad;
 }

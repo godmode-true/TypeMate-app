@@ -42,7 +42,6 @@ function clearScheduledTimer(timer, clearFunction = clearTimeout) {
 
 function wireHotstringHintUi() {
   wiringConfig.configureHotstringHintUi({
-    clearScheduledTimer,
     documentDecorationCacheKey: wiringConfig.documentDecorationCacheKey,
     shouldHideTypeMateAuxiliaryStatus: wiringConfig.shouldHideTypeMateAuxiliaryStatus,
     readEnabledHotstringSuggestions: wiringConfig.readEnabledHotstringSuggestions,

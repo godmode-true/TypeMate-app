@@ -2059,6 +2059,9 @@ class AppController {
                 if !opened
                     return { ok: false, message: "Файл записи недоступен. Текст можно открыть через меню карточки." }
             }
+            duration := JobManager.JobMediaDuration(job.id)
+            if (duration > 0)
+                TranscriptMediaDuration.Remember(path, duration, job.mediaPath)
             VSCodeExtensionSetup.OpenTranscript(path, editor)
         } catch as err {
             return { ok: false, message: "Не удалось открыть VS Code: " err.Message }

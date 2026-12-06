@@ -20,7 +20,17 @@ function getTypeMateDataDir(env = process.env, homeDir = os.homedir()) {
 function getTypeMateRuntimeDir(env = process.env, homeDir = os.homedir()) {
   const appData = env.APPDATA || path.join(homeDir, "AppData", "Roaming");
   const localAppData = env.LOCALAPPDATA || appData.replace(/[\\/]Roaming$/iu, `${path.sep}Local`);
-  return path.join(localAppData, "TypeMate", "Runtime");
+  const root = path.join(localAppData, "TypeMate", "Runtime");
+  try {
+    const release = fs.readFileSync(path.join(root, "current-release.txt"), "utf8").trim();
+    if (/^\d{1,5}\.\d{1,5}\.\d{1,5}$/u.test(release)) {
+      const directory = path.join(root, "releases", release);
+      if (fs.statSync(directory).isDirectory()) return directory;
+    }
+  } catch {
+    // Older and portable versions use the shared directory.
+  }
+  return root;
 }
 
 function getDefaultStatePath(env = process.env, homeDir = os.homedir()) {

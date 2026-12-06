@@ -38,6 +38,15 @@ class AppPaths {
         return A_IsCompiled ? this.LocalAppDataDir() "\" this.appName "\Runtime" : A_ScriptDir
     }
 
+    static PublishRuntimeSelection() {
+        if !A_IsCompiled
+            return
+
+        selection := AppUpdate.IsManaged() ? AppUpdate.Version() : "shared"
+        if !AppUtil.WriteTextAtomic(this.SharedRuntimeDir() "\current-release.txt", selection "`n", "UTF-8-RAW")
+            throw Error("Could not publish the active TypeMate runtime.")
+    }
+
     static UserDataFile(fileName) {
         return this.UserDataDir() "\" fileName
     }
@@ -92,6 +101,12 @@ class AppPaths {
         return A_IsCompiled
             ? this.RuntimeFile("hotstring-brand-names.json")
             : A_ScriptDir "\resources\hotstring-brand-names.json"
+    }
+
+    static TranscriptAutocorrectDefaultsPath() {
+        return A_IsCompiled
+            ? this.RuntimeFile("transcript_autocorrect_defaults.txt")
+                : A_ScriptDir "\resources\transcript_autocorrect_defaults.txt"
     }
 
     static RussianWordFormsPath() {

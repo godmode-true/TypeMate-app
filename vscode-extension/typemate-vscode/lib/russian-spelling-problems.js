@@ -1,6 +1,7 @@
 const { RUSSIAN_LETTERS, swapLetters, loadRussianSpellingDictionary } = require("./russian-spelling-dictionary");
 const { CORRECTION_CATEGORY_SPELLING, CORRECTION_CATEGORY_AGREEMENT } = require("./sage-correction-categories");
 const { RUSSIAN_CASE_GOVERNMENT_SOURCE, findRussianCaseGovernmentIssues } = require("./russian-case-government");
+const { findRussianAgreementIssues } = require("./russian-agreement");
 const { readSageProtectedDictionaryEntries } = require("./sage-correction-problems");
 const { readHotstringCatalogRevision } = require("./hotstring-catalog");
 const { acceptedWordsVersion } = require("./accepted-words");
@@ -110,7 +111,10 @@ function findLineLanguageIssues(text) {
     }
     words.push({ fragment, offset: match.index });
   }
-  return words.concat(findRussianCaseGovernmentIssues(text, tokens, labelEnd, dictionary));
+  return words.concat(
+    findRussianCaseGovernmentIssues(text, tokens, labelEnd, dictionary),
+    findRussianAgreementIssues(text, tokens, labelEnd, dictionary),
+  );
 }
 
 function isKnownWord(word) {
@@ -165,16 +169,16 @@ function collectRussianSpellingProblems(document, revision, otherProblems) {
   const result = [];
   const documentId = documentProblemDocumentId(document);
   for (const { line, words } of getLineLanguageIssues(document)) {
-    for (const { fragment, offset, replacement, preposition, caseName } of words) {
-      if (protectedWords.has(normalizeWord(fragment))) {
+    for (const { fragment, offset, replacement, preposition, caseName, relatedWord, source, details } of words) {
+      if (protectedWords.has(normalizeWord(fragment)) || (relatedWord && protectedWords.has(normalizeWord(relatedWord)))) {
         continue;
       }
       const problem = {
         kind: PROBLEM_KIND_TEXT_CORRECTION,
         correctionCategory: replacement ? CORRECTION_CATEGORY_AGREEMENT : CORRECTION_CATEGORY_SPELLING,
-        source: replacement ? RUSSIAN_CASE_GOVERNMENT_SOURCE : RUSSIAN_SPELLING_SOURCE,
-        title: replacement ? "Падеж после предлога" : "Возможная опечатка",
-        details: replacement ? `После «${preposition}» нужен ${caseName} падеж.` : `Проверьте написание «${fragment}».`,
+        source: source || (preposition ? RUSSIAN_CASE_GOVERNMENT_SOURCE : RUSSIAN_SPELLING_SOURCE),
+        title: source ? "Согласование слов" : preposition ? "Падеж после предлога" : "Возможная опечатка",
+        details: details || (preposition ? `После «${preposition}» нужен ${caseName} падеж.` : `Проверьте написание «${fragment}».`),
         ...(replacement ? { replacement, rankedFixes: [{ replacement }] } : {}),
         start: { line, character: offset },
         end: { line, character: offset + fragment.length },

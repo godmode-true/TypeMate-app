@@ -9,6 +9,32 @@ function read(relativePath) {
   return fs.readFileSync(path.resolve(__dirname, "..", relativePath), "utf8");
 }
 
+test("the installed editor reads hyphen rules from the active managed runtime", (t) => {
+  const { getTypeMateRuntimeDir } = require("../vscode-extension/typemate-vscode/lib/typemate-paths");
+  const { configureHyphenResources, readHyphenEngine } = require("../vscode-extension/typemate-vscode/lib/hyphen-resources");
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-managed-runtime-"));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const root = path.join(temporary, "TypeMate", "Runtime");
+  const release = path.join(root, "releases", "1.2.3");
+  fs.mkdirSync(release, { recursive: true });
+  const marker = path.join(root, "current-release.txt");
+  const env = { LOCALAPPDATA: temporary };
+  assert.equal(getTypeMateRuntimeDir(env), root);
+
+  fs.writeFileSync(marker, "1.2.3\n");
+  fs.writeFileSync(path.join(release, "hyphen_instant_words.tsv"), "чтото\tчто-то\n");
+  configureHyphenResources({
+    getRuntimeDir: () => getTypeMateRuntimeDir(env),
+    getBundledResourcePath: (name) => path.join(temporary, name),
+  });
+  assert.equal(readHyphenEngine().instantWords.чтото, "что-то");
+
+  for (const selection of ["shared", "1.2.4", "..\\..\\unrelated"]) {
+    fs.writeFileSync(marker, selection);
+    assert.equal(getTypeMateRuntimeDir(env), root);
+  }
+});
+
 test("compiled AppAssets FileInstall ships the full Sage runtime script set", () => {
   const source = read("includes/app_assets.ahk");
   for (const fileName of [

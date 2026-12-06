@@ -219,6 +219,45 @@ test("hotstring status bar shows one rightmost replacement as the abbreviation c
   }
 });
 
+test("a completed abbreviation is shown on the caret event and cleared when typing continues", (t) => {
+  const item = { show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} };
+  let text = "ф";
+  const document = { uri: { scheme: "untitled" }, lineAt: () => ({ text }), lineCount: 1, version: 1 };
+  const editor = { document };
+  function type(word) {
+    text = word;
+    document.version++;
+    editor.selection = { active: { line: 0, character: word.length }, isEmpty: true };
+    editor.selections = [editor.selection];
+  }
+  type("ф");
+  const modulePath = require.resolve("../vscode-extension/typemate-vscode/lib/hotstring-hint-ui");
+  const cached = require.cache[modulePath];
+  delete require.cache[modulePath];
+  t.after(() => { require.cache[modulePath] = cached; });
+  const ui = withMockVscode(() => require(modulePath), { window: {
+    activeTextEditor: editor,
+    state: { focused: true },
+    createStatusBarItem: () => item,
+  } });
+  try {
+    ui.configureHotstringHintUi({ readEnabledHotstringSuggestions: () => new Map([
+      ["фл", { abbr: "фл", replacement: "Flash", options: "" }],
+    ]) });
+    ui.registerHotstringHintStatusBar({ subscriptions: [] });
+    assert.equal(item.visible, false);
+    type("фл");
+    ui.updateHotstringHintUi();
+    assert.equal(item.visible, true);
+    assert.match(item.text, /Flash/u);
+    type("фла");
+    ui.updateHotstringHintUi();
+    assert.equal(item.visible, false);
+  } finally {
+    ui.disposeHotstringHintUi();
+  }
+});
+
 test("hotstring hints show arrow only when typed prefix is a complete abbreviation", () => {
   const suggestions = new Map([
     ["бе", { categoryId: "beer", options: "", abbr: "бе", replacement: "Burn" }],

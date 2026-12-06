@@ -334,7 +334,7 @@ class DashboardPanels {
 
             html .= DashboardPanels.VSCodeSettingsGroupOpen("Проверка текста", false)
             for _, id in ["problemStatusBarEnabled", "repeatedWordHighlightEnabled", "russianSpellingEnabled", "sageCorrectionEnabled",
-                "paragraphPunctuationCheckEnabled"] {
+                "paragraphPunctuationCheckEnabled", "transcriptAutocorrectRulesEnabled"] {
                 setting := VSCodeExtensionSettings.BooleanSetting(id)
                 if IsObject(setting)
                     html .= DashboardPanels.VSCodeSettingToggleRow(setting)

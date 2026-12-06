@@ -76,6 +76,17 @@
     static ArchiveWorkingTranscript(job) {
         directory := this.WorkingTranscriptDirectory(job.id)
         textPath := AppUtil.CompanionTextPath(job.mediaPath, directory)
+        duration := this.JobMediaDuration(job.id)
+        if (duration <= 0)
+            duration := TranscriptMediaDuration.Read(job.mediaPath)
+        if (duration > 0) {
+            sibling := AppUtil.CompanionTextPath(job.sourcePath)
+            for path in [textPath, sibling] {
+                attributes := FileExist(path)
+                if (attributes != "" && !InStr(attributes, "D"))
+                    TranscriptMediaDuration.Remember(path, duration, job.sourcePath)
+            }
+        }
         attributes := textPath = "" ? "" : FileExist(textPath)
         if (attributes = "" || InStr(attributes, "D") || FileGetSize(textPath) = 0)
             return

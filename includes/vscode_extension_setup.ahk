@@ -992,6 +992,13 @@ class VSCodeExtensionSettings {
                 default: true
             },
             {
+                id: "transcriptAutocorrectRulesEnabled",
+                key: "typemate.transcriptAutocorrectRulesEnabled",
+                title: "Подсказки по правилам расшифровок",
+                description: "Предлагать в редакторе исправления по общим правилам подготовки расшифровок.",
+                default: false
+            },
+            {
                 id: "sageCorrectionEnabled",
                 key: "typemate.sageCorrectionEnabled",
                 title: "Проверка Sage",

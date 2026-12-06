@@ -2,6 +2,8 @@ const { test } = require("node:test");
 const { api, assert, config, textDocument } = require("./helpers");
 const { loadRussianSpellingDictionary } = require("../vscode-extension/typemate-vscode/lib/russian-spelling-dictionary");
 const { RUSSIAN_SPELLING_SOURCE, russianSpellingSuggestions, createRememberedSpellingPlan } = require("../vscode-extension/typemate-vscode/lib/russian-spelling-problems");
+const { RUSSIAN_CASE_GOVERNMENT_SOURCE } = require("../vscode-extension/typemate-vscode/lib/russian-case-government");
+const { RUSSIAN_AGREEMENT_SOURCE } = require("../vscode-extension/typemate-vscode/lib/russian-agreement");
 const { isSpellingReplacementPair, readSpellingReplacements, saveSpellingReplacement, disposeSpellingReplacements } = require("../vscode-extension/typemate-vscode/lib/spelling-replacements");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -89,6 +91,99 @@ test("an adjacent-letter swap can be preferred, while an ambiguous spelling need
   assert.equal(ambiguous[0].replacement, "корова");
   assert.ok(ambiguous.length > 1 && ambiguous.every((fix) => !fix.isPreferred));
   assert.deepEqual(russianSpellingSuggestions("эат")[0], { replacement: "эта", isPreferred: false });
+});
+
+test("inflected forms are recognized and stem corrections preserve the typed ending", async () => {
+  const document = { ...textDocument([
+    "Армрестлеры встретились с таргетологами рядом с фудтраками.",
+    "Мы беседовали с армреслерами и таргитологами.",
+    "Армреслеры пришли вовремя.",
+  ]), languageId: "plaintext", version: 1 };
+  spellingProblems(document);
+  await loadRussianSpellingDictionary();
+  const typos = spellingProblems(document);
+  assert.deepEqual(typos.map(({ fragment }) => fragment), ["армреслерами", "таргитологами", "Армреслеры"]);
+  assert.deepEqual(typos.map(({ fragment }) => russianSpellingSuggestions(fragment)[0].replacement),
+    ["армрестлерами", "таргетологами", "Армрестлеры"]);
+});
+
+test("local preposition review proposes a unique case form while preserving number and context", async () => {
+  const lines = [
+    "Респондент: Купила именно из-за рекламу.",
+    "Остались дома из‑за сильную непогоду.",
+    "Действовали согласно приказа и подошли к организаторов.",
+    "Машина остановилась перед сотрудника.",
+    "Купила из-за яркой рекламы. Спорили из-за многих слов.",
+    "Вышли за ворота и остановились за углом.",
+    "Благодаря маму за помощь, он засмеялся.",
+    "Хочу слово «из-за», рекламу уберите.",
+    "Ссылка https://example.test/из-за рекламу.",
+    "Редактор ушёл из-за Новый канал.",
+    "Мы готовимся к изменения.",
+  ];
+  const document = { ...textDocument(lines), languageId: "plaintext", version: 1 };
+  const caseProblems = (settings = spellcheck) => api.getDocumentProblems(document, settings)
+    .filter((problem) => problem.source === RUSSIAN_CASE_GOVERNMENT_SOURCE);
+  caseProblems();
+  await loadRussianSpellingDictionary();
+  const corrections = caseProblems();
+  assert.deepEqual(corrections.map(({ start, fragment, replacement }) => [start.line, fragment, replacement]), [
+    [0, "рекламу", "рекламы"],
+    [1, "сильную", "сильной"],
+    [1, "непогоду", "непогоды"],
+    [2, "приказа", "приказу"],
+    [2, "организаторов", "организаторам"],
+    [3, "сотрудника", "сотрудником"],
+  ]);
+  for (const { start, end, fragment, correctionCategory } of corrections) {
+    assert.equal(lines[start.line].slice(start.character, end.character), fragment);
+    assert.equal(correctionCategory, "agreement");
+  }
+  lines[0] = lines[0].replace("рекламу", "рекламы");
+  document.version += 1;
+  assert.equal(caseProblems().some(({ start }) => start.line === 0), false);
+  assert.deepEqual(caseProblems(config({ russianSpellingEnabled: false, sageCorrectionEnabled: false })), []);
+});
+
+test("local agreement review uses unique dictionary forms for adjectives and personal pronouns", async () => {
+  const lines = [
+    "Модератор: Новый реклама вышла.",
+    "Они пришёл на встречу, а она работали дома.",
+    "Новая друзья приехали, и они смотрит интервью.",
+    "Купили новый рекламу и написали новый письмо.",
+    "Они пришли вовремя, а она пришла позже.",
+    "Я пришла, а ты пришёл.",
+    "Ты пришли мне эти документы.",
+    "Я пришли вчера.",
+    "Спортсмен, полный сил, победил.",
+    "Товар новый рекламы не требует.",
+    "Название «Новый реклама» прозвучало в записи.",
+    "Он повторил «они пришёл».",
+    "Они, пришёл только один человек.",
+    "Новую рекламу выпустили из-за сильную непогоду.",
+    "Ссылка https://example.test/они пришёл.",
+  ];
+  const document = { ...textDocument(lines), languageId: "plaintext", version: 1 };
+  const agreement = () => api.getDocumentProblems(document, spellcheck)
+    .filter((problem) => problem.source === RUSSIAN_AGREEMENT_SOURCE);
+  agreement();
+  await loadRussianSpellingDictionary();
+  const corrections = agreement();
+  assert.deepEqual(corrections.map(({ start, fragment, replacement }) => [start.line, fragment, replacement]), [
+    [0, "Новый", "Новая"],
+    [1, "пришёл", "пришли"],
+    [1, "работали", "работала"],
+    [2, "Новая", "Новые"],
+    [2, "смотрит", "смотрят"],
+    [3, "новый", "новую"],
+    [3, "новый", "новое"],
+  ]);
+  for (const { start, end, fragment } of corrections) {
+    assert.equal(lines[start.line].slice(start.character, end.character), fragment);
+  }
+  lines[0] = lines[0].replace("Новый", "Новая");
+  document.version += 1;
+  assert.equal(agreement().some(({ start }) => start.line === 0), false);
 });
 
 test("corpus boundaries and attested verb forms suggest only the missing space", async () => {

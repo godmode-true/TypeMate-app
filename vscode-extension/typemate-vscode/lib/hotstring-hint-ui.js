@@ -25,7 +25,6 @@ const { participantSuggestionNames } = require("./subtitle-autocomplete");
 const { isRestoredWordAtBoundary } = require("./typing-corrections");
 const { showCenteredHotstringPreview } = require("./editor-status-bar");
 
-const HOTSTRING_HINT_UPDATE_DEBOUNCE_MS = 40;
 const HOTSTRING_HINT_BADGE_PRIMARY_COLOR = "#f2c94c";
 const HOTSTRING_HINT_BADGE_SECONDARY_COLOR = "#9aa4b2";
 // Keep these exports for tests/callers, but render as true ghost text: no box, no
@@ -51,10 +50,8 @@ const HOTSTRING_HINT_BADGE_LEAD_MARGIN = "0 0 0 0.4ch";
 const HOTSTRING_HINT_TIGHT_DISPLAY_BUDGET_CHARS = 8;
 const HOTSTRING_HINT_STATUS_BAR_PRIORITY = Number.MIN_SAFE_INTEGER;
 const HOTSTRING_HINT_STATUS_BAR_REPLACEMENT_MAX_LENGTH = 36;
-const HOTSTRING_PREVIEW_IDLE_MS = 320;
 
 let uiConfig = {
-  clearScheduledTimer: (timer) => timer,
   documentDecorationCacheKey: () => "",
   shouldHideTypeMateAuxiliaryStatus: () => false,
   readEnabledHotstringSuggestions: () => null,
@@ -64,7 +61,7 @@ let uiConfig = {
 let typeMateHotstringHintBadgePartDecorationTypes = [];
 let typeMateHotstringHintStatusBar = null;
 let typeMateHotstringHintDecorationSignature = "";
-let pendingHotstringHintUpdateTimer = null;
+let pendingHotstringHintUpdate = false;
 let hotstringPreview = null;
 
 function configureHotstringHintUi(config = {}) {
@@ -75,11 +72,11 @@ function scheduleHotstringHintUpdate() {
   if (hotstringPreview && !isCurrentHotstringPreview(hotstringPreview)) {
     clearHotstringStatusHint();
   }
-  pendingHotstringHintUpdateTimer = uiConfig.clearScheduledTimer(pendingHotstringHintUpdateTimer);
-  pendingHotstringHintUpdateTimer = setTimeout(() => {
-    pendingHotstringHintUpdateTimer = null;
-    updateHotstringHintUi();
-  }, HOTSTRING_HINT_UPDATE_DEBOUNCE_MS);
+  if (pendingHotstringHintUpdate) return;
+  pendingHotstringHintUpdate = true;
+  queueMicrotask(() => {
+    if (pendingHotstringHintUpdate) updateHotstringHintUi();
+  });
 }
 
 function registerHotstringHintStatusBar(context) {
@@ -98,6 +95,7 @@ function registerHotstringHintStatusBar(context) {
 }
 
 function updateHotstringHintUi() {
+  pendingHotstringHintUpdate = false;
   if (uiConfig.shouldHideTypeMateAuxiliaryStatus()) {
     clearHotstringHintDecoration();
     clearHotstringStatusHint();
@@ -108,7 +106,7 @@ function updateHotstringHintUi() {
   const statusBarEnabled = config.get("hotstringHintStatusBarEnabled", true);
   const editor = editorBadgeEnabled || statusBarEnabled ? vscode.window.activeTextEditor : null;
   const hint = editor ? createHotstringHintForEditor(editor, uiConfig.readEnabledHotstringSuggestions()) : null;
-  scheduleHotstringStatusHint(editor, hint, config);
+  showHotstringStatusHint(editor, hint, config);
   if (!editorBadgeEnabled) {
     clearHotstringHintDecoration();
     return;
@@ -125,13 +123,12 @@ function isCurrentHotstringPreview(preview) {
 }
 
 function clearHotstringStatusHint() {
-  clearTimeout(hotstringPreview?.timer);
   hotstringPreview?.native?.dispose();
   hotstringPreview = null;
   updateHotstringHintStatusBar(null);
 }
 
-function scheduleHotstringStatusHint(editor, hint, config) {
+function showHotstringStatusHint(editor, hint, config) {
   const match = hotstringHintMatches(hint)[0];
   const replacement = formatHotstringHintStatusBarText(hint);
   if (!typeMateHotstringHintStatusBar || !editor || !vscode.window.state?.focused || !match?.exact || !replacement ||
@@ -145,21 +142,14 @@ function scheduleHotstringStatusHint(editor, hint, config) {
   clearHotstringStatusHint();
   const { line, character } = editor.selection.active;
   const preview = hotstringPreview = { editor, line, character, version: editor.document.version, original, replacement };
-  preview.timer = setTimeout(() => {
-    if (hotstringPreview !== preview || !isCurrentHotstringPreview(preview)) return;
-    preview.native = showCenteredHotstringPreview(editor.document, {
-      originalText: `${truncateStatusBarText(original, 28)} →`,
-      correctedText: replacement,
-    });
-    function showInStatusBar() {
-      if (hotstringPreview === preview && isCurrentHotstringPreview(preview)) updateHotstringHintStatusBar(hint, config);
-    }
-    if (preview.native) {
-      void preview.native.shown.then((shown) => { if (!shown) showInStatusBar(); });
-    } else {
-      showInStatusBar();
-    }
-  }, HOTSTRING_PREVIEW_IDLE_MS);
+  updateHotstringHintStatusBar(hint, config);
+  preview.native = showCenteredHotstringPreview(editor.document, {
+    originalText: `${truncateStatusBarText(original, 28)} →`,
+    correctedText: replacement,
+  });
+  void preview.native?.shown.then((shown) => {
+    if (shown && hotstringPreview === preview && isCurrentHotstringPreview(preview)) updateHotstringHintStatusBar(null);
+  });
 }
 
 function updateHotstringHintStatusBar(hint, config = vscode.workspace.getConfiguration("typemate")) {
@@ -390,7 +380,7 @@ function createHotstringHintForEditorPosition(editor, position, suggestions) {
 }
 
 function disposeHotstringHintUi() {
-  pendingHotstringHintUpdateTimer = uiConfig.clearScheduledTimer(pendingHotstringHintUpdateTimer);
+  pendingHotstringHintUpdate = false;
   clearHotstringStatusHint();
   clearHotstringHintDecoration();
   typeMateHotstringHintStatusBar?.dispose();
@@ -398,7 +388,6 @@ function disposeHotstringHintUi() {
 }
 
 module.exports = {
-  HOTSTRING_HINT_UPDATE_DEBOUNCE_MS,
   HOTSTRING_HINT_BADGE_PRIMARY_COLOR,
   HOTSTRING_HINT_BADGE_SECONDARY_COLOR,
   HOTSTRING_HINT_BADGE_FRAME_BACKGROUND,

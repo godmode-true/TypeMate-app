@@ -1,4 +1,5 @@
 const { registerTranscriptViewState, flushTranscriptViewState } = require("./transcript-view-state");
+const { registerWordExport } = require("./word-export");
 
 let extensionContext = null;
 let deps = {};
@@ -270,6 +271,7 @@ function activate(context) {
   d.registerTypeMateStatusBar(context);
   d.registerTranscriptRewards(context);
   d.registerHotstringHintStatusBar(context);
+  registerWordExport(context);
   d.registerTypeMateInlineCompletionProvider(context);
   d.registerVlcTimecodeLinkProvider(context);
   d.registerVlcSelectionSeekStatusBar(context);

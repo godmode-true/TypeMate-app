@@ -4,7 +4,7 @@ const { PROBLEM_KIND_TEXT_CORRECTION, documentLineText, documentProblemDocumentI
 const { extractSpeakerSpeech } = require("./sage-correction-filters");
 const { getTypeMateDataDir } = require("./typemate-paths");
 
-let rulesCache = { path: "", mtimeMs: -1, rules: [] };
+let rulesCache = { path: "", revision: "", rules: [] };
 
 function normalizeYo(value) {
   return String(value || "").toLowerCase().replace(/ё/gu, "е");
@@ -90,11 +90,15 @@ function parseRuleLine(rawLine) {
   }
   const splitIndex = line.indexOf(delimiter);
   const sourceRaw = line.slice(0, splitIndex).trim();
-  const replacement = normalizeAutocorrectReplacement(line.slice(splitIndex + delimiter.length).trim());
-  if (!sourceRaw || !replacement) {
+  const body = line.slice(splitIndex + delimiter.length);
+  const options = /\t\[([a-z,]*)\](?:\ttopics=([^\t]*))?$/iu.exec(body);
+  const flags = options?.[1] ? options[1].toLowerCase().split(",") : [];
+  const replacementText = body.slice(0, options?.index ?? body.length).trim();
+  if (!sourceRaw || options?.[2]?.trim() || (!replacementText && !options)) {
     return null;
   }
-  const regex = sourceRaw.includes("(") || sourceRaw.includes("\\");
+  const regex = options ? flags.includes("r") : /[()\\]/u.test(sourceRaw);
+  const matchCase = flags.includes("c");
   const source = regex
     ? sourceRaw
     : normalizeAutocorrectLetterCase(
@@ -102,9 +106,12 @@ function parseRuleLine(rawLine) {
       );
   return {
     source,
-    replacement,
-    wholeWord: !source.includes("(") && !source.includes("\\"),
+    replacement: flags.includes("t") ? replacementText : normalizeAutocorrectReplacement(replacementText),
+    wholeWord: flags.length ? flags.includes("w") : !regex,
     regex,
+    matchCase,
+    preserveCase: flags.length ? flags.includes("p") && !flags.includes("n") : true,
+    needle: !regex && !/\s/u.test(source) ? normalizeYo(source) : "",
   };
 }
 
@@ -112,13 +119,19 @@ function readTranscriptAutocorrectRules(env = process.env, homeDir = require("os
   const filePath = path.join(getTypeMateDataDir(env, homeDir), "transcript_autocorrect_rules.txt");
   try {
     const stat = fs.statSync(filePath);
-    if (rulesCache.path === filePath && rulesCache.mtimeMs === stat.mtimeMs) {
+    const revision = `${stat.mtimeMs}:${stat.size}`;
+    if (rulesCache.path === filePath && rulesCache.revision === revision) {
       return rulesCache.rules;
     }
     const content = fs.readFileSync(filePath, "utf8");
     const parsed = [];
     const seen = new Set();
+    let topicScoped = false;
     for (const rawLine of content.split(/\r?\n/u)) {
+      const line = rawLine.trim();
+      if (line.startsWith(";#group ")) topicScoped = /\s+topics=\S/u.test(line);
+      if (line === ";#endgroup") topicScoped = false;
+      if (topicScoped) continue;
       const rule = parseRuleLine(rawLine);
       if (!rule) {
         continue;
@@ -130,65 +143,45 @@ function readTranscriptAutocorrectRules(env = process.env, homeDir = require("os
       seen.add(key);
       parsed.push(rule);
     }
-    rulesCache = { path: filePath, mtimeMs: stat.mtimeMs, rules: parsed };
+    rulesCache = { path: filePath, revision, rules: parsed };
     return parsed;
   } catch {
-    rulesCache = { path: filePath, mtimeMs: -1, rules: [] };
+    rulesCache = { path: filePath, revision: "", rules: [] };
     return [];
   }
 }
 
+function transcriptAutocorrectRulesRevision() {
+  readTranscriptAutocorrectRules();
+  return rulesCache.revision;
+}
+
 function findAutocorrectIssues(text, rules) {
   const source = String(text || "");
+  const normalizedSource = normalizeYo(source);
   const issues = [];
   for (const rule of rules || []) {
-    if (!rule || !rule.source || rule.replacement === undefined) {
+    if (!rule?.source || rule.replacement === undefined || (rule.needle && !normalizedSource.includes(rule.needle))) {
       continue;
     }
-    if (rule.regex) {
-      let pattern;
-      try {
-        pattern = new RegExp(rule.source, "giu");
-      } catch {
-        continue;
-      }
-      let match = pattern.exec(source);
-      while (match) {
-        const fragment = match[0];
-        const replacement = String(rule.replacement).replace(/\$(\d+)/gu, (_, index) => match[Number(index)] || "");
-        if (replacement && replacement !== fragment) {
-          issues.push({
-            start: match.index,
-            end: match.index + fragment.length,
-            fragment,
-            replacement: matchWordCase(fragment, replacement),
-          });
-        }
-        match = pattern.exec(source);
-      }
+    let expression = rule.regex ? rule.source : escapeRegExp(rule.source).replace(/\s+/gu, "\\s+");
+    if (!rule.regex && !rule.matchCase) expression = expression.replace(/[еёЕЁ]/gu, "[её]");
+    if (rule.wholeWord !== false) expression = `(?<![\\p{L}\\p{N}_])(?:${expression})(?![\\p{L}\\p{N}_])`;
+    let pattern;
+    try {
+      pattern = new RegExp(expression, rule.matchCase ? "gu" : "giu");
+    } catch {
       continue;
     }
-
-    const pattern = new RegExp(
-      rule.wholeWord === false
-        ? rule.source
-        : `(?<![А-Яа-яЁёA-Za-z0-9_])(${escapeRegExp(rule.source)})(?![А-Яа-яЁёA-Za-z0-9_])`,
-      "giu",
-    );
-    let match = pattern.exec(source);
-    while (match) {
-      const fragment = match[1] || match[0];
-      const start = match.index + (match[1] ? match[0].indexOf(match[1]) : 0);
-      const replacement = matchWordCase(fragment, rule.replacement);
-      if (normalizeYo(replacement) !== normalizeYo(fragment)) {
-        issues.push({
-          start,
-          end: start + fragment.length,
-          fragment,
-          replacement,
-        });
+    for (const match of source.matchAll(pattern)) {
+      const fragment = match[0];
+      if (!fragment) continue;
+      let replacement = rule.replacement;
+      if (rule.regex) {
+        replacement = replacement.replace(/\$(\$|\d+)/gu, (_, index) => index === "$" ? "$" : match[Number(index)] || "");
       }
-      match = pattern.exec(source);
+      if (rule.preserveCase !== false) replacement = matchWordCase(fragment, replacement);
+      if (replacement !== fragment) issues.push({ start: match.index, end: match.index + fragment.length, fragment, replacement });
     }
   }
   return issues;
@@ -249,6 +242,7 @@ function collectDocumentTranscriptAutocorrectProblems(document, rules = readTran
 
 module.exports = {
   readTranscriptAutocorrectRules,
+  transcriptAutocorrectRulesRevision,
   findAutocorrectIssues,
   collectLineTranscriptAutocorrectProblems,
   collectDocumentTranscriptAutocorrectProblems,

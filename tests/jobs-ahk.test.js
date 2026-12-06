@@ -25,6 +25,76 @@ const { readAppControllerSource, appControllerPartNames } = require("./lib/app-c
 
 const dashboardIncludesDir = path.resolve(__dirname, "../includes");
 
+test("upgrading a ready transcription merges defaults and refreshes its SRT while keeping the working TXT", (t) => {
+  const ahk = path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-prepared-subtitle-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const script = path.join(directory, "update.ahk");
+  fs.writeFileSync(path.join(directory, "defaults.txt"), "оффлайн => офлайн\t[i,w,p]\nтоже самое => то же самое\t[i,w,p]\n");
+  fs.writeFileSync(script, String.raw`#Requires AutoHotkey v2
+#Warn VarUnset, Off
+#Include ${path.join(dashboardIncludesDir, "app_util.ahk")}
+${readJobManagerSource()}
+class AppPaths {
+    static UserDataDir() => A_ScriptDir
+    static UserDataFile(name) => A_ScriptDir "\" name
+    static JobsDir() => A_ScriptDir "\jobs"
+    static TranscriptAutocorrectDefaultsPath() => A_ScriptDir "\defaults.txt"
+}
+class Fixture extends JobManager {
+    static published := false
+    static synced := false
+    static processing := false
+    static IsJobRunning(*) => this.processing
+    static IsJobPolishRunning(*) => false
+    static HasPolishCheckpoint(*) => false
+    static PublishState() => this.published := true
+    static SyncSubtitleSidecars(*) => this.synced := true
+}
+Fail(message) {
+    FileAppend(message Chr(10), "*", "UTF-8")
+    ExitApp(1)
+}
+OnError((err, mode) => Fail(err.Message " at line " err.Line))
+FileAppend("оффлайн => очно" Chr(9) "[i,w,p]" Chr(10), Fixture.TranscriptAutocorrectRulesPath(), "UTF-8")
+job := { id: Fixture.MakeJobId("fixture"), mediaBaseName: "fixture", name: "fixture", topic: "" }
+job.dir := Fixture.JobDir(job.id)
+DirCreate(job.dir)
+IniWrite("ready", Fixture.JobInfoPath(job.id), "Job", "status")
+subtitle := job.dir "\fixture.srt"
+workingTxt := job.dir "\fixture.txt"
+FileAppend("ручной текст", workingTxt, "UTF-8")
+initial := "7" Chr(10) "00:00:01,000 --> 00:00:02,000" Chr(10) "Оффлайн тоже самое и чтото ещё." Chr(10)
+FileAppend(initial, subtitle, "UTF-8")
+if !Fixture.RefreshPreparedSubtitle(job) || FileRead(subtitle, "UTF-8") !== initial
+    Fail("An external subtitle was changed.")
+FileAppend("source", Fixture.SonaRawPath(job), "UTF-8")
+Fixture.processing := true
+if Fixture.RefreshPreparedSubtitle(job) || FileRead(subtitle, "UTF-8") !== initial
+    Fail("A running transcription was changed.")
+Fixture.processing := false
+if !Fixture.RefreshPreparedSubtitle(job)
+    Fail("The existing subtitle was not prepared.")
+expected := StrReplace(initial, "Оффлайн тоже самое и чтото", "Очно то же самое и что-то")
+if (FileRead(subtitle, "UTF-8") !== expected || FileRead(workingTxt, "UTF-8") !== "ручной текст")
+    Fail("The update ignored a user override, missed a correction, or changed the TXT.")
+if !Fixture.published || !Fixture.synced || !FileExist(Fixture.VSCodeSubtitleReloadRequestPath())
+    Fail("The updated subtitle was not published to the live editor and player.")
+backups := []
+loop files subtitle ".before-preparation-update.*.bak", "F"
+    backups.Push(A_LoopFileFullPath)
+if (backups.Length != 1 || FileRead(backups[1], "UTF-8") !== initial)
+    Fail("The original subtitle was not backed up.")
+FileAppend("последующая ручная правка", subtitle, "UTF-8")
+if !Fixture.RefreshPreparedSubtitle(job) || !InStr(FileRead(subtitle, "UTF-8"), "последующая ручная правка")
+    Fail("The migration reapplied to a completed job.")
+ExitApp(0)
+`, "utf8");
+  const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { cwd: directory, encoding: "utf8", timeout: 15_000 });
+  assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+});
+
 function readDashboardCore() {
   return ["dashboard.ahk", "dashboard_bridge.ahk", "dashboard_panels.ahk"]
     .map((name) => fs.readFileSync(path.join(dashboardIncludesDir, name), "utf8"))

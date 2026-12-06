@@ -10,7 +10,7 @@ function normalizeFsPath(value) {
 
 function readTypeMateState(statePath = getDefaultStatePath()) {
   try {
-    return JSON.parse(fs.readFileSync(statePath, "utf8"));
+    return JSON.parse(fs.readFileSync(statePath, "utf8").replace(/^\uFEFF/u, ""));
   } catch {
     return null;
   }

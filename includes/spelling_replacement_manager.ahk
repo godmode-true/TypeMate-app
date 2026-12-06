@@ -1,6 +1,22 @@
 class SpellingReplacementManager {
     static Directory() => AppPaths.PersistentUserDataDir() "\spelling-replacements"
 
+    static SeedDefaults() {
+        settingsPath := AppPaths.PersistentUserDataDir() "\settings.ini"
+        if (IniRead(settingsPath, "SpellingReplacements", "initialDefaults", "0") = "1")
+            return
+
+        directory := this.Directory()
+        DirCreate(directory)
+        defaults := Map("дадвайте", "давайте", "когад", "когда", "нарвится", "нравится", "потоум", "потому",
+            "слэнг", "сленг", "тоеж", "тоже", "эут", "эту")
+        for original, replacement in defaults {
+            if !AppUtil.EnsureTextFile(directory "\" original ".txt", replacement "`n")
+                throw Error("Не удалось записать стандартную автозамену «" original "».")
+        }
+        IniWrite("1", settingsPath, "SpellingReplacements", "initialDefaults")
+    }
+
     static Word(value) {
         word := StrLower(Trim(value, " `t`r`n"))
         return StrLen(word) <= 32 && RegExMatch(word, "^[а-яё]{2,32}(?:-[а-яё]{1,32})*$") ? word : ""

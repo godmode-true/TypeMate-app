@@ -24,7 +24,7 @@ class ShellContextMenu {
             return
 
         icon := this.IconPath()
-        for ext in this.TelegramMenuExtensions() {
+        for ext in this.MenuExtensions() {
             keyPath := this.VerbKeyPath(ext, "TypeMate")
             try {
                 RegWrite("TypeMate", "REG_SZ", keyPath, "MUIVerb")
@@ -53,7 +53,7 @@ class ShellContextMenu {
     }
 
     static Remove() {
-        for ext in this.TelegramMenuExtensions() {
+        for ext in this.MenuExtensions() {
             try RegDeleteKey(this.VerbKeyPath(ext, "TypeMate"))
             this.RemoveLegacyVerbs(ext)
         }
@@ -67,6 +67,9 @@ class ShellContextMenu {
     }
 
     static MenuEntries(ext) {
+        if (ext = "txt")
+            return [{ id: "00ExportWord", label: "В Word", argument: "--export-word", single: true }]
+
         entries := []
         isMedia := AppUtil.IsMediaExtension(ext)
         if isMedia {
@@ -220,6 +223,7 @@ class ShellContextMenu {
             if !ThemedDialog.Confirm("Текст уже есть", AppUtil.FileName(textPath), "Открыть текст", "Отмена")
                 return 0
             try {
+                TranscriptMediaDuration.RememberMedia(mediaPath, textPath)
                 VSCodeExtensionSetup.OpenTranscript(textPath)
                 return 0
             } catch as err {
@@ -228,8 +232,10 @@ class ShellContextMenu {
             }
         }
         introduction := interview ? "Вступление интервьюера." : "Вступление модератора."
-        if AppUtil.EnsureTextFile(textPath, introduction "`r`n`r`n")
+        if AppUtil.EnsureTextFile(textPath, introduction "`r`n`r`n") {
+            TranscriptMediaDuration.RememberMedia(mediaPath, textPath)
             return 0
+        }
         MsgBox("Не удалось создать файл.`n`n" textPath, "TypeMate", 0x10)
         return 1
     }
@@ -262,13 +268,15 @@ class ShellContextMenu {
         args := media ? ' -- "%1"' : ' --profile "Transcriber" --locale ru --new-window "%1"'
         capabilities := "Software\TypeMate\FileAssociations\" id
         classes := "HKCU\Software\Classes\" id
+        appIcon := AppUtil.QuoteArg(app.path) ",0"
+        fileIcon := media ? appIcon : RegRead("HKCR\VSCode.txt\DefaultIcon", , A_WinDir "\System32\imageres.dll,-102")
         values := [
             [classes, "", title],
-            [classes "\DefaultIcon", "", AppUtil.QuoteArg(app.path) ",0"],
+            [classes "\DefaultIcon", "", fileIcon],
             [classes "\shell\open\command", "", AppUtil.QuoteArg(app.path) args],
             ["HKCU\" capabilities, "ApplicationName", title],
             ["HKCU\" capabilities, "ApplicationDescription", description],
-            ["HKCU\" capabilities, "ApplicationIcon", AppUtil.QuoteArg(app.path) ",0"]
+            ["HKCU\" capabilities, "ApplicationIcon", appIcon]
         ]
         for ext in (media ? this.MediaExtensions() : ["txt", "md", "srt", "vtt", "log"])
             values.Push(["HKCU\" capabilities "\FileAssociations", "." ext, id])
@@ -308,6 +316,12 @@ class ShellContextMenu {
     static TelegramMenuExtensions() {
         extensions := this.MediaExtensions()
         extensions.Push(AppUtil.TelegramExtraExtensions()*)
+        return extensions
+    }
+
+    static MenuExtensions() {
+        extensions := this.TelegramMenuExtensions()
+        extensions.Push("txt")
         return extensions
     }
 }

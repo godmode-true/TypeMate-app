@@ -580,11 +580,13 @@
             "так сказать",
             "как бы",
             "короче",
-            "типа",
+            this.TranscriptFillerEntry("типа", { word: false }),
             "прям",
             "м-м",
             "эм",
             "э",
+            "ага",
+            "угу",
             "ну"
         ]
     }
@@ -817,11 +819,39 @@
         if !FileExist(path) {
             this.WriteTranscriptFillerPhrases(this.DefaultTranscriptFillerPhrases())
             this.MarkTranscriptFillerMigration("safe_fillers_20260729")
+            this.MarkTranscriptFillerMigration("starter_fillers_v1")
             return path
         }
 
         this.EnsureTranscriptFillerUnsafePhraseMigration("safe_fillers_20260729")
+        this.UpdateDefaultTranscriptFillers()
         return path
+    }
+
+    static UpdateDefaultTranscriptFillers() {
+        migrationId := "starter_fillers_v1"
+        if (IniRead(this.SettingsPath(), this.settingsSection, "transcriptFillerMigration." migrationId, "0") = "1")
+            return
+
+        defaults := this.DefaultTranscriptFillerPhrases()
+        previousDefaults := Map()
+        for value in defaults {
+            entry := this.TranscriptFillerEntry(value)
+            if (entry.phrase != "ага" && entry.phrase != "угу")
+                previousDefaults[this.TranscriptFillerPhraseKey(entry.phrase)] := true
+        }
+        current := this.TranscriptFillerPhrases(false)
+        if (current.Length = previousDefaults.Count) {
+            flags := this.TranscriptFillerFlags(this.TranscriptFillerEntry("типа"))
+            for entry in current {
+                if !previousDefaults.Has(this.TranscriptFillerPhraseKey(entry.phrase)) || this.TranscriptFillerFlags(entry) != flags {
+                    this.MarkTranscriptFillerMigration(migrationId)
+                    return
+                }
+            }
+            this.WriteTranscriptFillerPhrases(defaults)
+        }
+        this.MarkTranscriptFillerMigration(migrationId)
     }
 
     static EnsureTranscriptFillerUnsafePhraseMigration(migrationId) {
@@ -1212,13 +1242,58 @@
         return this.ApplyTranscriptAutocorrectRules(text, this.TranscriptAutocorrectRules())
     }
 
-    static ApplyTranscriptAutocorrectRules(text, rules) {
+    static IndexTranscriptAutocorrectRules(rules) {
+        index := { words: Map(), other: [] }
+        for position, rule in rules {
+            if !IsObject(rule)
+                continue
+            key := rule.HasOwnProp("wordKey") ? rule.wordKey : ""
+            if (key = "") {
+                index.other.Push(position)
+                continue
+            }
+            if !index.words.Has(key)
+                index.words[key] := []
+            index.words[key].Push(position)
+        }
+        return index
+    }
+
+    static TranscriptAutocorrectRulePositions(text, index, after := 0) {
+        positions := ""
+        for position in index.other {
+            if (position > after)
+                positions .= position "`n"
+        }
+        if index.words.Count {
+            seen := Map()
+            normalized := StrReplace(StrLower(text), "ё", "е")
+            for word in StrSplit(RegExReplace(normalized, "[^\p{L}\p{N}_]+", "`t"), "`t") {
+                if seen.Has(word) || !index.words.Has(word)
+                    continue
+                seen[word] := true
+                for position in index.words[word] {
+                    if (position > after)
+                        positions .= position "`n"
+                }
+            }
+        }
+        return positions = "" ? [] : StrSplit(Sort(RTrim(positions, "`n"), "N"), "`n")
+    }
+
+    static ApplyTranscriptAutocorrectRules(text, rules, searchIndex := "") {
         text := this.CleanupTranscriptText(text)
         if !IsObject(rules) || rules.Length = 0
             return text
 
+        if !IsObject(searchIndex)
+            searchIndex := this.IndexTranscriptAutocorrectRules(rules)
+        positions := this.TranscriptAutocorrectRulePositions(text, searchIndex)
+        next := 1
         changedAtStart := false
-        for rule in rules {
+        while (next <= positions.Length) {
+            position := Integer(positions[next++])
+            rule := rules[position]
             pattern := this.TranscriptAutocorrectSearchPattern(rule)
             if (pattern = "")
                 continue
@@ -1254,6 +1329,9 @@
             }
             if changed {
                 text := this.CleanupTranscriptText(result SubStr(text, offset))
+                ; A substitution can make a later rule applicable to this cue.
+                positions := this.TranscriptAutocorrectRulePositions(text, searchIndex, position)
+                next := 1
             }
         }
 
@@ -1304,35 +1382,11 @@
 
     static TranscriptAutocorrectRules() {
         this.EnsureTranscriptAutocorrectRulesFile()
-        path := this.TranscriptAutocorrectRulesPath()
         revision := this.TranscriptAutocorrectRulesRevision(false)
         if IsObject(this.transcriptAutocorrectRulesCache) && this.transcriptAutocorrectRulesCacheRevision = revision
             return this.CopyAutocorrectRules(this.transcriptAutocorrectRulesCache)
 
-        entries := this.TranscriptAutocorrectEntries(false)
-        rules := []
-        for entry in entries {
-            pattern := this.TranscriptAutocorrectPatternFromEntry(entry)
-            if (pattern = "")
-                continue
-
-            rule := {
-                source: entry.source,
-                replacement: entry.replacement,
-                pattern: pattern,
-                matchCase: entry.matchCase,
-                wholeWord: entry.wholeWord,
-                regex: entry.regex,
-                preserveCase: entry.preserveCase,
-                topics: this.CopyTranscriptAutocorrectTopics(entry.HasOwnProp("topics") ? entry.topics : [])
-            }
-            validation := this.ValidateTranscriptAutocorrectRule(rule)
-            if !validation.ok
-                continue
-
-            rules.Push(rule)
-        }
-
+        rules := this.TranscriptAutocorrectRulesFromEntries(this.TranscriptAutocorrectEntries(false))
         this.transcriptAutocorrectRulesCache := this.CopyAutocorrectRules(rules)
         this.transcriptAutocorrectRulesCacheRevision := revision
         return this.CopyAutocorrectRules(rules)
@@ -1589,7 +1643,14 @@
         entries := this.CopyAutocorrectEntries(this.DefaultSystemTranscriptAutocorrectEntries())
         entries.Push({ source: "Алма-Ата", replacement: "Алматы" })
         entries.Push({ source: "как раз-таки", replacement: "как раз таки" })
+        for entry in this.BundledTranscriptAutocorrectEntries()
+            entries.Push(entry)
         return this.AttachTranscriptAutocorrectSystemGroups(entries)
+    }
+
+    static BundledTranscriptAutocorrectEntries() {
+        path := AppPaths.TranscriptAutocorrectDefaultsPath()
+        return FileExist(path) ? this.ParseTranscriptAutocorrectEntries(FileRead(path, "UTF-8")) : []
     }
 
     static TranscriptAutocorrectSystemSourceKeys() {
@@ -1646,11 +1707,6 @@
             return this.CopyAutocorrectEntries(entries)
         }
 
-        entries := []
-        seen := Map()
-        currentGroupId := ""
-        currentGroupLemma := ""
-        currentGroupTopics := []
         try content := FileRead(path, "UTF-8")
         catch {
             entries := this.SortTranscriptAutocorrectEntriesForDisplay(this.AssignTranscriptAutocorrectGroups(this.CopyAutocorrectEntries(this.DefaultTranscriptAutocorrectEntries())))
@@ -1658,6 +1714,19 @@
             return this.CopyAutocorrectEntries(entries)
         }
 
+        entries := this.SortTranscriptAutocorrectEntriesForDisplay(
+            this.AttachTranscriptAutocorrectSystemGroups(this.AssignTranscriptAutocorrectGroups(
+                this.ParseTranscriptAutocorrectEntries(content))))
+        this.CacheTranscriptAutocorrectEntries(entries, revision)
+        return this.CopyAutocorrectEntries(entries)
+    }
+
+    static ParseTranscriptAutocorrectEntries(content) {
+        entries := []
+        seen := Map()
+        currentGroupId := ""
+        currentGroupLemma := ""
+        currentGroupTopics := []
         for rawLine in StrSplit(content, "`n", "`r") {
             line := StrReplace(rawLine, Chr(0xFEFF))
             trimmed := Trim(line)
@@ -1703,10 +1772,7 @@
             entries.Push(entry)
         }
 
-        entries := this.SortTranscriptAutocorrectEntriesForDisplay(
-            this.AttachTranscriptAutocorrectSystemGroups(this.AssignTranscriptAutocorrectGroups(entries)))
-        this.CacheTranscriptAutocorrectEntries(entries, revision)
-        return this.CopyAutocorrectEntries(entries)
+        return entries
     }
 
     static CacheTranscriptAutocorrectEntries(entries, revision := "") {
@@ -2076,6 +2142,8 @@
                 wholeWord: entry.wholeWord,
                 regex: entry.regex,
                 preserveCase: entry.preserveCase,
+                wordKey: entry.wholeWord && !entry.regex && RegExMatch(entry.source, "^[\p{L}\p{N}_]+$")
+                    ? this.TranscriptAutocorrectSourceKey(entry.source) : "",
                 topics: this.CopyTranscriptAutocorrectTopics(entry.HasOwnProp("topics") ? entry.topics : [])
             }
             validation := this.ValidateTranscriptAutocorrectRule(rule)
@@ -3556,8 +3624,12 @@
     static EnsureTranscriptAutocorrectRulesFile() {
         DirCreate(AppPaths.UserDataDir())
         path := this.TranscriptAutocorrectRulesPath()
+        bundledMigrationId := "starter_rules_v1"
         if !FileExist(path) {
-            this.WriteTranscriptAutocorrectEntries(this.DefaultTranscriptAutocorrectEntries())
+            defaults := this.DefaultTranscriptAutocorrectEntries()
+            this.WriteTranscriptAutocorrectEntries(defaults)
+            if FileExist(AppPaths.TranscriptAutocorrectDefaultsPath())
+                this.MarkTranscriptAutocorrectMigration(bundledMigrationId)
             this.MarkTranscriptAutocorrectMigration("official_toponyms_20260603")
             this.MarkTranscriptAutocorrectMigration("conditional_double_by_20260804")
             this.MarkTranscriptAutocorrectMigration("literal_hygiene_20260729")
@@ -3593,7 +3665,35 @@
         this.EnsureTranscriptAutocorrectForeignFormGroupsMigration("foreign_form_groups_20260804")
         this.EnsureTranscriptAutocorrectReplacementClustersMigration("replacement_clusters_20260805")
         this.EnsureTranscriptAutocorrectSystemLemmaMigration("system_lemma_useful_20260805")
+        this.MergeBundledTranscriptAutocorrectEntries(path, bundledMigrationId)
         return path
+    }
+
+    static MergeBundledTranscriptAutocorrectEntries(path, migrationId) {
+        if (IniRead(this.SettingsPath(), this.settingsSection, "transcriptAutocorrectMigration." migrationId, "0") = "1")
+            return
+
+        bundled := this.BundledTranscriptAutocorrectEntries()
+        if !bundled.Length
+            return
+
+        current := this.ParseTranscriptAutocorrectEntries(FileRead(path, "UTF-8"))
+        sourceKeys := Map()
+        for entry in current {
+            if !entry.regex
+                sourceKeys[this.TranscriptAutocorrectSourceKey(entry.source)] := true
+        }
+        previousCount := current.Length
+        for entry in bundled {
+            key := this.TranscriptAutocorrectSourceKey(entry.source)
+            if sourceKeys.Has(key)
+                continue
+            sourceKeys[key] := true
+            current.Push(entry)
+        }
+        if (current.Length > previousCount)
+            this.WriteTranscriptAutocorrectEntries(current)
+        this.MarkTranscriptAutocorrectMigration(migrationId)
     }
 
     static EnsureTranscriptAutocorrectReplacementClustersMigration(migrationId) {
@@ -3937,6 +4037,7 @@
                         wholeWord: options.wholeWord,
                         regex: options.regex,
                         preserveCase: options.preserveCase,
+                        wordKey: rule.HasOwnProp("wordKey") ? rule.wordKey : "",
                         topics: this.CopyTranscriptAutocorrectTopics(rule.HasOwnProp("topics") ? rule.topics : [])
                     })
                 }
@@ -4767,11 +4868,13 @@
         for group in this.RussianHyphenatedWordGroups() {
             affix := group.affix
             escapedAffix := this.RegexEscape(affix)
-            for form in group.forms {
-                escapedForm := this.RegexEscape(form)
-                pattern := "i)(^|[^" boundaryChars "])(" escapedForm ")[\s\-‐‑‒–—]*" escapedAffix "(?=$|[^" boundaryChars "])"
-                cache.Push({ pattern: pattern, replacement: "$1$2-" affix })
-            }
+            ; A separated «то» can be a pronoun, as in «Потому что то письмо потерялось».
+            separator := affix = "то" ? "(?:[ \t]*[-‐‑‒–][ \t]*)?" : "[\s\-‐‑‒–—]*"
+            forms := []
+            for form in group.forms
+                forms.Push(this.RegexEscape(form))
+            pattern := "i)(^|[^" boundaryChars "])(" this.JoinText(forms, "|") ")" separator escapedAffix "(?=$|[^" boundaryChars "])"
+            cache.Push({ pattern: pattern, replacement: "$1$2-" affix })
         }
         return cache
     }

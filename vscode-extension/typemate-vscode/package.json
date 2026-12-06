@@ -2,7 +2,7 @@
   "name": "typemate-vscode",
   "displayName": "TypeMate",
   "description": "Инструменты TypeMate для расшифровки и проверки текста в VS Code.",
-  "version": "0.3.105",
+  "version": "0.3.108",
   "publisher": "typemate",
   "icon": "icon.png",
   "engines": {
@@ -48,6 +48,10 @@
       }
     },
     "commands": [
+      {
+        "command": "typemate.exportWord",
+        "title": "TypeMate: В Word"
+      },
       {
         "command": "typemate.exportFinishedTranscript",
         "title": "TypeMate: Сохранить копию TXT для сдачи…"
@@ -456,7 +460,12 @@
         "typemate.russianSpellingEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Подчёркивать русские опечатки и ошибки падежа после предлогов при локальной проверке TypeMate. Правый Shift исправляет ближайшую опечатку слева или открывает варианты."
+          "description": "Подчёркивать русские опечатки и явные ошибки в падеже и согласовании слов при локальной проверке TypeMate. Правый Shift исправляет ближайшую опечатку слева или открывает варианты."
+        },
+        "typemate.transcriptAutocorrectRulesEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Предлагать в редакторе исправления по общим правилам подготовки расшифровок."
         },
         "typemate.sageCorrectionEnabled": {
           "type": "boolean",

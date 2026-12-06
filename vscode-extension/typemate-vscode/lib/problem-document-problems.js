@@ -16,7 +16,7 @@ const { getNavigationConfig, getProblemNavigationState, clearProblemNavigationKe
 const { comparePositions } = require("./problem-shared");
 const { readHiddenProblemSignatures, problemReviewSignature } = require("./problem-review-state");
 const { getSageCorrectionProblems, getSageProblemsRevision } = require("./sage-correction-problems");
-const { collectDocumentTranscriptAutocorrectProblems } = require("./transcript-autocorrect-problems");
+const { collectDocumentTranscriptAutocorrectProblems, transcriptAutocorrectRulesRevision } = require("./transcript-autocorrect-problems");
 const { attachSuggestionsToProblems } = require("./problem-fix-utils");
 const { russianSpellingRevision, collectRussianSpellingProblems } = require("./russian-spelling-problems");
 
@@ -96,6 +96,7 @@ function documentProblemsCacheKey(document, config, spellingRevision) {
     document.version,
     documentProblemsConfigToken(config),
     getSageProblemsRevision(document, config),
+    config?.get("transcriptAutocorrectRulesEnabled", false) ? transcriptAutocorrectRulesRevision() : "",
     spellingRevision,
   ].join("::");
 }

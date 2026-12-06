@@ -37,6 +37,8 @@ static const GUID CLSID_TypeMateCleanVideoCommand =
     { 0x29bdaab8, 0x8772, 0x4046, { 0x99, 0x4f, 0x08, 0x32, 0xe2, 0xeb, 0x91, 0x32 } };
 static const GUID CLSID_TypeMateCompressVlcCommand =
     { 0x814cea43, 0xbb98, 0x4efa, { 0xb5, 0x01, 0x49, 0xe6, 0x40, 0xed, 0x8f, 0x4d } };
+static const GUID CLSID_TypeMateExportWordCommand =
+    { 0x6ffa7bdf, 0xe230, 0x4e19, { 0xb0, 0x1d, 0x84, 0xfc, 0x03, 0x2b, 0x52, 0xd8 } };
 static const WCHAR* const kAudioExts[] = {
     L".aac", L".aif", L".aiff", L".flac", L".m4a", L".mp3", L".oga", L".ogg", L".opus", L".wav", L".wma", NULL
 };
@@ -53,7 +55,8 @@ typedef enum MediaKind {
     VIDEO = 2,
     MEDIA = AUDIO | VIDEO,
     TELEGRAM_MEDIA = 4,
-    EXTENDED_MEDIA = MEDIA | TELEGRAM_MEDIA
+    EXTENDED_MEDIA = MEDIA | TELEGRAM_MEDIA,
+    TEXT_FILE = 8
 } MediaKind;
 
 typedef struct CommandDefinition {
@@ -66,7 +69,7 @@ typedef struct CommandDefinition {
     const char* introduction;
 } CommandDefinition;
 
-static const CommandDefinition kMenu = { &CLSID_TypeMateMenu, L"TypeMate", NULL, EXTENDED_MEDIA, FALSE, NULL, NULL };
+static const CommandDefinition kMenu = { &CLSID_TypeMateMenu, L"TypeMate", NULL, EXTENDED_MEDIA | TEXT_FILE, FALSE, NULL, NULL };
 static const CommandDefinition kCommands[] = {
     { &CLSID_TypeMateCreateTextCommand, L"Создать одноимённый TXT (ФГ)", L"--create-text", MEDIA, FALSE,
         L"Создаёт рядом с записью фокус-группы TXT со вступлением модератора.", u8"Вступление модератора.\r\n\r\n" },
@@ -80,7 +83,9 @@ static const CommandDefinition kCommands[] = {
         L"Создаёт видео для VLC. Субтитры с тем же именем копируются к новому файлу.", NULL },
     { &CLSID_TypeMateCleanAudioCommand, L"Убрать шум из аудио", L"--media-tool cleanAudio", AUDIO, TRUE, NULL, NULL },
     { &CLSID_TypeMateCleanVideoCommand, L"Убрать шум из видео", L"--media-tool cleanVideo", VIDEO, TRUE, NULL, NULL },
-    { &CLSID_TypeMateCompressVlcCommand, L"Облегчить видео для VLC", L"--media-tool compressVlc", VIDEO, TRUE, NULL, NULL }
+    { &CLSID_TypeMateCompressVlcCommand, L"Облегчить видео для VLC", L"--media-tool compressVlc", VIDEO, TRUE, NULL, NULL },
+    { &CLSID_TypeMateExportWordCommand, L"В Word", L"--export-word", TEXT_FILE, TRUE,
+        L"Сохраняет расшифровку в Word на рабочем столе и копирует СБП.", NULL }
 };
 
 typedef struct SingleSelection {
@@ -169,6 +174,8 @@ static MediaKind MediaKindForPath(const WCHAR* path)
         return AUDIO;
     if (HasExtension(ext, kVideoExts))
         return VIDEO;
+    if (_wcsicmp(ext, L".txt") == 0)
+        return TEXT_FILE;
     return HasExtension(ext, kTelegramExtraExts) ? TELEGRAM_MEDIA : NO_MEDIA;
 }
 
@@ -222,8 +229,10 @@ static BOOL SelectionMatchesCommand(IShellItemArray* items, DWORD count, const C
         path = GetCommandItemPath(item, definition);
         item->lpVtbl->Release(item);
         if (path) {
+            BOOL eligible = definition != &kMenu || count == 1 || MediaKindForPath(path) != TEXT_FILE;
             CoTaskMemFree(path);
-            return TRUE;
+            if (eligible)
+                return TRUE;
         }
     }
     return FALSE;
@@ -299,17 +308,16 @@ static void LaunchTypeMateForItems(IShellItemArray* items, const CommandDefiniti
         item->lpVtbl->Release(item);
         if (!path)
             continue;
-        if (definition->introduction && CreateCompanionText(path, definition->introduction)) {
-            CoTaskMemFree(path);
-            continue;
-        }
+        BOOL createdText = definition->introduction && CreateCompanionText(path, definition->introduction);
         if (!*exe && !GetTypeMateExePath(exe, ARRAYSIZE(exe))) {
             exe[0] = 0;
             CoTaskMemFree(path);
             continue;
         }
         const WCHAR* argument = definition->argument;
-        if (count == 1 && definition->introduction) {
+        if (createdText) {
+            argument = L"--remember-transcript-duration";
+        } else if (count == 1 && definition->introduction) {
             argument = definition->clsid == &CLSID_TypeMateCreateTextCommand ? L"--open-or-create-text" : L"--open-or-create-text-interview";
         }
         hr = StringCchPrintfW(cmd, ARRAYSIZE(cmd), L"\"%s\" %s \"%s\"", exe, argument, path);

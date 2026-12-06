@@ -25,6 +25,8 @@
 #Include includes\jobs.ahk
 #Include includes\subtitle_correction_suggestions.ahk
 #Include includes\media_actions.ahk
+#Include includes\transcript_media_duration.ahk
+#Include includes\word_export.ahk
 #Include includes\media_folder_watcher.ahk
 #Include includes\shell_context_menu.ahk
 #Include includes\app_controller.ahk
@@ -166,6 +168,17 @@ if (A_Args.Length > 0 && A_Args[1] = "--self-test") {
 if !AppUpdate.AllowStartup()
     ExitApp(0)
 
+if (A_Args.Length >= 2 && A_Args.Length <= 3 && A_Args[1] = "--export-word") {
+    A_IconHidden := true
+    ExitApp(WordExport.Run(A_Args[2], A_Args.Length = 3 ? A_Args[3] : ""))
+}
+if (A_Args.Length = 2 && A_Args[1] = "--remember-transcript-duration") {
+    A_IconHidden := true
+    media := AppController.LaunchArgumentMediaPath(A_Args[2])
+    if (media != "")
+        TranscriptMediaDuration.RememberMedia(media)
+    ExitApp(0)
+}
 if (A_Args.Length = 2 && A_Args[1] = "--create-text") {
     A_IconHidden := true
     ExitApp(ShellContextMenu.CreateCompanionText(A_Args[2]))
@@ -282,6 +295,7 @@ RunSelfTest(includeMorphology := false) {
     AddMissingFile(missing, "hotstrings index", AppPaths.HotstringsIndexPath())
     AddMissingFile(missing, "hotstrings catalog", AppPaths.HotstringsCatalogPath())
     AddMissingFile(missing, "brand names", AppPaths.HotstringBrandNamesPath())
+    AddMissingFile(missing, "transcript autocorrect defaults", AppPaths.TranscriptAutocorrectDefaultsPath())
     AddMissingFile(missing, "Telegram video worker", AppPaths.RuntimeFile("scripts\prepare-telegram-media.ps1"))
     AddMissingFile(missing, "Russian morphology worker", AppPaths.RuntimeFile("scripts\russian-morph-cli.py"))
     AddMissingFile(missing, "Russian morphology library", AppPaths.RuntimeFile("scripts\russian_morph_lib.py"))
@@ -312,6 +326,27 @@ RunSelfTest(includeMorphology := false) {
         VlcController.SecondsFromEnd(2400, "40"), 0)
     AssertSelfTestEqual(missing, "VLC jump rejects an out-of-range offset",
         VlcController.SecondsFromEnd(1200, "40"), "")
+
+    if A_IsCompiled {
+        AssertSelfTestEqual(missing, "default transcript rules are applied to clean subtitles",
+            JobManager.ApplyTranscriptAutocorrect("Сначала оффлайн. Потом тоже самое."),
+            "Сначала офлайн. Потом то же самое.")
+        preparedContext := { autocorrectRules: JobManager.TranscriptAutocorrectRules(), fillerPatterns: [],
+            punctuationCommaRules: [], russianHyphenatedRules: JobManager.RussianHyphenatedWordRules() }
+        originalSrt := "3`r`n00:00:12,100 --> 00:00:15,000`r`nСначала оффлайн и чтото ещё.`r`n`r`n"
+            . "8`r`n00:00:18,100 --> 00:00:19,122`r`n<i>Говорит оффлайн.</i>`r`n"
+        preparedSrt := StrReplace(originalSrt, "Сначала оффлайн и чтото", "Сначала офлайн и что-то")
+        AssertSelfTestEqual(missing, "existing SRT preparation keeps cue IDs, timecodes, and formatted text",
+            JobManager.PrepareExistingSubtitleCues(originalSrt, preparedContext), preparedSrt)
+        AssertSelfTestEqual(missing, "existing SRT preparation is safe to retry",
+            JobManager.PrepareExistingSubtitleCues(preparedSrt, preparedContext), preparedSrt)
+        SpellingReplacementManager.SeedDefaults()
+        AssertSelfTestEqual(missing, "default typing replacement is installed",
+            Trim(FileRead(SpellingReplacementManager.Directory() "\когад.txt", "UTF-8"), "`r`n"), "когда")
+    }
+    AssertSelfTestEqual(missing, "subtitle hyphenation preserves an independent pronoun",
+        JobManager.ApplyRussianHyphenatedWords("Мы чтото нашли, потому что то письмо сохранилось."),
+        "Мы что-то нашли, потому что то письмо сохранилось.")
 
     AssertSelfTestEqual(
         missing,
