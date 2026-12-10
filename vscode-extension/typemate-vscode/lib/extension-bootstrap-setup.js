@@ -106,7 +106,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
   const {
     configureInlineCompletionActions,
     queueAcceptPreferredInlineCompletion,
-    queueAcceptInlineCompletionWithComma,
     queueAcceptSkippedWordInlineCompletion,
     queueAcceptCurrentSubtitleCue,
   } = inlineCompletionActions;
@@ -515,7 +514,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
     handleClearSpeakerParagraph,
     handleDeleteSpeakerParagraph,
     queueAcceptPreferredInlineCompletion,
-    queueAcceptInlineCompletionWithComma,
     queueAcceptSkippedWordInlineCompletion,
     queueAcceptCurrentSubtitleCue,
     navigateToNextProblem,

@@ -2,28 +2,40 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vscode = require("vscode");
 const { getTypeMateDataDir } = require("./typemate-paths");
-const { takeRequestFile } = require("./request-mailbox");
+const { takeNextRequest } = require("./request-mailbox");
 const { createVlcTimecodeInsertionPlan } = require("./adjacent-timecodes");
-const { applyDocumentReplacePlan } = require("./typing-corrections");
+const { applyDocumentReplacePlan, enqueueTypingCorrectionTask } = require("./typing-corrections");
 
 const TIMECODE_INSERT_REQUEST_MAX_AGE_MS = 1500;
 
+function readTimecodeRequest(file) {
+  try {
+    const [requestedAt, timecode] = fs.readFileSync(file, "utf8").replace(/^\uFEFF/u, "").trim().split("|");
+    const age = Date.now() - Number(requestedAt);
+    return age >= 0 && age <= TIMECODE_INSERT_REQUEST_MAX_AGE_MS && timecode ? timecode : null;
+  } catch {
+    return null;
+  }
+}
+
 async function insertVlcTimecode() {
   const editor = vscode.window.activeTextEditor;
-  if (!editor || editor.selections.length !== 1 || !editor.selection.isSingleLine) {
-    return false;
-  }
   const requestPath = path.join(getTypeMateDataDir(), "vscode-timecode-insert.txt");
-  const request = takeRequestFile(requestPath, (file) => fs.readFileSync(file, "utf8").replace(/^\uFEFF/u, "").trim());
-  if (!request) {
-    return false;
-  }
-  const [requestedAt, timecode] = request.split("|");
-  const age = Date.now() - Number(requestedAt);
-  if (!Number.isFinite(age) || age < 0 || age > TIMECODE_INSERT_REQUEST_MAX_AGE_MS || !timecode) {
-    return false;
-  }
+  const timecode = takeNextRequest(requestPath, readTimecodeRequest);
+  if (!timecode) return false;
 
+  const applied = await enqueueTypingCorrectionTask(() => applyVlcTimecode(editor, timecode));
+  if (!applied && editor && editor === vscode.window.activeTextEditor) {
+    vscode.window.setStatusBarMessage("TypeMate: поставьте курсор в рабочий текст и повторите вставку таймкода.", 3000);
+  }
+  return applied;
+}
+
+async function applyVlcTimecode(editor, timecode) {
+  if (!editor || editor !== vscode.window.activeTextEditor || vscode.window.state?.focused === false ||
+      editor.selections.length !== 1 || !editor.selection.isSingleLine) {
+    return false;
+  }
   const { document, selection } = editor;
   const { line, character } = selection.start;
   const mergeAdjacent = vscode.workspace.getConfiguration("typemate").get("formatAdjacentTimecodes", true);

@@ -4,8 +4,8 @@
 AutoHotkey — среда исполнения Windows, встроенная в TypeMate.exe.
 Лицензия GPL 2.0 или более поздней версии. Текст GPL 2.0 и уведомление
 PCRE находятся в AutoHotkey-LICENSE.txt в комплекте приложения.
-Исходники среды для этой сборки (2.1-alpha.18):
-https://github.com/AutoHotkey/AutoHotkey/tree/v2.1-alpha.18
+Исходники среды для этой сборки (2.0.33):
+https://github.com/AutoHotkey/AutoHotkey/tree/v2.0.33
 
 Ahk2Exe используется при сборке TypeMate, условия его распространения
 приведены в файле COPYING в репозитории компилятора.

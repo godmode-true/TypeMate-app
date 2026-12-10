@@ -1,17 +1,65 @@
 const PUNCTUATION_SPACING_MARKS = new Set(["?", ".", ",", "!", ":", ";"]);
 const CYRILLIC_LETTER = /^\p{Script=Cyrillic}$/u;
-const PROSE_MARK = /^(?:[,;…]|[?!]+(?:\.\.)?)$/u;
+const PROSE_MARK = /^(?:[,;…]|\.{3}|[?!]+(?:\.\.)?)$/u;
 const MISPLACED_TERMINAL_SEPARATOR = /(?<=[\p{L}\p{N}»”"\)\]])([ \t]*[,;:](?:[ \t]*[,;:])*[ \t]*)([.!?…]+)(?=[ \t]*(?:[»”"\)\]]+[ \t]*)?$)/u;
 const SPEAKER_PREFIX = /^\s*(?:модератор|интервьюер|респондент|участник|гость)(?:[ \t]+[0-9]+)?:$/iu;
-const RECALLED_OPINION = /(?:^\s*|[.!?…][ \t]+|^\s*(?:модератор|интервьюер|респондент)(?:[ \t]+[0-9]+)?:[ \t]+)(?:помните|помнишь),[ \t]+по[-‐‑]моему([ \t]+)(?:говорили|говорил|говорила|говорят|говорите|говоришь|обсуждали|обсуждал|обсуждала)$/iu;
-const NEXT_CLAUSE_WORD = "(?:это|он|она|оно|мы|вы|они|я|ты|можно|нужно|надо|будет|будут|был[аои]?)";
-const REPORTING_VERB = "(?:дума(?:ю|ешь|ет|ем|ете|ют|л[аио]?)|счита(?:ю|ешь|ет|ем|ете|ют|л[аио]?)|понима(?:ю|ешь|ет|ем|ете|ют|л[аио]?)|зна(?:ю|ешь|ет|ем|ете|ют|л[аио]?)|уверен[аы]?|сказал[аи]?|кажется)";
-const PURPOSE_VERB = "(?:хоч(?:у|ешь|ет|ется)|хот(?:им|ите|ят|ел[аи]?)|просил[аи]?|попросил[аи]?|позвони(?:л[аи]?|те|ть)?|прошу|(?:можно|надо|нужно)[ \t]+(?:сделать|добавить|показать|изменить)(?:[ \t]+[а-яё-]+){0,6})";
-const COMPLETED_CLAUSE = new RegExp(
-  `(?<![\\p{L}\\p{N}_-])(?:${REPORTING_VERB}([ \\t]+)(что)[ \\t]+${NEXT_CLAUSE_WORD}` +
-  `|${PURPOSE_VERB}([ \\t]+)(чтобы)[ \\t]+(?:${NEXT_CLAUSE_WORD}|[а-яё]{2,}(?:ть|ти|чь)(?:ся|сь)?|узнаваемо)),?$`,
-  "iu",
+const SENTENCE_SPACE_ABBREVIATIONS = new Set(
+  ["акад", "бул", "г", "гг", "гр", "д", "доц", "им", "инд", "кв", "коп", "корп", "л", "м", "млрд",
+    "млн", "наб", "обл", "оф", "п", "пос", "пр", "проф", "р", "р-н", "рис", "руб", "с", "сек",
+    "см", "ст", "стр", "т", "тыс", "ул", "ч", "шт", "экз"],
 );
+const CYRILLIC_DOMAIN_ENDINGS = new Set(["рф", "рус", "москва", "онлайн", "сайт", "орг", "ком", "укр", "бел"]);
+
+function hasPlainTextBeforePunctuation(text) {
+  return /[а-яё][»”")\]]*$/iu.test(text) && !hasTechnicalPunctuationContext(text);
+}
+
+function isMissingPunctuationSpace(line, index, mark) {
+  const before = line.slice(0, index);
+  if (!hasPlainTextBeforePunctuation(before)) return false;
+  const next = line.slice(index + mark.length);
+  if (!/^[а-яё]/iu.test(next)) return false;
+  if (mark !== ".") return PROSE_MARK.test(mark);
+  const previousWord = before.match(/[а-яё-]{2,}[»”")\]]*$/iu)?.[0].replace(/[»”")\]]+$/u, "").toLowerCase();
+  const nextWord = next.match(/^[А-ЯЁ][А-ЯЁа-яё-]*/u)?.[0];
+  return Boolean(
+    previousWord && nextWord && !SENTENCE_SPACE_ABBREVIATIONS.has(previousWord) &&
+    !CYRILLIC_DOMAIN_ENDINGS.has(nextWord.toLowerCase()) &&
+    (nextWord.length === 1 || /[а-яё]/u.test(nextWord)),
+  );
+}
+
+function findProseSpacingIssues(line) {
+  const issues = [];
+  for (const match of line.matchAll(/\.{3}|[!?]+(?:\.\.)?|[.,;…]/gu)) {
+    const [mark] = match;
+    if (isMissingPunctuationSpace(line, match.index, mark)) {
+      issues.push({
+        start: match.index, end: match.index + mark.length, replacement: mark + " ",
+        title: "Нет пробела после знака", label: "Добавить пробел после знака",
+      });
+    }
+  }
+  for (const match of line.matchAll(/[ \t]+([,;:!?]|\.(?!\.))/gu)) {
+    const [text, mark] = match;
+    if (hasPlainTextBeforePunctuation(line.slice(0, match.index))) {
+      issues.push({
+        start: match.index, end: match.index + text.length, replacement: mark,
+        title: "Лишний пробел перед знаком", label: "Убрать пробел перед знаком",
+      });
+    }
+  }
+  for (const match of line.matchAll(/(?<=\S) {2,}(?=[а-яё])/giu)) {
+    const prefix = line.slice(0, match.index);
+    if (!/[а-яё][,.;:!?…»”")\]]*$/iu.test(prefix) || hasTechnicalPunctuationContext(prefix)) continue;
+    if (issues.some(({ start, end }) => start < match.index + match[0].length && match.index < end)) continue;
+    issues.push({
+      start: match.index, end: match.index + match[0].length, replacement: " ",
+      title: "Лишние пробелы между словами", label: "Оставить один пробел",
+    });
+  }
+  return issues;
+}
 
 function createPunctuationSpacingCorrectionPlan(document, change, { repairSentenceEnd = false } = {}) {
   if (!document || !change || !change.range || !change.range.start) {
@@ -104,62 +152,31 @@ function findMisplacedTerminalSeparator(lineText) {
   };
 }
 
+function normalizeSubtitleSuggestionSpacing(value, before, after) {
+  const text = String(value || "").replace(/,/gu, (_, index, source) => {
+    const left = index === 0 ? before.slice(-1) : source[index - 1];
+    const right = source[index + 1] || "";
+    if (/\d/u.test(left) && /\d/u.test(right)) return ",";
+    return /\S/u.test(left) && /\S/u.test(right) ? " " : "";
+  }).replace(/ {2,}/gu, " ");
+  const leading = !before || /[ \t\u00a0\u202f]$/u.test(before) ? text.replace(/^[ \t]+/u, "") : text;
+  const separated = /[,;.!?…]$/u.test(before) && /^\p{L}/u.test(leading) ? " " + leading : leading;
+  return /^[ \t\u00a0\u202f]/u.test(after) ? separated.replace(/[ \t]+$/u, "") : separated;
+}
+
 function createTypedPunctuationPlan(document, change) {
   const { text: inserted, range, rangeLength } = change || {};
-  if (!range?.start || rangeLength !== 0 || (inserted !== " " && !CYRILLIC_LETTER.test(inserted || ""))) {
-    return null;
-  }
+  if (!range?.start || rangeLength !== 0 || !CYRILLIC_LETTER.test(inserted || "")) return null;
   const { line, character } = range.start;
   const source = document.lineAt(line).text;
-  const actual = source[character];
-  if (actual?.toLowerCase() !== inserted.toLowerCase()) {
-    return null;
-  }
+  if (source[character]?.toLowerCase() !== inserted.toLowerCase()) return null;
+
   const prefix = source.slice(0, character);
-  if (inserted === " ") {
-    // Leave a pending double Space to its own handler. It may already have
-    // produced a comma followed by this space when the typing burst is queued.
-    if (source[character + 1] === " ") {
-      return null;
-    }
-    const recalledOpinion = /[«»"„“”]/u.test(source) ? null : RECALLED_OPINION.exec(prefix);
-    if (recalledOpinion) {
-      const separator = recalledOpinion[1];
-      const start = recalledOpinion.index + recalledOpinion[0].lastIndexOf(separator);
-      return {
-        start: { line, character: start },
-        end: { line, character: start + separator.length },
-        replacement: ", ",
-      };
-    }
-    const clause = COMPLETED_CLAUSE.exec(prefix.slice(-160));
-    const separator = clause?.[1] ?? clause?.[3];
-    const connector = clause?.[2] ?? clause?.[4];
-    if (!separator || !connector || connector !== connector.toLowerCase()) {
-      return null;
-    }
-    const matchStart = prefix.length - clause[0].length;
-    const start = matchStart + clause[0].lastIndexOf(separator + connector);
-    if (hasTechnicalPunctuationContext(prefix.slice(0, start))) {
-      return null;
-    }
-    return {
-      start: { line, character: start },
-      end: { line, character: start + separator.length },
-      replacement: ", ",
-    };
-  }
   const mark = /[,;!?….:—]+$/u.exec(prefix);
-  if (!mark) {
-    return null;
-  }
+  if (!mark) return null;
   const beforeMark = prefix.slice(0, mark.index);
   const dash = mark[0] === "—" && (beforeMark === "" || /[ \t]$/u.test(beforeMark));
-  if (!dash && !SPEAKER_PREFIX.test(prefix) &&
-      (!PROSE_MARK.test(mark[0]) || !/[\p{Script=Cyrillic}»”)]$/u.test(beforeMark) ||
-       hasTechnicalPunctuationContext(beforeMark))) {
-    return null;
-  }
+  if (!dash && !SPEAKER_PREFIX.test(prefix) && !isMissingPunctuationSpace(source, mark.index, mark[0])) return null;
   return {
     start: { line, character },
     end: { line, character },
@@ -176,5 +193,7 @@ module.exports = {
   startsWithWordCharacter,
   hasTechnicalPunctuationContext,
   findMisplacedTerminalSeparator,
+  findProseSpacingIssues,
+  normalizeSubtitleSuggestionSpacing,
   createTypedPunctuationPlan,
 };

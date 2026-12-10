@@ -1,4 +1,5 @@
 const vscode = require("vscode");
+const { normalizeSubtitleSuggestionSpacing } = require("./punctuation-spacing");
 const {
   getInlineCompletionTriggerKind,
   buildSpeakerLabels,
@@ -345,7 +346,7 @@ function isLineStartLabelExpansionTriggerPrefix(linePrefix) {
   }
   const trigger = chars[0];
   // М/Р/И roles, or 1-9/0/-/= participant name hotkeys.
-  return SPEAKER_ROLE_LINE_START_TRIGGERS.has(trigger.toUpperCase()) || PARTICIPANT_KEYS.includes(trigger);
+  return SPEAKER_ROLE_LINE_START_TRIGGERS.has(trigger) || PARTICIPANT_KEYS.includes(trigger);
 }
 
 function isPendingLineStartLabel(linePrefix, config = vscode.workspace?.getConfiguration("typemate")) {
@@ -356,7 +357,7 @@ function isPendingLineStartLabel(linePrefix, config = vscode.workspace?.getConfi
   if (prefix.length !== 1) {
     return false;
   }
-  return (config?.get("expandSpeakerRolesOnBlankLine", true) !== false && SPEAKER_ROLE_LINE_START_TRIGGERS.has(prefix.toUpperCase()))
+  return (config?.get("expandSpeakerRolesOnBlankLine", true) !== false && SPEAKER_ROLE_LINE_START_TRIGGERS.has(prefix))
     || (config?.get("expandParticipantDigitsOnBlankLine", true) !== false && PARTICIPANT_KEYS.includes(prefix));
 }
 
@@ -2634,7 +2635,12 @@ function createTypeMateInlineCompletionItem(document, position, linePrefix, comp
   const range = useWordRange
     ? new vscode.Range(new vscode.Position(position.line, current.start), position)
     : new vscode.Range(position, position);
-  const insertText = useWordRange ? fullText : remainder;
+  const offered = useWordRange ? fullText : remainder;
+  const insertText = completion.subtitleSourceKey
+    ? normalizeSubtitleSuggestionSpacing(offered, linePrefix.slice(0, range.start.character),
+      document.lineAt(position.line).text.slice(position.character))
+    : offered;
+  if (!insertText.trim()) return null;
   const item = new vscode.InlineCompletionItem(insertText, range);
   if (completion.subtitleSourceKey) {
     item.command = {

@@ -10,6 +10,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot "build-cache.ps1")
+. (Join-Path $PSScriptRoot "ahk-build-runtime.ps1")
 . (Join-Path $PSScriptRoot "typemate-shortcuts.ps1")
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -31,7 +32,7 @@ $distDir = Join-Path $repoRoot "dist"
 $distInstallersDir = Join-Path $distDir "installers"
 $output = Join-Path $distDir "TypeMate.exe"
 $distIcon = Join-Path $distDir "TypeMate.ico"
-$vlcInstallerFileName = "vlc-3.0.23-win64.exe"
+$vlcInstallerFileName = "vlc-3.0.24-win64.exe"
 $vscodeVsixBuilder = Join-Path $repoRoot "scripts\build-vscode-extension-vsix.ps1"
 $vscodeExtensionSync = Join-Path $repoRoot "scripts\sync-vscode-extension-install.ps1"
 $vscodeVsixResource = Join-Path $resourcesDir "vscode\typemate-vscode.vsix"
@@ -41,9 +42,10 @@ $vlcInstallerSources = @(
 ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 
 $ahkRoot = Join-Path $env:ProgramFiles "AutoHotkey"
-$ahk = Join-Path $ahkRoot "v2\AutoHotkey64.exe"
 $ahk2Exe = Join-Path $ahkRoot "Compiler\Ahk2Exe.exe"
-$base = Join-Path $ahkRoot "v2\AutoHotkey64.exe"
+$runtime = Get-TypeMateBuildRuntime $repoRoot
+$ahk = $runtime.Base
+$base = $runtime.Base
 $outputFullPath = [System.IO.Path]::GetFullPath($output)
 
 function Get-NativeExitCode {

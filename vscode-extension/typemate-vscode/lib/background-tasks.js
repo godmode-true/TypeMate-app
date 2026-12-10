@@ -4,7 +4,7 @@ const path = require("path");
 const vscode = require("vscode");
 const { sanitizeStatusBarText, truncateStatusBarText } = require("./hotstring-hints");
 const { getTypeMateDataDir } = require("./typemate-paths");
-const { isTypeMateStateFresh } = require("./typemate-process");
+const { isProcessRunning, isTypeMateStateFresh } = require("./typemate-process");
 const { getStateJobs, isJobPolishPaused, jobDisplayName, statusBarProgressStageLabel } = require("./typemate-status");
 
 const SETUP_STEP_COUNT = 5;
@@ -12,16 +12,6 @@ const INSTALLER_STATUS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const editorTasks = new Map();
 let desktopTasks = [];
 let statusBarItem;
-
-function isProcessRunning(pid) {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
 
 function readRecentProgressIni(file, now) {
   try {

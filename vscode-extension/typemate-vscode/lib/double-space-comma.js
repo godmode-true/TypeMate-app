@@ -39,127 +39,70 @@ function createDoubleSpaceCommaPlan(
   if (endCharacter > lineText.length) {
     return null;
   }
+  if (lineText[start.character] !== DOUBLE_SPACE_COMMA_SPACE) return null;
+
   const linePrefix = lineText.slice(0, endCharacter);
-  const exactReplacementRange = doubleSpaceCommaExactSpaceRange(linePrefix, 2);
-  const replacementRange = doubleSpaceCommaSpaceRange(linePrefix, 2);
-  // A synthetic separator (invented by a correction) must not participate in
-  // double-space comma: leave the user's Space in the buffer and drop the marker.
-  if (
-    (exactReplacementRange &&
-      isSyntheticTrailingSpaceInRange(document, start.line, exactReplacementRange, syntheticTrailingSpace)) ||
-    (replacementRange &&
-      isMatchingDoubleSpaceCommaCandidate(document, start, previousCandidate, now, timeoutMs) &&
-      isSyntheticTrailingSpaceInRange(document, start.line, replacementRange, syntheticTrailingSpace))
-  ) {
-    return { kind: "clear-synthetic" };
-  }
-  const expandedHotstringPlan = createExpandedDoubleSpaceCommaHotstringPlan(
-    document,
-    linePrefix,
-    exactReplacementRange,
-    start.line,
-    endCharacter,
-    previousCandidate,
-    now,
-    timeoutMs,
-  );
-  if (expandedHotstringPlan) {
-    return expandedHotstringPlan;
-  }
-  // Exact "abbr  ": expand + comma even when the first space was consumed by
-  // hotstring expansion (no arm) or the armed candidate points at post-expansion
-  // coordinates while the document still shows the abbreviation (race).
-  if (exactReplacementRange) {
-    const exactHotstringPlan = createDoubleSpaceCommaHotstringPlan(
-      linePrefix,
-      exactReplacementRange,
-      start.line,
-      endCharacter,
-      hotstringSuggestions,
-    );
-    if (exactHotstringPlan && shouldApplyExactDoubleSpaceCommaHotstringPlan(document, start, previousCandidate, now, timeoutMs)) {
-      return exactHotstringPlan;
+  const pair = doubleSpaceCommaTrailingSpaceRunRange(linePrefix, 2);
+  const allowComma = options.allowComma !== false;
+  if (pair && /\S$/u.test(pair.contextBeforeSpaces)) {
+    const followingSpaces = lineText.slice(endCharacter).match(/^ +/u)?.[0].length || 0;
+    const end = endCharacter + followingSpaces;
+    const possiblePair = allowComma && pair.spaceCount === 2 &&
+      !isSyntheticTrailingSpaceInRange(document, start.line, pair, syntheticTrailingSpace);
+    if (possiblePair) {
+      const expanded = createExpandedDoubleSpaceCommaHotstringPlan(
+        document, linePrefix, pair, start.line, endCharacter, previousCandidate, now, timeoutMs,
+      );
+      if (expanded) {
+        expanded.end.character = end;
+        return expanded;
+      }
     }
-  }
-  if (isMatchingDoubleSpaceCommaCandidate(document, start, previousCandidate, now, timeoutMs) && replacementRange) {
-    if (!isDoubleSpaceCommaCandidateContextMatch(previousCandidate, linePrefix, replacementRange)) {
-      return null;
+    if (possiblePair && isMatchingDoubleSpaceCommaCandidate(document, start, previousCandidate, now, timeoutMs) &&
+        isDoubleSpaceCommaCandidateContextMatch(previousCandidate, linePrefix, pair)) {
+      if (endsWithDoubleSpaceCommaContext(pair.contextBeforeSpaces) &&
+          !isBlockedDoubleSpaceCommaContext(pair.contextBeforeSpaces)) {
+        const hotstring = createDoubleSpaceCommaHotstringPlan(linePrefix, pair, start.line, end, hotstringSuggestions);
+        if (hotstring) return hotstring;
+        return createSpaceRunReplacement(start.line, pair.startCharacter, end, ", ");
+      }
     }
-    const hotstringPlan = createDoubleSpaceCommaHotstringPlan(
-      linePrefix,
-      replacementRange,
-      start.line,
-      endCharacter,
-      hotstringSuggestions,
-    );
-    if (hotstringPlan) {
-      return hotstringPlan;
+    const collapsed = createSpaceRunReplacement(start.line, pair.startCharacter, end, " ");
+    if (allowComma && endsWithDoubleSpaceCommaContext(pair.contextBeforeSpaces) &&
+        !isBlockedDoubleSpaceCommaContext(pair.contextBeforeSpaces)) {
+      collapsed.candidate = createDoubleSpaceCandidate(document, start.line, pair, hotstringSuggestions, now);
     }
-    const contextBeforeSpaces = linePrefix.slice(0, replacementRange.startCharacter);
-    const replacement = doubleSpaceCommaReplacementForContext(contextBeforeSpaces);
-    return {
-      kind: "replace",
-      start: {
-        line: start.line,
-        character: replacementRange.startCharacter,
-      },
-      end: {
-        line: start.line,
-        character: endCharacter,
-      },
-      replacement,
-      cursor: {
-        line: start.line,
-        character: replacementRange.startCharacter + replacement.length,
-      },
-    };
+    return collapsed;
   }
-  if (isSameDoubleSpaceCommaCandidateInsertion(document, start, previousCandidate)) {
+
+  const armRange = allowComma ? doubleSpaceCommaSpaceRange(linePrefix, 1) : null;
+  if (!armRange || armRange.spaceCount !== 1 ||
+      isSyntheticTrailingSpaceInRange(document, start.line, armRange, syntheticTrailingSpace)) {
     return null;
   }
-  // No live arm (first Space dropped while another correction was busy, etc.):
-  // still turn an exact "word  " into ", " on this second Space insert.
-  if (!previousCandidate && exactReplacementRange) {
-    const contextBeforeSpaces = linePrefix.slice(0, exactReplacementRange.startCharacter);
-    if (
-      endsWithDoubleSpaceCommaContext(contextBeforeSpaces) &&
-      !isBlockedDoubleSpaceCommaContext(contextBeforeSpaces)
-    ) {
-      const replacement = doubleSpaceCommaReplacementForContext(contextBeforeSpaces);
-      return {
-        kind: "replace",
-        start: {
-          line: start.line,
-          character: exactReplacementRange.startCharacter,
-        },
-        end: {
-          line: start.line,
-          character: endCharacter,
-        },
-        replacement,
-        cursor: {
-          line: start.line,
-          character: exactReplacementRange.startCharacter + replacement.length,
-        },
-      };
-    }
-  }
-  const armRange = doubleSpaceCommaSpaceRange(linePrefix, 1);
-  if (!armRange) {
-    return null;
-  }
-  const hotstringCandidate = createDoubleSpaceCommaHotstringCandidate(linePrefix, armRange, hotstringSuggestions);
+  return { kind: "arm", candidate: createDoubleSpaceCandidate(document, start.line, armRange, hotstringSuggestions, now) };
+}
+
+function createDoubleSpaceCandidate(document, line, range, suggestions, now) {
+  const hotstring = createDoubleSpaceCommaHotstringCandidate(range.contextBeforeSpaces + " ", range, suggestions);
   return {
-    kind: "arm",
-    candidate: {
-      documentKey: textDocumentKey(document),
-      line: start.line,
-      character: endCharacter,
-      tick: now,
-      spaceStartCharacter: armRange.startCharacter,
-      contextBeforeSpace: linePrefix.slice(0, armRange.startCharacter),
-      ...(hotstringCandidate || {}),
-    },
+    documentKey: textDocumentKey(document),
+    line,
+    character: range.startCharacter + 1,
+    tick: now,
+    spaceStartCharacter: range.startCharacter,
+    contextBeforeSpace: range.contextBeforeSpaces,
+    ...hotstring,
+  };
+}
+
+function createSpaceRunReplacement(line, start, end, replacement) {
+  return {
+    kind: "replace",
+    start: { line, character: start },
+    end: { line, character: end },
+    replacement,
+    cursor: { line, character: start + replacement.length },
   };
 }
 
@@ -242,7 +185,9 @@ function shouldKeepDoubleSpaceCommaCandidate(document, change, candidate, now, t
     !!start &&
     candidate.documentKey === textDocumentKey(document) &&
     candidate.line === start.line &&
-    isWithinDoubleSpaceCommaTimeout(candidate, now, timeoutMs)
+    isWithinDoubleSpaceCommaTimeout(candidate, now, timeoutMs) &&
+    change.rangeLength > 0 &&
+    String(change.text || "").trimEnd() === candidate.hotstringReplacement
   );
 }
 
@@ -325,14 +270,13 @@ function createExpandedDoubleSpaceCommaHotstringPlan(
   if (!expandedText || !beforeSpaces.endsWith(expandedText)) {
     return null;
   }
-  if (!isLegacyHotstringCommaCandidate(candidate)) {
-    if (candidate.character !== endCharacter - 1) {
-      return null;
-    }
-    if (!isDoubleSpaceCommaCandidateContextMatch(candidate, linePrefix, spaceRange)) {
-      return null;
-    }
-  }
+  const matchesCurrent = candidate.character === endCharacter - 1 &&
+    isDoubleSpaceCommaCandidateContextMatch(candidate, linePrefix, spaceRange);
+  const source = candidate.contextBeforeSpace || "";
+  const expandsArmedWord = Number.isInteger(candidate.hotstringStartCharacter) &&
+    source === source.slice(0, candidate.hotstringStartCharacter) + candidate.hotstringTyped &&
+    beforeSpaces === source.slice(0, candidate.hotstringStartCharacter) + expandedText;
+  if (!matchesCurrent && !expandsArmedWord) return null;
   const replacement = doubleSpaceCommaSuffixForText(expandedText);
   return {
     kind: "replace",
@@ -454,7 +398,7 @@ function doubleSpaceCommaExactSpaceRange(linePrefix, minSpaces) {
 }
 
 function endsWithDoubleSpaceCommaContext(value) {
-  return /(?:[\p{L}\p{N}](?:[)"\]\}»”’„]+)?|\p{N}[ \u00a0\u202f]*%(?:[)"\]\}»”’„]+)?|[.!?…](?:[)"\]\}»”’„]+)+)$/u.test(
+  return /(?:(?:[\p{L}\p{N}](?:\+{1,2})?|\p{N}(?:[ \u00a0\u202f]*%|°))[)"\]\}»”’„]*|[.!?…][)"\]\}»”’„]+)$/u.test(
     String(value || ""),
   );
 }

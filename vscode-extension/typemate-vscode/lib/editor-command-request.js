@@ -1,6 +1,6 @@
 const fs = require("fs");
 const vscode = require("vscode");
-const { takeRequestFile } = require("./request-mailbox");
+const { takeNextRequest } = require("./request-mailbox");
 
 const EDITOR_COMMAND_REQUEST_FILE = "vscode-editor-command-request.json";
 const EDITOR_COMMAND_REQUEST_MAX_AGE_MS = 2000;
@@ -58,14 +58,14 @@ async function processEditorCommandRequest() {
 
   isProcessingEditorCommandRequest = true;
   try {
-    const request = takeRequestFile(editorCommandConfig.getRequestPath(), readEditorCommandRequest);
+    const request = takeNextRequest(editorCommandConfig.getRequestPath(), (file) => {
+      const request = readEditorCommandRequest(file);
+      return isFreshEditorCommandRequest(request) ? request : null;
+    });
     if (!request || request.id === lastEditorCommandRequestId) {
       return false;
     }
     lastEditorCommandRequestId = request.id;
-    if (!isFreshEditorCommandRequest(request, Date.now())) {
-      return false;
-    }
     if (ALLOWED_EDITOR_COMMANDS.has(request.command)) {
       await editorCommandConfig.runEditorCommand(request.command);
     }
@@ -100,7 +100,8 @@ function normalizeEditorCommandRequest(value) {
 }
 
 function isFreshEditorCommandRequest(request, now = Date.now(), maxAgeMs = EDITOR_COMMAND_REQUEST_MAX_AGE_MS) {
-  return !!request && now - request.requestedAt <= maxAgeMs;
+  const ageMs = now - request?.requestedAt;
+  return ageMs >= -500 && ageMs <= maxAgeMs;
 }
 
 module.exports = {

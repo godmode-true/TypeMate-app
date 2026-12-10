@@ -171,6 +171,8 @@ test("double Space after Undo adds a comma without recovering the cancelled hots
   await doc.edit(9, 9, " ");
   await doc.undo();
   await doc.edit(10, 10, " ");
+  assert.equal(doc.text(), "Люблю фан ");
+  await doc.edit(10, 10, " ");
   assert.equal(doc.text(), "Люблю фан, ");
 });
 
@@ -295,19 +297,27 @@ test("typing applies the only spelling fix and Undo keeps the original word avai
   }
 });
 
-test("two typed spaces add a comma after clock times and numbers ending in zero", async (t) => {
+test("two typed spaces add one comma after numbers, 18+ and closed phrases with a subtitle suggestion", async (t) => {
   const doc = openTranscript(t, "");
-  for (const text of ["Сейчас в 02:00", "Число 10.00", "Результат 0"]) {
+  for (const text of [
+    "Сейчас в 02:00", "Число 10.00", "Результат 0", "Расскажите про 18+",
+    "Расскажите про (18+)", "Тема «18+»", "[18+]", "Я пишу на C++",
+    "Было 18°", "Падение на 10 %", "Время (00:34:56)", "Это «да?»",
+  ]) {
     await doc.edit(0, doc.text().length, text);
     await doc.edit(text.length, text.length, " ");
+    assert.equal(doc.text(), text + " ", text);
+    doc.showSubtitleWord("знаете,");
     await doc.edit(text.length + 1, text.length + 1, " ");
-    assert.equal(doc.text(), text + ", ");
+    assert.equal(doc.text(), text + ", ", text);
+    await doc.edit(text.length + 2, text.length + 2, " ");
+    assert.equal(doc.text(), text + ", ", text);
   }
-  for (const text of ["00:34:56", "00:34:56.000", "example.com"]) {
+  for (const text of ["(18+),", "18+,", "18+.", "Нужно сложить 2 +", "00:34:56", "00:34:56.000", "example.com", "https://example.com/18+"]) {
     await doc.edit(0, doc.text().length, text);
     await doc.edit(text.length, text.length, " ");
     await doc.edit(text.length + 1, text.length + 1, " ");
-    assert.equal(doc.text(), text + "  ");
+    assert.equal(doc.text(), text + " ", text);
   }
 });
 

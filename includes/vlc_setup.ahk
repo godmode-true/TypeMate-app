@@ -1,16 +1,16 @@
 class VlcSetup {
     static settingsSection := "VLC"
-    static requiredVersion := "3.0.23"
+    static requiredVersion := "3.0.24"
     static httpPassword := "0000"
     static installPromptShownThisRun := false
     static installerPathEnvVar := "TYPEMATE_VLC_INSTALLER"
     static installerNames := Map(
-        "x64", "vlc-3.0.23-win64.exe",
-        "arm64", "vlc-3.0.23-winarm64.exe"
+        "x64", "vlc-3.0.24-win64.exe",
+        "arm64", "vlc-3.0.24-winarm64.exe"
     )
     static installerUrls := Map(
-        "x64", "https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/vlc-3.0.23-win64.exe",
-        "arm64", "https://download.videolan.org/pub/videolan/vlc/3.0.23/winarm64/vlc-3.0.23-winarm64.exe"
+        "x64", "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.exe",
+        "arm64", "https://download.videolan.org/pub/videolan/vlc/3.0.24/winarm64/vlc-3.0.24-winarm64.exe"
     )
 
     static Init() {
@@ -30,9 +30,11 @@ class VlcSetup {
 
     static FindInstallation() {
         candidates := []
-        bundledPlayer := A_ScriptDir "\player\vlc-" this.requiredVersion "\vlc.exe"
-        if RegExMatch(this.GetFileVersion(bundledPlayer), "^" this.RegexEscape(this.requiredVersion) "(?:\.0)?$")
-            this.AddCandidate(candidates, bundledPlayer)
+        for version in [this.requiredVersion, "3.0.23"] {
+            bundledPlayer := A_ScriptDir "\player\vlc-" version "\vlc.exe"
+            if RegExMatch(this.GetFileVersion(bundledPlayer), "^" this.RegexEscape(version) "(?:\.0)?$")
+                this.AddCandidate(candidates, bundledPlayer)
+        }
 
         for key in this.RegistryKeys() {
             try this.AddCandidate(candidates, RegRead(key, "InstallLocation"))
@@ -211,7 +213,7 @@ class VlcSetup {
             "ToolbarPos", "false",
             "adv-controls", "0",
             "MainToolbar1", "",
-            ; VLC 3.0.23 Qt's time label, seek slider and speed label.
+            ; VLC 3.0.24 Qt's time label, seek slider and speed label.
             "MainToolbar2", '"34-4;33-4;42-4;"',
             "InputToolbar", ""
         )

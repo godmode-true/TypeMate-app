@@ -171,7 +171,7 @@ function activate(context) {
     getRequestPath: () => d.path.join(d.getTypeMateDataDir(), d.EDITOR_COMMAND_REQUEST_FILE),
     runEditorCommand: async (command) => {
       if (command === "typemate.acceptInlineCompletionWithComma") {
-        await d.queueAcceptInlineCompletionWithComma();
+        await d.queueAcceptPreferredInlineCompletion();
         return true;
       }
       if (command === "typemate.acceptSkippedWordInlineCompletion") {
@@ -351,7 +351,6 @@ function activate(context) {
     handleDeleteSpeakerParagraph: d.handleDeleteSpeakerParagraph,
     handleSpeakerDraftBackspace: d.handleSpeakerDraftBackspace,
     queueAcceptPreferredInlineCompletion: d.queueAcceptPreferredInlineCompletion,
-    queueAcceptInlineCompletionWithComma: d.queueAcceptInlineCompletionWithComma,
     queueAcceptSkippedWordInlineCompletion: d.queueAcceptSkippedWordInlineCompletion,
     queueAcceptCurrentSubtitleCue: d.queueAcceptCurrentSubtitleCue,
     navigateToNextProblem: d.navigateToNextProblem,

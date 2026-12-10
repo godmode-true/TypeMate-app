@@ -1,4 +1,5 @@
 const vscode = require("vscode");
+const { findProseSpacingIssues } = require("./punctuation-spacing");
 const {
   PROBLEM_KIND_REPEATED_WORD,
   PROBLEM_KIND_DUPLICATE_SPEAKER,
@@ -219,6 +220,31 @@ function collectDocumentProblems(document, options = {}) {
     findParagraphPunctuationIssues(document).forEach((match) => {
       problems.push(createParagraphPunctuationProblem(match, document));
     });
+    for (let line = 0; line < document.lineCount; line += 1) {
+      const text = documentLineText(document, line);
+      for (const issue of findProseSpacingIssues(text)) {
+        const start = { line, character: issue.start };
+        const end = { line, character: issue.end };
+        const fragment = text.slice(issue.start, issue.end);
+        const match = { start, end, fragment, replacement: issue.replacement };
+        problems.push({
+          ...match,
+          kind: PROBLEM_KIND_TEXT_CORRECTION,
+          source: "Пунктуация TypeMate",
+          title: issue.title,
+          details: issue.title,
+          documentId: documentProblemDocumentId(document),
+          key: createProblemKey(PROBLEM_KIND_TEXT_CORRECTION, match, document),
+          suggestions: [{
+            id: "fix-prose-spacing",
+            label: issue.label,
+            replacement: issue.replacement,
+            range: new vscode.Range(new vscode.Position(line, issue.start), new vscode.Position(line, issue.end)),
+            isPreferred: true,
+          }],
+        });
+      }
+    }
   }
 
   if (options.speakerNameCheckEnabled === true) {

@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot "ahk-build-runtime.ps1")
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $distDir = Join-Path $repoRoot "dist"
@@ -72,10 +73,9 @@ function Write-ReleaseZip($Files, [string] $Destination) {
     } finally { $zip.Dispose() }
 }
 
-function New-SetupExecutable([string] $Stage, [string] $Destination, [string] $Version, [string] $PackHash) {
+function New-SetupExecutable([string] $Stage, [string] $Destination, [string] $Version, [string] $PackHash, [string] $Base) {
     $ahkRoot = Join-Path $env:ProgramFiles "AutoHotkey"
     $compiler = Join-Path $ahkRoot "Compiler\Ahk2Exe.exe"
-    $base = Join-Path $ahkRoot "v2\AutoHotkey64.exe"
     $icon = Join-Path $distDir "TypeMate.ico"
     $launcher = Join-Path $Stage "TypeMate-Setup.ahk"
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "TypeMate-Setup.ahk"))
@@ -139,7 +139,8 @@ if (-not $hasPublisherSignature) {
     Write-Warning $message
 }
 
-$ahkLicense = Join-Path $env:ProgramFiles "AutoHotkey\license.txt"
+$runtime = Get-TypeMateBuildRuntime $repoRoot
+$ahkLicense = $runtime.License
 $payload = [ordered]@{
     "TypeMate.exe" = $exePath
     "TypeMate.ico" = (Join-Path $distDir "TypeMate.ico")
@@ -207,7 +208,7 @@ try {
     Write-ReleaseZip $payload $pendingZip
     $hash = (Get-FileHash -LiteralPath $pendingZip -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($PublicRelease) {
-        New-SetupExecutable $stage (Join-Path $assets "TypeMate-Setup-win64.exe") $version $hash
+        New-SetupExecutable $stage (Join-Path $assets "TypeMate-Setup-win64.exe") $version $hash $runtime.Base
         [IO.Directory]::Move($assets, $publicPath)
         Write-Host "Public release ready: $publicPath"
     } else {

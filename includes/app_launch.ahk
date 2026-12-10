@@ -778,6 +778,7 @@ class AppBootstrap {
         SafeCall("AppController.Init", (*) => AppController.Init())
         SafeCall("HotstringSettings.Init", (*) => HotstringSettings.Init())
         SafeCall("HotkeySettings.Init", (*) => HotkeySettings.Init())
+        SetTimer(ObjBindMethod(VscodeIpc, "PublishKeyboardLayout"), 50)
         SafeCall("WorkflowTips.Start", (*) => WorkflowTips.Start())
         SetTimer(() => SafeCall("HotkeySettings.Refresh", (*) => HotkeySettings.Refresh()), -250)
     }

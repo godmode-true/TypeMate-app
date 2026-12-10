@@ -1,4 +1,5 @@
 const fs = require("fs");
+const path = require("path");
 
 function takeRequestFile(requestPath, readRequest) {
   if (!requestPath || !fs.existsSync(requestPath)) {
@@ -28,4 +29,31 @@ function takeRequestFile(requestPath, readRequest) {
   }
 }
 
-module.exports = { takeRequestFile };
+function takeNextRequest(requestPath, readRequest) {
+  if (!requestPath) return null;
+  const legacy = takeRequestFile(requestPath, readRequest);
+  if (legacy) return legacy;
+  const queue = requestPath + ".queue";
+  if (!fs.existsSync(queue)) return null;
+  let files;
+  try {
+    files = fs.readdirSync(queue);
+  } catch (error) {
+    if (["ENOENT", "EPERM", "EACCES", "EBUSY"].includes(error.code)) return null;
+    throw error;
+  }
+  const receiver = "-" + process.pid + ".request";
+  const discardBefore = Date.now() - 60000;
+  for (const file of files.filter((name) => /^\d{13}-\d{10}-\d{10}-[1-9]\d*\.request$/u.test(name)).sort()) {
+    const filePath = path.join(queue, file);
+    if (Number(file.slice(0, 13)) < discardBefore) {
+      try { fs.unlinkSync(filePath); } catch {}
+    } else if (file.endsWith(receiver)) {
+      const request = takeRequestFile(filePath, readRequest);
+      if (request) return request;
+    }
+  }
+  return null;
+}
+
+module.exports = { takeRequestFile, takeNextRequest };

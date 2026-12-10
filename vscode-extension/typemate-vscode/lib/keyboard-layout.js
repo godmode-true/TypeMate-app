@@ -1,39 +1,53 @@
 const childProcess = require("child_process");
+const fs = require("fs");
+const path = require("path");
+const { getTypeMateDataDir } = require("./typemate-paths");
+const { isProcessRunning } = require("./typemate-process");
 
 const RUSSIAN_KEYBOARD_LANG_ID = 0x419;
 const LAYOUT_CACHE_MS = 750;
 
-let layoutCache = {
-  value: null,
-  checkedAt: 0,
-  pending: null,
-};
+let forcedLayout = null;
+let cachedLayout = null;
+let checkedAt = 0;
+let pending = null;
 
-let layoutConfig = {
-  forceRussianLayout: null,
-};
-
-function configureKeyboardLayout(options = {}) {
-  if (typeof options.forceRussianLayout === "boolean") {
-    layoutConfig.forceRussianLayout = options.forceRussianLayout;
-    layoutCache.value = options.forceRussianLayout;
-    layoutCache.checkedAt = Date.now();
-  }
+function configureKeyboardLayout({ forceRussianLayout } = {}) {
+  if (typeof forceRussianLayout === "boolean") forcedLayout = forceRussianLayout;
 }
 
 function clearKeyboardLayoutCache() {
-  layoutCache.value = null;
-  layoutCache.checkedAt = 0;
-  layoutCache.pending = null;
+  cachedLayout = null;
+  checkedAt = 0;
+  pending = null;
 }
 
 function buildRussianKeyboardLayoutScript() {
-  return (
-    "$ErrorActionPreference='Stop';" +
-    "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class TypeMateKeyboardLayout { [DllImport(\"user32.dll\")] public static extern System.IntPtr GetKeyboardLayout(uint id); }';" +
-    `$langId = [int64][TypeMateKeyboardLayout]::GetKeyboardLayout(0) -band 0xFFFF;` +
-    `if ($langId -eq ${RUSSIAN_KEYBOARD_LANG_ID}) { exit 0 } else { exit 1 }`
-  );
+  const bindings = [
+    '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();',
+    '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr processId);',
+    '[DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint threadId);',
+  ].join(" ");
+  return [
+    "$ErrorActionPreference='Stop'",
+    "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class TypeMateKeyboardLayout { " + bindings + " }'",
+    "$window = [TypeMateKeyboardLayout]::GetForegroundWindow()",
+    "$thread = [TypeMateKeyboardLayout]::GetWindowThreadProcessId($window, [IntPtr]::Zero)",
+    "if (!$thread) { exit 2 }",
+    "$langId = [TypeMateKeyboardLayout]::GetKeyboardLayout($thread).ToInt64() -band 0xFFFF",
+    "if (!$langId) { exit 2 }",
+    "if ($langId -eq " + RUSSIAN_KEYBOARD_LANG_ID + ") { exit 0 } else { exit 1 }",
+  ].join(";");
+}
+
+function readPublishedKeyboardLayout(file = path.join(getTypeMateDataDir(), "vscode-keyboard-layout.txt"), isAlive = isProcessRunning) {
+  try {
+    const match = fs.readFileSync(file, "utf8").trim().match(/^([1-9]\d*)\|([1-9]\d*)$/u);
+    if (!match || Number(match[2]) > 0xFFFF || !isAlive(Number(match[1]))) return null;
+    return Number(match[2]) === RUSSIAN_KEYBOARD_LANG_ID;
+  } catch {
+    return null;
+  }
 }
 
 function queryRussianKeyboardLayoutWindows() {
@@ -42,80 +56,47 @@ function queryRussianKeyboardLayoutWindows() {
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", buildRussianKeyboardLayoutScript()],
       { windowsHide: true, timeout: 1200 },
-      (error) => {
-        if (error && error.code !== 1) {
-          resolve(true);
-          return;
-        }
-        resolve(!error);
-      },
+      (error) => resolve(!error ? true : error.code === 1 ? false : null),
     );
   });
 }
 
+function refreshLayoutFromWindows() {
+  if (pending) return pending;
+  if (Date.now() - checkedAt < LAYOUT_CACHE_MS) return Promise.resolve(cachedLayout);
+  const request = queryRussianKeyboardLayoutWindows().then((value) => {
+    if (pending === request) {
+      cachedLayout = value;
+      checkedAt = Date.now();
+      pending = null;
+    }
+    return value;
+  });
+  pending = request;
+  return request;
+}
+
 async function isRussianKeyboardLayoutActive() {
-  if (layoutConfig.forceRussianLayout === true) {
-    return true;
-  }
-  if (layoutConfig.forceRussianLayout === false) {
-    return false;
-  }
-  if (process.platform !== "win32") {
-    return true;
-  }
-
-  const now = Date.now();
-  if (layoutCache.value !== null && now - layoutCache.checkedAt < LAYOUT_CACHE_MS) {
-    return layoutCache.value;
-  }
-  if (layoutCache.pending) {
-    return layoutCache.pending;
-  }
-
-  layoutCache.pending = queryRussianKeyboardLayoutWindows()
-    .then((value) => {
-      layoutCache.value = value;
-      layoutCache.checkedAt = Date.now();
-      return value;
-    })
-    .catch(() => {
-      layoutCache.value = true;
-      layoutCache.checkedAt = Date.now();
-      return true;
-    })
-    .finally(() => {
-      layoutCache.pending = null;
-    });
-
-  return layoutCache.pending;
+  if (forcedLayout !== null) return forcedLayout;
+  if (process.platform !== "win32") return true;
+  const published = readPublishedKeyboardLayout();
+  return published ?? (await refreshLayoutFromWindows()) ?? true;
 }
 
 function shouldApplyRussianQuoteCorrectionSync() {
-  if (layoutConfig.forceRussianLayout === true) {
-    return true;
-  }
-  if (layoutConfig.forceRussianLayout === false) {
-    return false;
-  }
-  if (process.platform !== "win32") {
-    return true;
-  }
-  if (layoutCache.value !== null) {
-    return layoutCache.value;
-  }
-  return true;
+  if (forcedLayout !== null) return forcedLayout;
+  if (process.platform !== "win32") return true;
+  const published = readPublishedKeyboardLayout();
+  if (published !== null) return published;
+  void refreshLayoutFromWindows();
+  return cachedLayout ?? true;
 }
 
 function refreshRussianKeyboardLayoutCache() {
-  if (layoutConfig.forceRussianLayout === true || layoutConfig.forceRussianLayout === false) {
-    return;
+  clearKeyboardLayoutCache();
+  if (forcedLayout === null && process.platform === "win32" && readPublishedKeyboardLayout() === null) {
+    void refreshLayoutFromWindows();
   }
-  if (process.platform !== "win32") {
-    layoutCache.value = true;
-    layoutCache.checkedAt = Date.now();
-    return;
-  }
-  isRussianKeyboardLayoutActive().catch(() => {});
 }
 
 module.exports = {
@@ -123,6 +104,7 @@ module.exports = {
   configureKeyboardLayout,
   clearKeyboardLayoutCache,
   buildRussianKeyboardLayoutScript,
+  readPublishedKeyboardLayout,
   isRussianKeyboardLayoutActive,
   shouldApplyRussianQuoteCorrectionSync,
   refreshRussianKeyboardLayoutCache,

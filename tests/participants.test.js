@@ -1597,3 +1597,12 @@ ExitApp(0)
     }
   },
 );
+
+test("lowercase abbreviations stay available alongside uppercase speaker roles", () => {
+  assert.equal(api.createLineStartSpeakerRoleExpansionPlan(textDocument(["м"]), insertionChange(0, 0, "м")), null);
+  assert.equal(api.createLineStartSpeakerRoleExpansionPlan(textDocument(["р"]), insertionChange(0, 0, "р")), null);
+  assert.equal(api.createLineStartSpeakerRoleExpansionPlan(textDocument(["М"]), insertionChange(0, 0, "М")).replacement, "Модератор: ");
+  const suggestions = new Map([["ма", { abbr: "ма", replacement: "Марина:", rawReplacement: "Марина:" }]]);
+  const plan = api.createHotstringExpansionPlan(textDocument(["ма "]), insertionChange(0, 2, " "), suggestions);
+  assert.equal(plan.replacement, "Марина: ");
+});

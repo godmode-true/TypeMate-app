@@ -906,50 +906,16 @@ test("Ctrl/Cmd+Right navigate words instead of accepting inline ghosts", () => {
   assert.ok(bindings.some((entry) => entry.key === "right" && entry.command === "-editor.action.inlineSuggest.commit"));
 });
 
-test("Ctrl+Slash accepts the visible inline ghost with a leading comma", () => {
-  const commandId = "typemate.acceptInlineCompletionWithComma";
-  const command = packageJson.contributes.commands.find((entry) => entry.command === commandId);
-  const binding = packageJson.contributes.keybindings.find((entry) => entry.command === commandId);
-  assert.ok(command);
-  // Owned by configurable TypeMate Hotkeys, not a fixed VS Code binding.
-  assert.equal(binding, undefined);
-
-  const completion = { insertText: "нежели ", prefix: "" };
-  const prefix = "врачам не хватает информации ";
-  assert.deepEqual(api.resolveCommaPrefixedInlineCompletion(prefix, completion), {
-    replaceStartCharacter: prefix.trimEnd().length,
-    insertText: ", нежели ",
-  });
-  assert.deepEqual(api.resolveCommaPrefixedInlineCompletion("информации,  ", completion), {
-    replaceStartCharacter: "информации,".length,
-    insertText: " нежели ",
-  });
-  const plan = api.createCommaPrefixedInlineCompletionPlan(
-    textDocument([prefix]),
-    { line: 0, character: prefix.length },
-    completion,
-  );
-  assert.equal(plan.insertText, ", нежели ");
-  assert.equal(plan.replaceFrom.line, 0);
-  assert.equal(plan.replaceFrom.character, prefix.trimEnd().length);
-  assert.equal(api.resolveCommaPrefixedInlineCompletion("", completion), null);
-  assert.equal(api.resolveCommaPrefixedInlineCompletion("информации. ", completion), null);
-  assert.equal(api.resolveCommaPrefixedInlineCompletion("информации ", { ...completion, prefix: "неж" }), null);
-
+test("ordinary Tab and the legacy accept binding do not add a comma to a subtitle suggestion", () => {
+  const { normalizeSubtitleSuggestionSpacing } = require("../vscode-extension/typemate-vscode/lib/punctuation-spacing");
+  assert.equal(normalizeSubtitleSuggestionSpacing(",  согласен ", "Обычно ", " "), "согласен");
+  assert.equal(normalizeSubtitleSuggestionSpacing("согласен", "Да,", ""), " согласен");
+  assert.equal(normalizeSubtitleSuggestionSpacing(", согласен,", "Да", ""), " согласен");
+  assert.equal(normalizeSubtitleSuggestionSpacing("12,5", "цена ", ""), "12,5");
+  const command = packageJson.contributes.commands.find((entry) => entry.command === "typemate.acceptInlineCompletionWithComma");
+  assert.equal(command, undefined);
   const hotkeysSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys.ahk"), "utf8");
-  const handlersSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys_handlers.ahk"), "utf8");
-  const requestSource = fs.readFileSync(
-    path.resolve(__dirname, "../vscode-extension/typemate-vscode/lib/editor-command-request.js"),
-    "utf8",
-  );
-  assert.match(hotkeysSource, /id: "acceptInlineCompletionWithComma"/u);
-  assert.match(hotkeysSource, /defaultBinding: "\^vkBF"/u);
-  assert.match(
-    hotkeysSource,
-    /case "typingWithInlineCompletion":[\s\S]*?ReadInlineCompletionFindWord\(\) != ""/u,
-  );
-  assert.match(handlersSource, /RequestEditorCommand\("typemate\.acceptInlineCompletionWithComma"\)/u);
-  assert.match(requestSource, /"typemate\.acceptInlineCompletionWithComma"/u);
+  assert.doesNotMatch(hotkeysSource, /id: "acceptInlineCompletionWithComma"/u);
 });
 
 test("Ctrl+Shift+Space accepts the next word after the current inline ghost", () => {

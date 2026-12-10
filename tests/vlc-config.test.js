@@ -1593,7 +1593,7 @@ test("VLC user playback hotkeys cancel every delayed timeline restore generation
   );
   assert.match(
     vlcControllerSource,
-    /static GetScrubSeekSnapshot\(\)[\s\S]*?ProbeStatusForControl\(/u,
+    /static GetScrubSeekSnapshot\(allowCached := true\)[\s\S]*?ProbeStatusForControl\(/u,
   );
   assert.match(
     vlcControllerSource,
@@ -1677,7 +1677,7 @@ test("VLC user playback hotkeys cancel every delayed timeline restore generation
   assert.match(vlcControllerSource, /static rewindPlayWindowMs := 180/u);
   assert.match(
     vlcControllerSource,
-    /static GetScrubSeekSnapshot\(\)[\s\S]*?ProjectCachedScrubSnapshot\(\)[\s\S]*?ProbeStatusForControl\(/u,
+    /static GetScrubSeekSnapshot\(allowCached := true\)[\s\S]*?if allowCached[\s\S]*?ProjectCachedScrubSnapshot\(\)[\s\S]*?ProbeStatusForControl\(/u,
   );
   assert.match(
     vlcControllerSource,
@@ -1687,29 +1687,17 @@ test("VLC user playback hotkeys cancel every delayed timeline restore generation
     const rewindStart = handlersSource.indexOf("RewindVlc(");
     const rewindEnd = handlersSource.indexOf("ForwardScrubVlc(", rewindStart + 1);
     const rewindBody = handlersSource.slice(rewindStart, rewindEnd > rewindStart ? rewindEnd : handlersSource.length);
-    assert.match(
-      rewindBody,
-      /CachedPlaybackState\(8000\) != "playing"[\s\S]*?ForceResumeScrub\(\)/u,
-    );
-    assert.match(rewindBody, /SeekScrubPosition\(position\)/u);
+    assert.match(rewindBody, /GetScrubSeekSnapshot\(false\)/u);
+    assert.match(rewindBody, /while \(first \|\| .*ShouldContinueHotkeyHold/u);
+    assert.match(rewindBody, /if !VlcController\.SeekScrubPosition\(target\)\s*break/u);
     assert.match(rewindBody, /SleepScrubPlayWindow\(/u);
     assert.match(
       rewindBody,
       /ScrubStepSeconds\(startTick, tick,\s*VlcController\.rewindBaseStepSeconds, VlcController\.rewindMaxStepSeconds\)[\s\S]*?AdvanceScrubPosition\([\s\S]*?-stepSeconds/u,
     );
-    assert.match(
-      rewindBody,
-      /lastTick := tick[\s\S]*?SeekScrubPosition\(position\)/u,
-      "rewind must keep elapsed play time in the open-loop position (no post-sleep lastTick reset)",
-    );
-    assert.doesNotMatch(
-      rewindBody,
-      /SeekScrubPosition\(position\)[\s\S]*?ForceResumeScrub\(\)/u,
-    );
-    assert.doesNotMatch(
-      rewindBody,
-      /lastTick := A_TickCount[\s\S]*?SleepScrubPlayWindow[\s\S]*?lastTick := A_TickCount/u,
-    );
+    assert.match(rewindBody, /lastSeekTick := A_TickCount[\s\S]*?if .*ShouldContinueHotkeyHold[\s\S]*?break[\s\S]*?ForceResumeScrub\(\)/u);
+    assert.match(rewindBody, /if resumeForHearing && VlcController\.SendScrubCommand\("pl_forcepause"/u);
+    assert.match(rewindBody, /KeyWait\(triggerKey\)[\s\S]*?transportGesture := ""/u);
   }
 });
 

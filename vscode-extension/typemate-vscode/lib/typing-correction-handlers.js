@@ -5,6 +5,7 @@ const {
   getSingleInsertChangeEditorContext,
   applyDocumentReplacePlan,
   createTypingCorrectionFlagSetter,
+  typingChangeTime,
   isUndoChange,
   isRestoredWordAtBoundary,
   enqueueTypingCorrectionTask,
@@ -124,7 +125,8 @@ function armDoubleSpaceCommaAfterWordCorrection(document, change, plan, config) 
   }
   const { line, character } = change.range.start;
   const space = character + plan.replacement.length - (plan.end.character - plan.start.character);
-  const arm = createDoubleSpaceCommaPlan(document, { ...change, range: { start: { line, character: space } } });
+  const arm = createDoubleSpaceCommaPlan(document,
+    { ...change, range: { start: { line, character: space } } }, null, typingChangeTime(change));
   doubleSpaceCommaCandidate = arm?.candidate ?? null;
 }
 
@@ -169,14 +171,15 @@ function buildHotstringExpansionCapitalizationOptions(config = vscode.workspace.
   };
 }
 
-function afterHotstringExpansionApplied(editor, plan) {
+function afterHotstringExpansionApplied(editor, plan, typedSpaceAt) {
   afterTypingTextMutation(editor);
   handlersConfig.updateHotstringHintUi();
   const config = vscode.workspace.getConfiguration("typemate");
   if (!config.get("doubleSpaceCommaEnabled", true)) {
     return;
   }
-  const candidate = createDoubleSpaceCommaCandidateAfterHotstringExpansion(editor.document, plan);
+  if (!Number.isFinite(typedSpaceAt)) return;
+  const candidate = createDoubleSpaceCommaCandidateAfterHotstringExpansion(editor.document, plan, typedSpaceAt);
   if (candidate) {
     doubleSpaceCommaCandidate = candidate;
   }
@@ -342,11 +345,8 @@ async function applyRussianQuoteCorrection(event) {
   if (!context) {
     return false;
   }
-  if (!shouldApplyRussianQuoteCorrection()) {
-    return false;
-  }
   const plan = createRussianQuoteCorrectionPlan(context.document, context.change);
-  if (!plan) {
+  if (!plan || !shouldApplyRussianQuoteCorrection()) {
     return false;
   }
   return applyDocumentReplacePlan(context.editor, plan, {
@@ -361,9 +361,6 @@ async function applyRussianInnerQuoteNormalization(event) {
   }
   const config = vscode.workspace.getConfiguration("typemate");
   if (!config.get("russianQuoteCorrectionEnabled", true)) {
-    return false;
-  }
-  if (!shouldApplyRussianQuoteCorrection()) {
     return false;
   }
   const editor = vscode.window.activeTextEditor;
@@ -385,6 +382,9 @@ async function applyRussianInnerQuoteNormalization(event) {
     const plan = createRussianInnerQuoteNormalizationPlan(editor.document, lineNumber);
     if (!plan) {
       continue;
+    }
+    if (!shouldApplyRussianQuoteCorrection()) {
+      return changed;
     }
     const cursor = editor.selection.active;
     const keepCursor =
@@ -454,10 +454,7 @@ async function applyDoubleSpaceComma(event) {
     return false;
   }
   const config = vscode.workspace.getConfiguration("typemate");
-  if (!config.get("doubleSpaceCommaEnabled", true)) {
-    resetDoubleSpaceCommaCandidate();
-    return false;
-  }
+  const commaEnabled = config.get("doubleSpaceCommaEnabled", true);
   const context = getSingleInsertChangeEditorContext(event);
   const change = (context && context.change) || event.contentChanges[0];
   const document = (context && context.document) || event.document;
@@ -465,7 +462,7 @@ async function applyDoubleSpaceComma(event) {
     resetDoubleSpaceCommaCandidate();
     return false;
   }
-  const now = Date.now();
+  const now = typingChangeTime(change);
   const { line: spaceLine, character: spaceCharacter } = change.range.start;
   const restoredWord = change.text === " " && isRestoredWordAtBoundary(document, change.range.start);
   const rememberedPlan = !restoredWord && change.text === " " && spaceCharacter > 0 &&
@@ -502,6 +499,7 @@ async function applyDoubleSpaceComma(event) {
     DOUBLE_SPACE_COMMA_TIMEOUT_MS,
     {
       hotstringSuggestions: suggestions,
+      allowComma: commaEnabled,
     },
   );
   if (!plan) {
@@ -535,7 +533,7 @@ async function applyDoubleSpaceComma(event) {
       ),
     });
   }
-  const wordPlan = rememberedPlan || layoutPlan;
+  const wordPlan = plan.replacement === ", " ? rememberedPlan || layoutPlan : null;
   const replacementPlan = wordPlan ? {
     ...plan,
     start: wordPlan.start,
@@ -554,6 +552,7 @@ async function applyDoubleSpaceComma(event) {
     // Fast typing after the second Space must not be yanked back to the ", " landing spot.
     preserveCaretIfAhead: true,
     afterApplied: (editor) => {
+      if (plan.candidate) doubleSpaceCommaCandidate = plan.candidate;
       if (layoutPlan) {
         previousLayoutCorrectionByDocument.set(document, {
           line: layoutCandidate.line, character: layoutCandidate.start, word: layoutCandidate.replacement,
@@ -630,14 +629,7 @@ async function applyTypedPunctuation(event) {
   return applyDocumentReplacePlan(editor, plan, {
     setApplyingFlag: createTypingCorrectionFlagSetter("punctuationSpacing"),
     moveCursor: false,
-    afterApplied: () => {
-      if (change.text === " ") {
-        const oldSpace = change.range.start.character;
-        const delta = plan.replacement.length - (plan.end.character - plan.start.character);
-        rebaseDoubleSpaceCommaCandidate(document, plan.start.line, oldSpace, oldSpace + delta, document.lineAt(plan.start.line).text);
-      }
-      afterTypingTextMutation(editor);
-    },
+    afterApplied: afterTypingTextMutation,
   });
 }
 
@@ -677,7 +669,9 @@ async function applyHotstringExpansion(event) {
     undoStopAfter: true,
     moveCursor: plan.cursor.line === plan.start.line,
     revealCursor: true,
-    afterApplied: afterHotstringExpansionApplied,
+    afterApplied: (editor) => afterHotstringExpansionApplied(
+      editor, plan, context.change.text === " " ? typingChangeTime(context.change) : undefined,
+    ),
   });
 }
 

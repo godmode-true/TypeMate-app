@@ -2,7 +2,7 @@
   "name": "typemate-vscode",
   "displayName": "TypeMate",
   "description": "Инструменты TypeMate для расшифровки и проверки текста в VS Code.",
-  "version": "0.3.110",
+  "version": "0.3.111",
   "publisher": "typemate",
   "icon": "icon.png",
   "engines": {
@@ -201,10 +201,6 @@
         "title": "TypeMate: Вставить подсказку"
       },
       {
-        "command": "typemate.acceptInlineCompletionWithComma",
-        "title": "TypeMate: Вставить подсказку с запятой"
-      },
-      {
         "command": "typemate.acceptSkippedWordInlineCompletion",
         "title": "TypeMate: Вставить следующее слово подсказки"
       },
@@ -317,12 +313,12 @@
         "typemate.doubleSpaceCommaEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Ставить запятую и один пробел при двойном пробеле после слова, числа или времени вроде 02:00."
+          "description": "Ставить запятую и один пробел после двух быстрых нажатий пробела подряд."
         },
         "typemate.typingPunctuationEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Добавлять недостающие пробелы и однозначные запятые в текущей фразе, оформлять сочетания многоточия со знаками вопроса и восклицания при наборе TXT и SRT."
+          "description": "Исправлять пробелы вокруг знаков препинания и оформлять многоточие при наборе TXT и SRT."
         },
         "typemate.capitalizationCorrectionEnabled": {
           "type": "boolean",
@@ -450,7 +446,7 @@
         "typemate.paragraphPunctuationCheckEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Помечать абзацы, в конце которых не хватает знака препинания или таймкода."
+          "description": "Показывать ошибки в пробелах и проверять, есть ли в конце абзаца знак препинания или таймкод."
         },
         "typemate.paragraphEndPeriodOnEnterEnabled": {
           "type": "boolean",

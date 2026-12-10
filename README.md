@@ -23,7 +23,7 @@ TypeMate и расширение обмениваются сообщениями
 
 ## Разработка и сборка
 
-Для настольной сборки нужны Windows x64, AutoHotkey v2 x64 и Ahk2Exe. Публичная сборка использует AutoHotkey v2.1-alpha.18. Для тестов и сборки расширения используйте Node.js 24 и Python 3.12. Зависимости Python для тестов указаны в [конфигурации CI](.github/workflows/check.yml).
+Для настольной сборки нужны Windows x64 и Ahk2Exe. Сборка загружает проверенный AutoHotkey 2.0.33, как в тестах CI. Для тестов и сборки расширения используйте Node.js 24 и Python 3.12. Зависимости Python для тестов указаны в [конфигурации CI](.github/workflows/check.yml).
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1

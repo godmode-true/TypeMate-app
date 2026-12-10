@@ -59,7 +59,6 @@ class HotkeySettings {
         add({ id: "moveToLineStart", group: "Текст", title: "Перейти в начало строки", description: "Переносит курсор в начало строки, как клавиша Home.", context: "typing", contextName: "При наборе текста", defaultBinding: "!vkBE", handler: ObjBindMethod(this, "MoveToLineStart") })
         add({ id: "quickFix", group: "Текст", title: "Исправить опечатку или выбрать вариант", description: "Показывает варианты для ближайшей опечатки слева или сразу применяет единственный. Стрелки меняют выбор.", context: "typing", contextName: "При наборе текста", defaultBinding: "RShift", passThrough: true, handler: ObjBindMethod(this, "QuickFixAction") })
         add({ id: "findReplaceTranscript", group: "Текст", title: "Найти и заменить в расшифровке", description: "Ищет и заменяет текст в текущих автосубтитрах. Поля помнят последнее значение.", context: "typingOrFindReplaceDialog", contextName: "VS Code/Cursor или окно замены", defaultBinding: "^!F", handler: ObjBindMethod(this, "FindReplaceTranscript") })
-        add({ id: "acceptInlineCompletionWithComma", group: "Текст", title: "Подсказка: принять с запятой", description: "Принимает видимую inline-подсказку и ставит перед ней запятую. По умолчанию Ctrl+. в русской раскладке (Ctrl+/ в английской); обычный Tab принимает без запятой.", context: "typingWithInlineCompletion", contextName: "При видимой подсказке", defaultBinding: "^vkBF", handler: ObjBindMethod(this, "AcceptInlineCompletionWithCommaAction") })
         add({ id: "acceptSkippedWordInlineCompletion", group: "Текст", title: "Пропустить подсказанное слово", description: "Вставляет слово, которое следует за видимой подсказкой.", context: "typing", contextName: "При наборе текста", defaultBinding: "^+Space", handler: ObjBindMethod(this, "AcceptSkippedWordInlineCompletionAction") })
         add({ id: "openHotstringCreateDialog", group: "Текст", title: "Добавить сокращение", description: "Открывает в VS Code форму с ярлыком и текстом замены. Повторное нажатие закрывает форму.", context: "typingOrHotstringCreateDialog", contextName: "VS Code/Cursor или окно добавления", defaultBinding: "^!S", handler: ObjBindMethod(this, "OpenHotstringCreateDialog") })
         add({ id: "zoomOut", group: "Текст", title: "Уменьшить масштаб редактора", description: "Делает текст и кнопки редактора мельче.", context: "typing", contextName: "При наборе текста", defaultBinding: "^!WheelDown", handler: ObjBindMethod(this, "ZoomOut") })
@@ -71,7 +70,7 @@ class HotkeySettings {
         add({ id: "vlcJumpForward", group: "Видео", title: "Короткая перемотка вперёд", description: "Перематывает VLC на его самый короткий шаг вперёд, сохраняя фокус в редакторе.", context: "typingWithVlc", contextName: "Редактор + VLC", defaultBinding: "!Right", handler: ObjBindMethod(this, "VlcJumpVeryShortAction", true) })
         add({ id: "vlcPlayPause", group: "Видео", title: "Пауза / перемотка вперед", description: "Короткое нажатие ставит VLC на паузу или продолжает воспроизведение. Удержание плавно перематывает вперед с ускорением.", context: "vlcControl", contextName: "В любом окне при VLC", defaultBinding: "CapsLock", handler: ObjBindMethod(this, "VlcPlayPauseAction") })
         add({ id: "vlcJumpFromEnd", group: "Видео", title: "Перейти за несколько минут до конца записи", description: "Открывает поле, где можно указать, сколько минут должно остаться до конца записи.", context: "vlcOpen", contextName: "При открытом VLC", defaultBinding: "^!J", handler: ObjBindMethod(this, "VlcJumpFromEndAction") })
-        add({ id: "vlcEndAliasPlayPause", group: "Видео", title: "Перемотать VLC назад", description: "Скачками назад с короткими слышимыми кусками речи, чтобы было ясно, когда отпустить.", context: "vlcControl", contextName: "В любом окне при VLC", defaultBinding: "+CapsLock", handler: ObjBindMethod(this, "VlcRewindAction") })
+        add({ id: "vlcEndAliasPlayPause", group: "Видео", title: "Перемотать VLC назад", description: "Короткое нажатие отматывает на один шаг. Удержание ускоряет перемотку и даёт услышать фрагменты речи.", context: "vlcControl", contextName: "В любом окне при VLC", defaultBinding: "+CapsLock", handler: ObjBindMethod(this, "VlcRewindAction") })
 
         plainNameDefaults := ["!1", "!2", "!3", "!4", "!5", "!6", "!7", "!8", "!9", "!0", "!-", "!="]
         changeNameDefaults := ["^1", "^2", "^3", "^4", "^5", "^6", "^7", "^8", "^9", "^0", "^-", "^="]
@@ -175,45 +174,42 @@ class HotkeySettings {
 
     static RegisterAll() {
         this.UnregisterRegistered()
-        seen := Map()
+        seen := []
 
         for def in this.Definitions() {
             binding := this.bindings.Get(def.id, def.defaultBinding)
-            key := this.ConflictKey(def.context, binding)
-            if (seen.Has(key)) {
+            if this.IsReservedWindowsBinding(binding) || this.FindRegisteredConflict(def, binding, seen)
                 binding := def.defaultBinding
+
+            registered := !this.FindRegisteredConflict(def, binding, seen)
+                && this.TryRegisterDefinition(def, binding)
+            if !registered && binding != def.defaultBinding {
+                binding := def.defaultBinding
+                registered := !this.FindRegisteredConflict(def, binding, seen)
+                    && this.TryRegisterDefinition(def, binding)
+            }
+            if !registered {
+                this.ReportHotkeyRegistrationError(def, binding)
+                continue
+            }
+
+            if (this.bindings.Get(def.id, def.defaultBinding) != binding) {
                 this.bindings[def.id] := binding
                 IniWrite(binding, this.SettingsPath(), this.section, def.id)
-                key := this.ConflictKey(def.context, binding)
             }
-
-            if this.TryRegisterDefinition(def, binding) {
-                this.registered[def.id] := this.RegistrationName(def, binding)
-                seen[key] := def.id
-                continue
-            }
-
-            if (binding = def.defaultBinding) {
-                this.ReportHotkeyRegistrationError(def, binding)
-                continue
-            }
-
-            binding := def.defaultBinding
-            this.bindings[def.id] := binding
-            IniWrite(binding, this.SettingsPath(), this.section, def.id)
-            key := this.ConflictKey(def.context, binding)
-            if (seen.Has(key)) {
-                this.ReportHotkeyRegistrationError(def, binding)
-                continue
-            }
-
-            if this.TryRegisterDefinition(def, binding, true) {
-                this.registered[def.id] := this.RegistrationName(def, binding)
-                seen[key] := def.id
-            }
+            this.registered[def.id] := this.RegistrationName(def, binding)
+            seen.Push({ context: def.context, binding: binding })
         }
 
         this.VerifyCriticalHotkeysRegistered()
+    }
+
+    static FindRegisteredConflict(def, binding, seen) {
+        for other in seen {
+            if this.BindingsConflict(def.context, binding, other.context, other.binding)
+                return true
+        }
+        return false
     }
 
     static SetBinding(id, binding) {
@@ -230,6 +226,9 @@ class HotkeySettings {
 
         if this.IsTypingPrefixCombo(binding)
             return this.Result(false, id, this.Binding(id), "Нельзя использовать Пробел как первую клавишу комбинации — это ломает печать.")
+
+        if this.IsReservedWindowsBinding(binding)
+            return this.Result(false, id, this.Binding(id), "Это сочетание зарезервировано для Windows.")
 
         if this.HasConflict(id, binding, &conflict)
             return this.Result(false, id, this.Binding(id), "Эти клавиши уже используются для «" conflict.title "».")
@@ -406,9 +405,6 @@ class HotkeySettings {
         switch context {
             case "typing":
                 predicate := (*) => EditorContext.IsTypingTargetActive()
-            case "typingWithInlineCompletion":
-                predicate := (*) => EditorContext.IsTypingTargetActive()
-                    && FindReplaceDialog.ReadInlineCompletionFindWord() != ""
             case "typingOrFindReplaceDialog":
                 predicate := (*) => EditorContext.IsTypingTargetActive() || FindReplaceDialog.IsDialogForeground()
             case "typingOrHotstringCreateDialog":
@@ -476,13 +472,8 @@ class HotkeySettings {
         def := this.DefinitionById(id)
         if !IsObject(def)
             return false
-
-        binding := this.NormalizeBinding(binding)
-        key := this.ConflictKey(def.context, binding)
         for other in this.Definitions() {
-            if (other.id = id)
-                continue
-            if (this.ConflictKey(other.context, this.Binding(other.id)) = key) {
+            if (other.id != id && this.BindingsConflict(def.context, binding, other.context, this.Binding(other.id))) {
                 conflict := other
                 return true
             }
@@ -490,12 +481,47 @@ class HotkeySettings {
         return false
     }
 
-    static ConflictKey(context, binding) {
-        return this.ConflictContext(context) "|" StrLower(this.NormalizeBinding(binding))
+    static BindingsConflict(context, binding, otherContext, otherBinding) {
+        if (this.ConflictSignature(binding) != this.ConflictSignature(otherBinding))
+            return false
+        if (context = "windowsScreenshot" || otherContext = "windowsScreenshot") {
+            other := context = "windowsScreenshot" ? otherContext : context
+            if (other = "wordOrVlc" || other = "vlcOpen")
+                return false
+        }
+        if (context = "typingNoVlc" || otherContext = "typingNoVlc") {
+            other := context = "typingNoVlc" ? otherContext : context
+            if (other = "typingWithVlc" || other = "vlcOpen" || other = "vlcControl")
+                return false
+        }
+        return true
     }
 
-    static ConflictContext(context) {
-        return context
+    static ConflictSignature(binding) {
+        name := this.NormalizeBinding(binding)
+        if InStr(name, " & ") || !RegExMatch(name, "^([<>!^+#]*)(.+)$", &parts)
+            return StrLower(name)
+        modifiers := ""
+        for symbol in ["#", "^", "!", "+"] {
+            if InStr(parts[1], symbol)
+                modifiers .= symbol
+        }
+        key := StrLower(parts[2])
+        try {
+            vk := GetKeyVK(key)
+            if vk
+                key := "vk" Format("{:02X}", vk)
+        }
+        return modifiers "|" key
+    }
+
+    static IsReservedWindowsBinding(binding) {
+        signature := this.ConflictSignature(binding)
+        for reserved in ["!Tab", "#Tab", "#Space", "^!Delete", "!Shift", "!LShift", "!RShift"] {
+            if (signature = this.ConflictSignature(reserved))
+                return true
+        }
+        return false
     }
 
     static DefinitionById(id) {
@@ -1019,7 +1045,6 @@ class HotkeySettings {
             return
         return QuickFix()
     }
-    static AcceptInlineCompletionWithCommaAction(*) => AcceptInlineCompletionWithComma()
     static AcceptSkippedWordInlineCompletionAction(*) => AcceptSkippedWordInlineCompletion()
     static FindReplaceTranscript(*) {
         this.GuardModifierState()

@@ -1,4 +1,4 @@
-const { isRussianKeyboardLayoutActive, shouldApplyRussianQuoteCorrectionSync, configureKeyboardLayout, refreshRussianKeyboardLayoutCache } = require("./keyboard-layout");
+const { shouldApplyRussianQuoteCorrectionSync, configureKeyboardLayout, refreshRussianKeyboardLayoutCache } = require("./keyboard-layout");
 
 const OUTER_OPEN = "«";
 const OUTER_CLOSE = "»";

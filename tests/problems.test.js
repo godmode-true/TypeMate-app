@@ -266,7 +266,7 @@ test("problem navigation commands are contributed", () => {
   );
   assert.match(
     typingCorrectionsSource,
-    /TYPING_CORRECTION_PIPELINE[\s\S]*?"applyHotstringExpansion"[\s\S]*?"applyDoubleSpaceComma"[\s\S]*?"applyCapitalizationCorrection"/u,
+    /TYPING_CORRECTION_PIPELINE[\s\S]*?"applyDoubleSpaceComma"[\s\S]*?"applyHotstringExpansion"[\s\S]*?"applyCapitalizationCorrection"/u,
   );
   const inlineCompletionProviderSource = fs.readFileSync(
     path.resolve(__dirname, "../vscode-extension/typemate-vscode/lib/inline-completion-provider.js"),

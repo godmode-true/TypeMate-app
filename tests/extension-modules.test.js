@@ -484,8 +484,7 @@ test("typing correction pipeline applies Russian quotes before hotstrings", () =
   );
   assert.ok(russianIndex < hotstringIndex, "Russian quotes must run before hotstring expansion");
   assert.ok(hotstringIndex < punctuationSpacingIndex, "hotstring expansion must run before punctuation spacing");
-  assert.ok(punctuationSpacingIndex < commaIndex, "punctuation spacing must run before double-space comma");
-  assert.ok(hotstringIndex < commaIndex, "hotstring expansion must run before double-space comma");
+  assert.ok(commaIndex < hotstringIndex, "record the first typed Space even if a later rule edits the word");
   assert.ok(hyphenIndex < capitalizationIndex, "hyphen correction must run before capitalization");
   assert.match(source, /applyRussianInnerQuoteNormalization/u);
   assert.match(source, /APPLYING_FLAG_STALE_MS = 2000/u);
@@ -1081,10 +1080,8 @@ test("speaker paragraph handlers stay in dedicated module", () => {
 test("inline completion actions stay in dedicated module", () => {
   const moduleSource = readSource("lib/inline-completion-actions.js");
   assert.match(moduleSource, /function queueAcceptPreferredInlineCompletion\(/u);
-  assert.match(moduleSource, /function queueAcceptInlineCompletionWithComma\(/u);
   assert.match(moduleSource, /function queueAcceptSkippedWordInlineCompletion\(/u);
   assert.match(moduleSource, /function handleAcceptPreferredInlineCompletion\(/u);
-  assert.match(moduleSource, /function handleAcceptInlineCompletionWithComma\(/u);
   assert.match(moduleSource, /function handleAcceptSkippedWordInlineCompletion\(/u);
   assert.match(moduleSource, /function resolveSkippedWordInlineCompletion\(/u);
   assert.match(moduleSource, /function removeTrailingTabCharacter\(/u);

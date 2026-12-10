@@ -89,8 +89,9 @@ function buildTypeMateCommandRegistrations(handlers) {
       handler: () => handlers.queueAcceptPreferredInlineCompletion(),
     },
     {
+      // Existing custom keybindings accept the same suggestion as Tab.
       command: "typemate.acceptInlineCompletionWithComma",
-      handler: () => handlers.queueAcceptInlineCompletionWithComma(),
+      handler: () => handlers.queueAcceptPreferredInlineCompletion(),
     },
     {
       command: "typemate.acceptSkippedWordInlineCompletion",

@@ -16,7 +16,7 @@ function createLineStartSpeakerRoleExpansionPlan(document, change) {
   if (insertedChars.length !== 1) {
     return null;
   }
-  const label = SPEAKER_ROLE_LINE_START_TRIGGERS.get(insertedChars[0].toUpperCase());
+  const label = SPEAKER_ROLE_LINE_START_TRIGGERS.get(insertedChars[0]);
   if (!label) {
     return null;
   }

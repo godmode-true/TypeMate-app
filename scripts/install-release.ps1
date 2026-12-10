@@ -160,14 +160,14 @@ function Get-ReleaseDownload {
 function Prepare-ReleaseDependencies {
     param([string] $Candidate, [string] $InstallDir, [string] $Downloads)
 
-    $playerName = "vlc-3.0.23"
+    $playerName = "vlc-3.0.24"
     $target = Join-Path $InstallDir "player\$playerName"
     $expectedFiles = @("vlc.exe", "libvlc.dll", "libvlccore.dll", "lua\http\requests\status.xml")
     $playerReady = -not ($expectedFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $target $_) -PathType Leaf) })
-    if (-not $playerReady -or (Get-Item -LiteralPath "$target\vlc.exe").VersionInfo.FileVersion -ne "3.0.23") {
-        $name = "vlc-3.0.23-win64.zip"
-        $url = "https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/$name"
-        $hash = "992D19DBD0B8A7CDE9167D2F7780B1EF6F92ACC8A71ACFA736101A21F35181E1"
+    if (-not $playerReady -or (Get-Item -LiteralPath "$target\vlc.exe").VersionInfo.FileVersion -ne "3.0.24") {
+        $name = "vlc-3.0.24-win64.zip"
+        $url = "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/$name"
+        $hash = "FCF30850371AD10C9373CC4F0F4501E7DEE49E3E9AE9F20C72FB2661A1CA6323"
         $archive = Get-ReleaseDownload $name $url $hash $Downloads "VLC"
         $player = Join-Path $Candidate "player"
         Expand-Archive -LiteralPath $archive -DestinationPath $player

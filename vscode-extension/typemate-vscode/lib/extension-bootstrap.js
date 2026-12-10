@@ -53,11 +53,15 @@ function activate(context) {
   try {
     extensionActivate(context);
     const extensionVersion = require("../package.json").version || "";
-    try {
-      writeExtensionActiveMarker(extensionVersion);
-    } catch (error) {
-      console.warn("TypeMate: could not record extension activation", error);
-    }
+    const publishActiveMarker = (focused) => {
+      try {
+        writeExtensionActiveMarker(extensionVersion, process.env, undefined, focused);
+      } catch (error) {
+        console.warn("TypeMate: could not record extension activation", error);
+      }
+    };
+    publishActiveMarker(vscode.window.state?.focused !== false);
+    context.subscriptions.push(vscode.window.onDidChangeWindowState(({ focused }) => publishActiveMarker(focused)));
     const channel = vscode.window.createOutputChannel("TypeMate");
     context.subscriptions.push(channel);
     channel.appendLine(`TypeMate extension activated (v${extensionVersion}).`);

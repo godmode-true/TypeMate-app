@@ -1,6 +1,6 @@
 const fs = require("fs");
 const vscode = require("vscode");
-const { takeRequestFile } = require("./request-mailbox");
+const { takeNextRequest } = require("./request-mailbox");
 
 const QUICK_FIX_REQUEST_FILE = "vscode-quick-fix-request.json";
 const QUICK_FIX_REQUEST_MAX_AGE_MS = 2000;
@@ -50,14 +50,14 @@ async function processQuickFixRequest() {
 
   isProcessingQuickFixRequest = true;
   try {
-    const request = takeRequestFile(quickFixConfig.getRequestPath(), readQuickFixRequest);
+    const request = takeNextRequest(quickFixConfig.getRequestPath(), (file) => {
+      const request = readQuickFixRequest(file);
+      return isFreshQuickFixRequest(request) ? request : null;
+    });
     if (!request || request.id === lastQuickFixRequestId) {
       return false;
     }
     lastQuickFixRequestId = request.id;
-    if (!isFreshQuickFixRequest(request, Date.now())) {
-      return false;
-    }
     if (request.action === "applyPreferred") {
       await quickFixConfig.applyPreferredQuickFix();
     }

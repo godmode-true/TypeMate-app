@@ -11,10 +11,6 @@ AcceptSkippedWordInlineCompletion() {
     try VscodeIpc.RequestEditorCommand("typemate.acceptSkippedWordInlineCompletion")
 }
 
-AcceptInlineCompletionWithComma() {
-    try VscodeIpc.RequestEditorCommand("typemate.acceptInlineCompletionWithComma")
-}
-
 ActivateWindow(winTitle) {
     hwnd := WinExist(winTitle)
     if !hwnd
@@ -388,6 +384,8 @@ ToggleVlcPlayback() {
 ToggleOrForwardScrubVlc(triggerKey := "CapsLock", holdModifier := "") {
     static isHandling := false
     static pendingToggle := false
+    if (VlcController.transportGesture = "rewind")
+        return
     if isHandling {
         ; Never drop a CapsLock tap on the floor while a previous gesture is busy.
         pendingToggle := true
@@ -396,6 +394,7 @@ ToggleOrForwardScrubVlc(triggerKey := "CapsLock", holdModifier := "") {
     }
 
     isHandling := true
+    VlcController.transportGesture := "forward"
     ; Block soft-load/poll timers for the whole CapsLock gesture — their WinHttp
     ; is what makes play/pause feel sticky even after user-control grace is set.
     Thread "NoTimers", true
@@ -415,6 +414,7 @@ ToggleOrForwardScrubVlc(triggerKey := "CapsLock", holdModifier := "") {
     } finally {
         Thread "NoTimers", false
         isHandling := false
+        VlcController.transportGesture := ""
         HotkeySettings.ForceNormalLockStates(true)
         if pendingToggle {
             pendingToggle := false
@@ -424,76 +424,74 @@ ToggleOrForwardScrubVlc(triggerKey := "CapsLock", holdModifier := "") {
 }
 
 RewindVlc(triggerKey := "CapsLock", holdModifier := "") {
-    static isHandling := false
-    if isHandling {
-        HotkeySettings.ForceNormalLockStates(true)
+    ; Keep ownership until the physical key is released, even if Shift is released first.
+    if (VlcController.transportGesture != "")
         return
-    }
 
-    isHandling := true
+    VlcController.transportGesture := "rewind"
+    resumeForHearing := false
     Thread "NoTimers", true
     try {
         BeginVlcUserControl()
         VlcController.ReleaseSubtitleFallbackTimelineForUserControl()
         VlcController.BeginScrubSession()
-        snapshot := VlcController.GetScrubSeekSnapshot()
+        snapshot := VlcController.GetScrubSeekSnapshot(false)
         if !snapshot.canUseHttp {
             if (snapshot.error != "")
                 VlcController.NotifyUnavailable(snapshot.error)
             return
         }
 
-        ; Resume once if paused — never burn an HTTP round-trip on every stutter.
-        if (VlcController.CachedPlaybackState(8000) != "playing") {
-            try VlcController.ForceResumeScrub()
-        }
-        VlcController.RememberPlaybackState("playing")
-        if !snapshot.canSeekByPosition {
-            while ShouldContinueHotkeyHold(triggerKey, holdModifier) {
-                try VlcController.SendScrubCommand("seek&val=-1", 18)
-                if !SleepScrubPlayWindow(triggerKey, holdModifier, VlcController.rewindPlayWindowMs)
-                    break
-            }
-            FinishVlcRewind()
-            return
-        }
-
-        ; Start with a short step and build speed during a hold. Include the
-        ; audio played between seeks so the next step starts at the heard spot.
         position := snapshot.position
         startTick := A_TickCount
-        lastTick := startTick
+        lastSeekTick := startTick
         lastRefreshTick := startTick
-        while ShouldContinueHotkeyHold(triggerKey, holdModifier) {
+        first := true
+        while (first || (triggerKey != "" && ShouldContinueHotkeyHold(triggerKey, holdModifier))) {
             tick := A_TickCount
             if (tick - lastRefreshTick >= 500) {
                 RefreshVlcUserControl()
                 lastRefreshTick := tick
             }
-            stepSeconds := ScrubStepSeconds(startTick, tick,
-                VlcController.rewindBaseStepSeconds, VlcController.rewindMaxStepSeconds)
-            position := AdvanceScrubPosition(
-                position,
-                snapshot.length,
-                lastTick,
-                tick,
-                -stepSeconds
-            )
-            lastTick := tick
-            try VlcController.SeekScrubPosition(position)
-            VlcController.RememberScrubPosition(position, snapshot.length)
-            VlcController.RememberPlaybackState("playing")
-            if (position <= 0)
+
+            if snapshot.canSeekByPosition {
+                stepSeconds := ScrubStepSeconds(startTick, tick,
+                    VlcController.rewindBaseStepSeconds, VlcController.rewindMaxStepSeconds)
+                heardUntil := (first && snapshot.playbackState = "paused") ? tick : lastSeekTick
+                target := AdvanceScrubPosition(position, snapshot.length, heardUntil, tick, -stepSeconds)
+                if !VlcController.SeekScrubPosition(target)
+                    break
+                position := target
+            } else if !VlcController.SendScrubCommand("seek&val=-1", 35) {
                 break
-            ; Hear window starts AFTER seek returns — HTTP latency does not eat speech.
-            if !SleepScrubPlayWindow(triggerKey, holdModifier, VlcController.rewindPlayWindowMs)
+            }
+
+            lastSeekTick := A_TickCount
+            first := false
+            if (triggerKey = "" || !ShouldContinueHotkeyHold(triggerKey, holdModifier))
+                break
+            if (snapshot.playbackState = "paused" && !resumeForHearing) {
+                resumeForHearing := VlcController.ForceResumeScrub()
+                if resumeForHearing
+                    VlcController.RememberPlaybackState("playing")
+            }
+            if (position <= 0 && snapshot.canSeekByPosition) || !SleepScrubPlayWindow(triggerKey, holdModifier, VlcController.rewindPlayWindowMs)
                 break
         }
-        FinishVlcRewind()
+        if first
+            VlcController.NotifyUnavailable("Не удалось перемотать запись назад.")
     } finally {
+        if resumeForHearing && VlcController.SendScrubCommand("pl_forcepause", 40)
+            VlcController.RememberPlaybackState("paused")
+        VlcController.EndScrubSession()
         Thread "NoTimers", false
-        isHandling := false
-        HotkeySettings.ForceNormalLockStates(true)
+        try {
+            if (triggerKey != "" && GetKeyState(triggerKey, "P"))
+                KeyWait(triggerKey)
+        } finally {
+            VlcController.transportGesture := ""
+            HotkeySettings.ForceNormalLockStates(true)
+        }
     }
 }
 
@@ -567,6 +565,8 @@ AdvanceScrubPosition(position, mediaLength, lastTick, nowTick, deltaSeconds) {
         return VlcController.Clamp(position, 0, 1)
 
     elapsedSeconds := Max(0, nowTick - lastTick) / 1000
+    if (deltaSeconds < 0)
+        elapsedSeconds := Min(elapsedSeconds, -deltaSeconds / 2)
     position := position + (elapsedSeconds / mediaLength) + (deltaSeconds / mediaLength)
     return VlcController.Clamp(position, 0, 1)
 }
@@ -577,18 +577,9 @@ ScrubStepSeconds(startTick, nowTick, baseStepSeconds, maxStepSeconds) {
     return Min(stepSeconds, maxStepSeconds)
 }
 
-FinishVlcRewind() {
-    FinishVlcScrub()
-}
-
 FinishVlcScrub() {
     try VlcController.ForceResumeScrub()
     VlcController.EndScrubSession()
-    SetTimer(() => TryForceResumeVlc(), -80)
-}
-
-TryForceResumeVlc() {
-    try VlcController.ForceResumeScrub()
 }
 
 SleepScrubInterval(startTick, intervalMs) {
@@ -654,6 +645,8 @@ InsertNamePlain(num) {
 }
 
 JumpVlcVeryShort(forward) {
+    if (VlcController.transportGesture != "")
+        return
     BeginVlcUserControl()
     if !VlcController.JumpVeryShort(forward)
         VlcController.NotifyUnavailable("Не удалось перемотать запись.")
@@ -718,7 +711,7 @@ CheckTimecodeRequest(request, editorWindow, *) {
     if !WinActive("ahk_id " editorWindow)
         return
     try {
-        if (FileRead(VscodeIpc.TimecodeRequestPath(), "UTF-8") = request)
+        if (FileRead(request.path, "UTF-8") = request.payload)
             VlcController.NotifyUnavailable("VS Code не принял таймкод. Поставьте курсор в рабочий текст и повторите. Если ошибка повторится, нажмите «Перезапустить расширения» в карточке TypeMate.")
     }
 }

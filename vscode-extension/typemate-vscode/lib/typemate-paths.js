@@ -45,10 +45,18 @@ function getExtensionActiveMarkerPath(env = process.env, homeDir = os.homedir())
   return path.join(getTypeMateDataDir(env, homeDir), "vscode-extension-active.json");
 }
 
-function writeExtensionActiveMarker(version, env = process.env, homeDir = os.homedir()) {
+function writeExtensionActiveMarker(version, env = process.env, homeDir = os.homedir(), requestQueue = true) {
   const markerPath = getExtensionActiveMarkerPath(env, homeDir);
+  if (!requestQueue) {
+    try {
+      const current = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+      if (current?.pid !== process.pid) return;
+    } catch {
+      // Publish the inactive marker if no other host owns it yet.
+    }
+  }
   fs.mkdirSync(path.dirname(markerPath), { recursive: true });
-  const marker = { version, activatedAt: new Date().toISOString(), pid: process.pid };
+  const marker = { version, activatedAt: new Date().toISOString(), pid: process.pid, requestQueue };
   const temporary = `${markerPath}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temporary, JSON.stringify(marker, null, 2) + "\n", "utf8");

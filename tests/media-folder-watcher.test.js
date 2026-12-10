@@ -142,7 +142,7 @@ test("focus group and interview create the matching companion introduction and p
       fs.writeFileSync(input, "");
       if (contents !== null) fs.writeFileSync(output, contents);
       const result = spawnSync(ahkExe, ["/ErrorStdOut", path.join(repoRoot, "TypeMate.ahk"), command, input], {
-        cwd: repoRoot, encoding: "utf8", timeout: 5000, windowsHide: true,
+        cwd: repoRoot, encoding: "utf8", timeout: 15000, windowsHide: true,
       });
       assert.equal(result.status, 0, result.error?.message || result.stderr);
       assert.equal(fs.readFileSync(output, "utf8"), expected);

@@ -4,6 +4,16 @@ const path = require("path");
 const TYPEMATE_APP_PROCESS_NAMES = ["TypeMate.exe"];
 const TYPEMATE_APP_STATE_FRESH_MS = 15000;
 
+function isProcessRunning(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
 function parseTasklistHasProcess(output, processNames = TYPEMATE_APP_PROCESS_NAMES) {
   const names = new Set(processNames.map((name) => String(name || "").toLocaleLowerCase("en-US")));
   return String(output || "")
@@ -252,6 +262,7 @@ function decodeXmlEntities(value) {
 module.exports = {
   TYPEMATE_APP_PROCESS_NAMES,
   TYPEMATE_APP_STATE_FRESH_MS,
+  isProcessRunning,
   parseTasklistHasProcess,
   firstCsvField,
   isTypeMateStateFresh,

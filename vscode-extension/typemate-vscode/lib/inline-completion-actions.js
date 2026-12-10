@@ -1,5 +1,6 @@
 const vscode = require("vscode");
 const { logAutocompleteDebug } = require("./autocomplete-debug");
+const { normalizeSubtitleSuggestionSpacing } = require("./punctuation-spacing");
 
 let actionsConfig = {
   getTabArmedInlineCompletionIfValid: () => null,
@@ -23,13 +24,6 @@ function configureInlineCompletionActions(config = {}) {
 
 function queueAcceptPreferredInlineCompletion() {
   return handleAcceptPreferredInlineCompletion();
-}
-
-function queueAcceptInlineCompletionWithComma() {
-  pendingTypeMateInlineActionPromise = pendingTypeMateInlineActionPromise
-    .catch(() => {})
-    .then(() => handleAcceptInlineCompletionWithComma());
-  return pendingTypeMateInlineActionPromise;
 }
 
 function queueAcceptSkippedWordInlineCompletion() {
@@ -59,33 +53,6 @@ function queueAcceptCurrentSubtitleCue() {
     await performDefaultShiftTab();
   });
   return pendingTypeMateInlineActionPromise;
-}
-
-async function handleAcceptInlineCompletionWithComma() {
-  const editor = vscode.window.activeTextEditor;
-  if (!editor || editor.document.uri.scheme !== "file" || editor.selections.length !== 1 || !editor.selection.isEmpty) {
-    return;
-  }
-  const position = editor.selection.active;
-  const config = vscode.workspace.getConfiguration("typemate");
-  if (config.get("inlineAutocompleteEnabled", true)) {
-    try {
-      const presented = actionsConfig.getVisibleInlineCompletionIfValid(editor.document, position);
-      const armed = actionsConfig.getTabArmedInlineCompletionIfValid(editor.document, position);
-      const visibleCompletion = presented || armed;
-      const plan = createCommaPrefixedInlineCompletionPlan(editor.document, position, visibleCompletion);
-      if (plan && (await acceptCommaPrefixedInlineCompletion(editor, position, visibleCompletion, plan))) {
-        logAutocompleteDebug("acceptWithComma", {
-          source: presented ? "visible" : "armed",
-          insertText: String(visibleCompletion.insertText || ""),
-        });
-        return;
-      }
-    } catch {
-      // This action is opt-in: an invalid/stale ghost must not type punctuation by itself.
-    }
-  }
-  // Keep the visible ghost intact so the user can still accept it with ordinary Tab.
 }
 
 async function handleAcceptSkippedWordInlineCompletion() {
@@ -195,65 +162,6 @@ async function acceptSkippedWordInlineCompletion(editor, position, skipped) {
   });
 }
 
-function resolveCommaPrefixedInlineCompletion(linePrefix, completion) {
-  if (!completion || !completion.insertText || String(completion.prefix || "")) {
-    return null;
-  }
-  const prefix = String(linePrefix || "");
-  const completionText = String(completion.insertText).replace(/^[ \t\u00a0\u202f]+/u, "");
-  if (!prefix || !completionText) {
-    return null;
-  }
-
-  const trailingWhitespace = /[ \t\u00a0\u202f]*$/u.exec(prefix)?.[0] || "";
-  const replaceStartCharacter = prefix.length - trailingWhitespace.length;
-  const textBeforeWhitespace = prefix.slice(0, replaceStartCharacter);
-  if (!textBeforeWhitespace) {
-    return null;
-  }
-  if (textBeforeWhitespace.endsWith(",")) {
-    return {
-      replaceStartCharacter,
-      insertText: ` ${completionText}`,
-    };
-  }
-  if (!/[\p{L}\p{N}%»”’"')\]}]$/u.test(textBeforeWhitespace)) {
-    return null;
-  }
-  return {
-    replaceStartCharacter,
-    insertText: `, ${completionText}`,
-  };
-}
-
-function createCommaPrefixedInlineCompletionPlan(document, position, completion) {
-  if (!document || !position || !completion) {
-    return null;
-  }
-  const linePrefix = document.lineAt(position.line).text.slice(0, position.character);
-  const resolved = resolveCommaPrefixedInlineCompletion(linePrefix, completion);
-  if (!resolved) {
-    return null;
-  }
-  return {
-    insertText: resolved.insertText,
-    replaceFrom: new vscode.Position(position.line, resolved.replaceStartCharacter),
-  };
-}
-
-async function acceptCommaPrefixedInlineCompletion(editor, position, completion, plan) {
-  if (!completion || !plan || !editorStillAtPosition(editor, position)) {
-    return false;
-  }
-  actionsConfig.clearInlineCompletionSignal();
-  actionsConfig.clearVisibleInlineCompletion();
-  actionsConfig.clearTypeMateGhostSuggestion();
-  actionsConfig.publishInlineCompletionSignal(completion);
-  return insertInlineCompletionText(editor, plan.insertText, {
-    replaceFrom: plan.replaceFrom,
-  });
-}
-
 function editorStillAtPosition(editor, position) {
   return (
     vscode.window.activeTextEditor === editor &&
@@ -326,13 +234,17 @@ function editorChangedSince(editor, snapshot) {
   });
 }
 
-async function insertInlineCompletionText(editor, insertText, options = {}) {
+async function insertInlineCompletionText(editor, offer, options = {}) {
+  const originalPosition = editor.selection.active;
+  const replaceFrom = options.replaceFrom || null;
+  const source = editor.document.lineAt(originalPosition.line).text;
+  const insertText = normalizeSubtitleSuggestionSpacing(offer,
+    source.slice(0, (replaceFrom || originalPosition).character), source.slice(originalPosition.character));
+  if (!insertText.trim()) return false;
   actionsConfig.clearInlineCompletionSignal();
   actionsConfig.clearVisibleInlineCompletion();
   actionsConfig.clearTypeMateGhostSuggestion();
   actionsConfig.blockTypeMateGhostSuggestionRefresh();
-  const originalPosition = editor.selection.active;
-  const replaceFrom = options.replaceFrom || null;
   try {
     const changed = await editor.edit(
       (editBuilder) => {
@@ -378,11 +290,9 @@ function positionAfterInsertedText(position, insertText) {
 module.exports = {
   configureInlineCompletionActions,
   queueAcceptPreferredInlineCompletion,
-  queueAcceptInlineCompletionWithComma,
   queueAcceptSkippedWordInlineCompletion,
   queueAcceptCurrentSubtitleCue,
   handleAcceptPreferredInlineCompletion,
-  handleAcceptInlineCompletionWithComma,
   handleAcceptSkippedWordInlineCompletion,
   removeTrailingTabCharacter,
   resolveSkippedWordInlineCompletion,
@@ -390,9 +300,6 @@ module.exports = {
   tryEditorCommandChanged,
   editorSnapshot,
   editorChangedSince,
-  resolveCommaPrefixedInlineCompletion,
-  createCommaPrefixedInlineCompletionPlan,
-  acceptCommaPrefixedInlineCompletion,
   acceptSkippedWordInlineCompletion,
   editorStillAtPosition,
   insertInlineCompletionText,

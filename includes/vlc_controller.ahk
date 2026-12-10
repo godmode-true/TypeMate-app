@@ -4,7 +4,8 @@ class VlcController {
     ; Jump back a fraction of a second, then let a short word/syllable play so the
     ; typist hears voice jerks and knows when to release. Net reverse ≈ step - play.
     static rewindBaseStepSeconds := 0.6
-    static rewindMaxStepSeconds := 1.1
+    static rewindMaxStepSeconds := 2.1
+    static transportGesture := ""
     static rewindPlayWindowMs := 180
     static forwardScrubHoldThresholdMs := 180
     static forwardScrubIntervalMs := 140
@@ -238,11 +239,12 @@ class VlcController {
         }
     }
 
-    static GetScrubSeekSnapshot() {
-        ; Re-holds reuse a projected open-loop position so the first seek is instant.
-        cached := this.ProjectCachedScrubSnapshot()
-        if IsObject(cached)
-            return cached
+    static GetScrubSeekSnapshot(allowCached := true) {
+        if allowCached {
+            cached := this.ProjectCachedScrubSnapshot()
+            if IsObject(cached)
+                return cached
+        }
 
         ; One lightweight status probe for open-loop %-scrub. Never MarkHttpFailure.
         status := this.ProbeStatusForControl(35)
@@ -253,6 +255,7 @@ class VlcController {
                 position: 0,
                 canSeekByPosition: false,
                 canUseHttp: vlcRunning,
+                playbackState: "",
                 error: vlcRunning ? "" : "VLC не запущен."
             }
         }
@@ -264,8 +267,9 @@ class VlcController {
         return {
             length: length,
             position: position,
-            canSeekByPosition: length > 0,
+            canSeekByPosition: length > 0 && status.Has("position"),
             canUseHttp: true,
+            playbackState: status.Get("state", ""),
             error: ""
         }
     }
@@ -3228,8 +3232,15 @@ class VlcController {
                 if !this.EnsureControlPlaybackState(false)
                     throw Error("VLC HTTP недоступен.")
                 if (backstepSeconds > 0) {
-                    stepSeconds := Max(1, Integer(Round(backstepSeconds)))
-                    this.SendControlCommand("seek&val=-" stepSeconds, 40)
+                    paused := this.ProbeStatusForControl(45)
+                    duration := paused.Get("length", 0) + 0
+                    if (duration > 0 && paused.Has("position")) {
+                        position := this.Clamp(paused["position"] - backstepSeconds / duration, 0, 1)
+                        this.SendControlCommand("seek&val=" this.FormatNumber(position * 100) "%25", 40)
+                    } else {
+                        stepSeconds := Max(1, Integer(Round(backstepSeconds)))
+                        this.SendControlCommand("seek&val=-" stepSeconds, 40)
+                    }
                 }
             case "paused":
                 if !this.EnsureControlPlaybackState(true)

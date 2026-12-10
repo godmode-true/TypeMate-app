@@ -946,7 +946,7 @@ class VSCodeExtensionSettings {
                 id: "expandSpeakerRolesOnBlankLine",
                 key: "typemate.expandSpeakerRolesOnBlankLine",
                 title: "Модератор, респондент и интервьюер в начале строки",
-                description: "В начале строки М, Р и И вставляют метки «Модератор», «Респондент» и «Интервьюер».",
+                description: "В начале строки заглавные М, Р и И вставляют метки «Модератор», «Респондент» и «Интервьюер».",
                 default: true
             },
             {
@@ -967,7 +967,7 @@ class VSCodeExtensionSettings {
                 id: "typingPunctuationEnabled",
                 key: "typemate.typingPunctuationEnabled",
                 title: "Пунктуация при наборе",
-                description: "Ставит пробел после знака, оформляет «?..» и добавляет запятые в однозначных конструкциях вроде «я думаю, что это…».",
+                description: "Исправляет пробелы вокруг знаков и оформляет многоточие при наборе текста.",
                 default: true
             },
             {
@@ -1008,8 +1008,8 @@ class VSCodeExtensionSettings {
             {
                 id: "paragraphPunctuationCheckEnabled",
                 key: "typemate.paragraphPunctuationCheckEnabled",
-                title: "Пунктуация в конце абзаца",
-                description: "Подсвечивает реплики, в конце которых пропущен знак или таймкод.",
+                title: "Пунктуация и пробелы",
+                description: "Показывает ошибки в пробелах и проверяет знак или таймкод в конце абзаца.",
                 default: true
             },
             {

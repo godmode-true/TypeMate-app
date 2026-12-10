@@ -1163,20 +1163,17 @@ test("double-space comma apply preserves caret when text is typed during the rep
   }
 });
 
-test("double-space comma replaces exact two spaces even without a prior arm", () => {
+test("a space already in the text is not evidence of a double press", () => {
   const plan = api.createDoubleSpaceCommaPlan(
-    textDocument(["привет  "]),
-    insertionChange(0, "привет ".length, " "),
-    null,
-    1120,
+    textDocument(["привет  "]), insertionChange(0, "привет ".length, " "), null, 1120,
   );
-  assert.deepEqual(plan, {
-    kind: "replace",
-    start: { line: 0, character: "привет".length },
-    end: { line: 0, character: "привет  ".length },
-    replacement: ", ",
-    cursor: { line: 0, character: "привет, ".length },
-  });
+  assert.equal(plan.replacement, " ");
+  assert.equal(plan.start.character, "привет".length);
+  assert.equal(plan.end.character, "привет  ".length);
+  const second = api.createDoubleSpaceCommaPlan(
+    textDocument(["привет  "]), insertionChange(0, "привет ".length, " "), plan.candidate, 1220,
+  );
+  assert.equal(second.replacement, ", ");
 });
 
 test("double-space comma works after a percentage", () => {
@@ -1200,28 +1197,18 @@ test("double-space comma works after a percentage", () => {
   }
 });
 
-test("synthetic trailing space leaves the typed Space and does not insert a comma", () => {
+test("synthetic separator collapses on the first Space and only the next quick Space inserts a comma", () => {
   const document = textDocument(["что-то  "]);
   const synthetic = api.createSyntheticTrailingSpaceMarker(document, 0, "что-то".length, "что-то ".length);
-  const cleared = api.createDoubleSpaceCommaPlan(
-    document,
-    insertionChange(0, "что-то ".length, " "),
-    null,
-    1120,
-    650,
+  const first = api.createDoubleSpaceCommaPlan(
+    document, insertionChange(0, "что-то ".length, " "), null, 1120, 650,
     { syntheticTrailingSpace: synthetic },
   );
-  assert.deepEqual(cleared, { kind: "clear-synthetic" });
-
-  // After the marker is gone, a real double Space still becomes a comma.
-  const comma = api.createDoubleSpaceCommaPlan(
-    textDocument(["что-то  "]),
-    insertionChange(0, "что-то ".length, " "),
-    null,
-    1200,
+  assert.equal(first.replacement, " ");
+  const second = api.createDoubleSpaceCommaPlan(
+    textDocument(["что-то  "]), insertionChange(0, "что-то ".length, " "), first.candidate, 1200,
   );
-  assert.equal(comma.kind, "replace");
-  assert.equal(comma.replacement, ", ");
+  assert.equal(second.replacement, ", ");
 });
 
 test("double-space comma works after a closing parenthesis including bracketed timecodes", () => {
@@ -1304,7 +1291,7 @@ test("double-space comma expands hotstring abbreviations before adding comma", (
   assert.deepEqual(
     api.createDoubleSpaceCommaPlan(
       textDocument([`${expanded} `]),
-      insertionChange(0, 0, expanded),
+      { ...insertionChange(0, 0, expanded), rangeLength: "квд ".length },
       first.candidate,
       1060,
       450,
@@ -1461,11 +1448,11 @@ test("hotstring expands on single space and double-space comma follows expansion
   assert.match(activateSource, /d\.configureTypingCorrections\(/u);
   assert.match(
     typingCorrectionsSource,
-    /TYPING_CORRECTION_PIPELINE[\s\S]*?"applyHotstringExpansion"[\s\S]*?"applyDoubleSpaceComma"/u,
+    /TYPING_CORRECTION_PIPELINE[\s\S]*?"applyDoubleSpaceComma"[\s\S]*?"applyHotstringExpansion"/u,
   );
   assert.match(
     handlersSource,
-    /createDoubleSpaceCommaCandidateAfterHotstringExpansion\(editor\.document, plan\)/u,
+    /createDoubleSpaceCommaCandidateAfterHotstringExpansion\(editor\.document, plan, typedSpaceAt\)/u,
   );
   assert.match(handlersSource, /keepPlan && keepPlan\.kind === "keep"/u);
   assert.equal(armed.hotstringTyped, "квд");
@@ -1473,137 +1460,19 @@ test("hotstring expands on single space and double-space comma follows expansion
   assert.doesNotMatch(handlersSource, /createExtraSpaceCollapsePlan/u);
 });
 
-test("double-space comma expands abbreviation when candidate was cleared after hotstring edit", () => {
-  const suggestions = new Map([
-    [
-      "св",
-      {
-        categoryId: "base",
-        options: "",
-        abbr: "св",
-        replacement: "скорее всего",
-        rawReplacement: "скорее всего",
-      },
-    ],
-  ]);
-  const expanded = "скорее всего";
-  const replacement = `${expanded}, `;
-
-  // Simulates: first space expanded the hotstring (pipeline broke before arm),
-  // then the expansion document-change cleared the afterApplied candidate.
-  assert.deepEqual(
-    api.createDoubleSpaceCommaPlan(
-      textDocument(["св  "]),
-      insertionChange(0, "св ".length, " "),
-      null,
-      1120,
-      450,
-      suggestions,
-    ),
-    {
-      kind: "replace",
-      start: { line: 0, character: 0 },
-      end: { line: 0, character: "св  ".length },
-      replacement,
-      cursor: { line: 0, character: replacement.length },
-    },
-  );
-
-  const nameSuggestions = new Map([
-    [
-      "бал",
-      {
-        categoryId: "imena",
-        options: "",
-        abbr: "бал",
-        replacement: "Балнур",
-        rawReplacement: "Балнур",
-      },
-    ],
-  ]);
-  assert.deepEqual(
-    api.createDoubleSpaceCommaPlan(
-      textDocument(["бал  "]),
-      insertionChange(0, "бал ".length, " "),
-      null,
-      1120,
-      450,
-      nameSuggestions,
-    ),
-    {
-      kind: "replace",
-      start: { line: 0, character: 0 },
-      end: { line: 0, character: "бал  ".length },
-      replacement: "Балнур: ",
-      cursor: { line: 0, character: "Балнур: ".length },
-    },
-  );
-
-  const midLinePrefix = "Я спросил ";
-  assert.deepEqual(
-    api.createDoubleSpaceCommaPlan(
-      textDocument([`${midLinePrefix}бал  `]),
-      insertionChange(0, `${midLinePrefix}бал `.length, " "),
-      null,
-      1120,
-      450,
-      nameSuggestions,
-    ),
-    {
-      kind: "replace",
-      start: { line: 0, character: midLinePrefix.length },
-      end: { line: 0, character: `${midLinePrefix}бал  `.length },
-      replacement: "Балнур, ",
-      cursor: { line: 0, character: `${midLinePrefix}Балнур, `.length },
-    },
-  );
-
-  const expansionChange = {
-    text: `${expanded} `,
-    rangeLength: "св ".length,
-    range: {
-      start: { line: 0, character: 0 },
-      end: { line: 0, character: "св ".length },
-    },
-  };
-  const armedAfterExpansion = api.createDoubleSpaceCommaCandidateAfterHotstringExpansion(
-    textDocument([`${expanded} `]),
-    {
-      typed: "св",
-      expectedOriginal: "св ",
-      replacement: `${expanded} `,
-      cursor: { line: 0, character: `${expanded} `.length },
-    },
-    1000,
-  );
-  assert.deepEqual(
-    api.createDoubleSpaceCommaPlan(
-      textDocument([`${expanded} `]),
-      expansionChange,
-      armedAfterExpansion,
-      1060,
-      450,
-      suggestions,
-    ),
-    { kind: "keep" },
-  );
-  assert.deepEqual(
-    api.createDoubleSpaceCommaPlan(
-      textDocument([`${expanded}  `]),
-      insertionChange(0, `${expanded} `.length, " "),
-      armedAfterExpansion,
-      1120,
-      450,
-      suggestions,
-    ),
-    {
-      kind: "replace",
-      start: { line: 0, character: expanded.length },
-      end: { line: 0, character: expanded.length + 2 },
-      replacement: ", ",
-      cursor: { line: 0, character: expanded.length + 2 },
-    },
-  );
+test("a written abbreviation expands with a verified pair, while an unverified pair only collapses spaces", () => {
+  const suggestions = new Map([["бал", {
+    categoryId: "imena", options: "", abbr: "бал", replacement: "Балнур", rawReplacement: "Балнур",
+  }]]);
+  const candidate = api.createDoubleSpaceCommaPlan(
+    textDocument(["бал "]), insertionChange(0, 3, " "), null, 1000, 450, suggestions,
+  ).candidate;
+  assert.equal(api.createDoubleSpaceCommaPlan(
+    textDocument(["бал  "]), insertionChange(0, 4, " "), null, 1120, 450, suggestions,
+  ).replacement, " ");
+  assert.equal(api.createDoubleSpaceCommaPlan(
+    textDocument(["бал  "]), insertionChange(0, 4, " "), candidate, 1120, 450, suggestions,
+  ).replacement, "Балнур: ");
 });
 
 test("double-space comma handles quoted punctuation and replaces a quick space run", () => {
@@ -1644,40 +1513,10 @@ test("double-space comma handles quoted punctuation and replaces a quick space r
     2120,
   );
 
-  assert.equal(paddedFirst.kind, "arm");
-  assert.equal(paddedFirst.candidate.spaceStartCharacter, word.length);
-  assert.deepEqual(paddedSecond, {
-    kind: "replace",
-    start: { line: 0, character: word.length },
-    end: { line: 0, character: word.length + 5 },
-    replacement: ", ",
-    cursor: { line: 0, character: word.length + 2 },
-  });
-
-  const speakerLine = "Айша: Я помню";
-  const speakerFirstLine = `${speakerLine}      `;
-  const speakerFirst = api.createDoubleSpaceCommaPlan(
-    textDocument([speakerFirstLine]),
-    insertionChange(0, speakerFirstLine.length - 1, " "),
-    null,
-    3000,
-  );
-  const speakerSecondLine = `${speakerLine}       `;
-  const speakerSecond = api.createDoubleSpaceCommaPlan(
-    textDocument([speakerSecondLine]),
-    insertionChange(0, speakerSecondLine.length - 1, " "),
-    speakerFirst.candidate,
-    3120,
-  );
-
-  assert.equal(speakerFirst.kind, "arm");
-  assert.deepEqual(speakerSecond, {
-    kind: "replace",
-    start: { line: 0, character: speakerLine.length },
-    end: { line: 0, character: speakerSecondLine.length },
-    replacement: ", ",
-    cursor: { line: 0, character: speakerLine.length + 2 },
-  });
+  assert.equal(paddedFirst.replacement, " ");
+  assert.equal(paddedSecond.replacement, " ");
+  assert.equal(paddedSecond.start.character, word.length);
+  assert.equal(paddedSecond.end.character, word.length + 5);
 
   const tabbedLine = `${word}\t  `;
   assert.equal(
@@ -1742,70 +1581,26 @@ test("double-space comma always inserts comma after closed direct speech", () =>
   assert.equal(api.doubleSpaceCommaReplacementForContext(straightQuotedTitle), ", ");
 });
 
-test("double-space comma skips punctuation and slow repeated spaces", () => {
+test("unverified pauses, existing punctuation and unrelated candidates leave one space without a comma", () => {
   const first = api.createDoubleSpaceCommaPlan(
-    textDocument(["привет "]),
-    insertionChange(0, "привет".length, " "),
-    null,
-    1000,
+    textDocument(["привет "]), insertionChange(0, "привет".length, " "), null, 1000,
   );
-
-  assert.equal(
-    api.createDoubleSpaceCommaPlan(
-      textDocument(["привет  "]),
-      insertionChange(0, "привет ".length, " "),
-      first.candidate,
-      1800,
-    ),
-    null,
-  );
-  assert.equal(
-    api.createDoubleSpaceCommaPlan(textDocument(["привет, "]), insertionChange(0, "привет,".length, " "), null, 1000),
-    null,
-  );
-  assert.equal(
-    api.createDoubleSpaceCommaPlan(textDocument(["привет,  "]), insertionChange(0, "привет, ".length, " "), null, 1120),
-    null,
-  );
-
-  assert.equal(
-    api.createDoubleSpaceCommaPlan(
-      textDocument(["другое  "]),
-      insertionChange(0, "другое ".length, " "),
-      first.candidate,
-      1120,
-    ),
-    null,
-  );
-
-  // Bare timecode / url / email stay blocked…
-  assert.equal(
-    api.createDoubleSpaceCommaPlan(
-      textDocument(["01:22:56 "]),
-      insertionChange(0, "01:22:56".length, " "),
-      null,
-      1000,
-    ),
-    null,
-  );
-  assert.equal(
-    api.createDoubleSpaceCommaPlan(
-      textDocument(["example.com "]),
-      insertionChange(0, "example.com".length, " "),
-      null,
-      1000,
-    ),
-    null,
-  );
-  assert.equal(
-    api.createDoubleSpaceCommaPlan(
-      textDocument(["name@example.com "]),
-      insertionChange(0, "name@example.com".length, " "),
-      null,
-      1000,
-    ),
-    null,
-  );
+  for (const [word, candidate, now] of [
+    ["привет", first.candidate, 1800],
+    ["привет,", null, 1120],
+    ["другое", first.candidate, 1120],
+    ["01:22:56", null, 1120],
+    ["example.com", null, 1120],
+    ["name@example.com", null, 1120],
+  ]) {
+    const plan = api.createDoubleSpaceCommaPlan(
+      textDocument([word + "  "]), insertionChange(0, word.length + 1, " "), candidate, now,
+    );
+    assert.equal(plan.replacement, " ", word);
+  }
+  assert.equal(api.createDoubleSpaceCommaPlan(
+    textDocument(["  "]), insertionChange(0, 1, " "), null, 1200,
+  ), null);
 });
 
 test("punctuation spacing moves spaces after typed closing punctuation", () => {
@@ -1902,15 +1697,20 @@ test("typing normalizes prose punctuation while leaving URLs, numbers and compou
     ["Да,м", "Да, м"],
     ["Речь —т", "Речь — т"],
     ["Модератор:Д", "Модератор: Д"],
+    ["Я подумал, что это так.И", "Я подумал, что это так. И"],
+    ["Мы ушли.С", "Мы ушли. С"],
+    ["инициал А.И", "инициал А.И"],
+    ["дом.РФ", "дом.РФ"],
+    ["стр.М", "стр.М"],
     ["Правда?..Д", "Правда?.. Д"],
     ["Думаю, уже ", "Думаю, уже "],
-    ["Я думаю что это ", "Я думаю, что это "],
-    ["Я думаю что это, ", "Я думаю, что это, "],
-    ["Как вы считаете что можно ", "Как вы считаете, что можно "],
-    ["Что можно сделать в такой коммуникации чтобы узнаваемо ", "Что можно сделать в такой коммуникации, чтобы узнаваемо "],
-    ["Позвони чтобы узнать ", "Позвони, чтобы узнать "],
-    ["Модератор: Помните, по-моему говорили ", "Модератор: Помните, по-моему, говорили "],
-    ["Помнишь, по‑моему обсуждали ", "Помнишь, по‑моему, обсуждали "],
+    ["Я думаю что это ", "Я думаю что это "],
+    ["Я думаю что это, ", "Я думаю что это, "],
+    ["Как вы считаете что можно ", "Как вы считаете что можно "],
+    ["Что можно сделать в такой коммуникации чтобы узнаваемо ", "Что можно сделать в такой коммуникации чтобы узнаваемо "],
+    ["Позвони чтобы узнать ", "Позвони чтобы узнать "],
+    ["Модератор: Помните, по-моему говорили ", "Модератор: Помните, по-моему говорили "],
+    ["Помнишь, по‑моему обсуждали ", "Помнишь, по‑моему обсуждали "],
     ["Помните, по-моему ", "Помните, по-моему "],
     ["Помните, по-моему, говорили ", "Помните, по-моему, говорили "],
     ["Помните, по-моему говоривший ", "Помните, по-моему говоривший "],

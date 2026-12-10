@@ -15,12 +15,12 @@ const TYPING_CORRECTION_FLAG_NAMES = [
 
 const TYPING_CORRECTION_PIPELINE = [
   "applyRussianQuoteCorrection",
+  "applyDoubleSpaceComma",
   "applyRememberedSpellingCorrection",
   "applyHotstringExpansion",
   "applySubtitleTypoCorrection",
   "applyPunctuationSpacingCorrection",
   "applyEllipsisCorrection",
-  "applyDoubleSpaceComma",
   "applyHyphenCorrection",
   "applyLineStartSpeakerRoleExpansion",
   "applyWrongLayoutCorrection",
@@ -38,6 +38,7 @@ const applyingFlagSince = Object.fromEntries(TYPING_CORRECTION_FLAG_NAMES.map((n
 let pipelineHandlers = {};
 let isSingleTypingChangeFn = (text) => Array.from(String(text || "")).length === 1;
 let typingCorrectionChain = Promise.resolve();
+const typingChangeTimes = new WeakMap();
 const pendingTypeMateEdits = new WeakMap();
 const lastWordCorrections = new WeakMap();
 const restoredWords = new WeakMap();
@@ -390,7 +391,13 @@ async function runTypingCorrectionsPipeline(event, subtitleCorrection, wrongLayo
   return applied;
 }
 
+function typingChangeTime(change) {
+  return typingChangeTimes.get(change) ?? Date.now();
+}
+
 function runTypingCorrectionsOnDocumentChange(event, subtitleCorrection = null) {
+  const change = event?.contentChanges?.[0];
+  if (change) typingChangeTimes.set(change, Date.now());
   const wrongLayoutCandidate = captureWrongLayoutCandidate(event);
   const run = () => runTypingCorrectionsPipeline(event, subtitleCorrection, wrongLayoutCandidate);
   const queued = typingCorrectionChain.then(run, run);
@@ -438,6 +445,7 @@ module.exports = {
   resolveTypingCorrectionCursorAfterApply,
   applyDocumentReplacePlan,
   runTypingCorrectionsOnDocumentChange,
+  typingChangeTime,
   enqueueTypingCorrectionTask,
   flushTypingCorrectionChain,
 };
