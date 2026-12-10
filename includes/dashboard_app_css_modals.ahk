@@ -871,6 +871,10 @@ class DashboardAppCssModals {
                     display: none;
                 }
 
+                .hotstring-modal.name-collection-modal {
+                    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+                }
+
                 .name-collection-modal .modal-title-stack > .topic-description {
                     white-space: normal;
                 }

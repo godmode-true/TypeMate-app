@@ -345,7 +345,7 @@ class DashboardScriptNames {
                     const end = Math.min(start + nameDictionaryPageSize, matches.length);
                     nameCollectionModalList.innerHTML = matches.length
                         ? nameResultsHeaderHtml() + matches.slice(start, end).map(nameResultRowHtml).join('')
-                        : '<div class="hotstring-empty">' + (query ? 'Ничего не найдено.'
+                        : '<div class="hotstring-empty" role="status">' + (query ? 'Ничего не найдено.'
                             : personalOnly ? 'Личный список пока пуст.' : 'Словарь пока пуст.') + '</div>';
                     if (resetScroll) nameCollectionModalList.scrollTop = 0;
 

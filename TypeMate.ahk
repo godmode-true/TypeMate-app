@@ -303,6 +303,8 @@ RunSelfTest(includeMorphology := false) {
     AddMissingFile(missing, "brand names", AppPaths.HotstringBrandNamesPath())
     AddMissingFile(missing, "transcript autocorrect defaults", AppPaths.TranscriptAutocorrectDefaultsPath())
     AddMissingFile(missing, "purpose clause rules", AppPaths.PurposeClauseRulesPath())
+    AssertSelfTestEqual(missing, "compiled given names are available to the dashboard",
+        InStr(NamesManager.GivenNamesJson(), "Нилуфар") > 0, true)
     AddMissingFile(missing, "Telegram video worker", AppPaths.RuntimeFile("scripts\prepare-telegram-media.ps1"))
     AddMissingFile(missing, "Russian morphology worker", AppPaths.RuntimeFile("scripts\russian-morph-cli.py"))
     AddMissingFile(missing, "Russian morphology library", AppPaths.RuntimeFile("scripts\russian_morph_lib.py"))

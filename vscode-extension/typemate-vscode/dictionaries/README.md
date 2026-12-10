@@ -11,28 +11,40 @@ published spelling variants. The local participant dictionary has priority in
 suggestions.
 
 - Kazakhstan Bureau of National Statistics, 2021 census. Sheets 1.1, 3.1, 3.2
-  and 5.1 supply Kazakh, Russian and Uzbek given names. The selection keeps
-  names with at least 30 carriers for the first two groups and 15 for the Uzbek
-  list. [Tables](https://stat.gov.kz/ru/national/2021/) · [Use of data](https://stat.gov.kz/ru/description/)
-- The Kyrgyz Republic's civil registry adds popular 2024 names. Its source
-  files are attributed to the state institution Kyzmat (CC BY).
-  [Girls](https://data.gov.kg/dataset/tott-10-nonyjirphbix-nmeh-debohek) · [Boys](https://data.gov.kg/dataset/tott-10-nonyjirphbix-nmeh-majibhnkob)
-- The Uzbek Ministry of Justice's 2023 statistics and the State Statistical
-  Committee of Azerbaijan's 2025 yearbook add the published top given names in
-  their original spellings. [Uzbek registry statistics](https://kun.uz/90976304) · [Azerbaijan yearbook](https://stat.gov.az/menu/6/statistical_yearbooks/source/WM_2026.pdf#page=24)
-- US Social Security Administration national counts add names with at least
-  250 total registrations across the 1985, 1995, 2005, 2015 and 2024 tables.
-  [SSA data](https://www.ssa.gov/oact/babynames/limits.html)
-- Wikidata adds native name statements (P1705) from items classified as given
-  names (P31) with a sitelink, plus their Russian labels when present. The
-  selection covers neighbouring countries and foreign names.
-  [CC0 data](https://www.wikidata.org/wiki/Wikidata:Licensing)
+  and 5.1 supply the published Kazakh, Russian and Uzbek given-name forms,
+  including rare rows. [Tables](https://stat.gov.kz/ru/national/2021/) · [Use of data](https://stat.gov.kz/ru/description/)
+- The Tajik national names register contributes native spellings from the
+  published 2026 list. [Register](https://mmih.tj/SEARCH/DocumentView?DocumentId=127613) · [Text index](https://tajnews.org/imena.html)
+- Russia's EGR ZAGS contributes registered spellings from its public rare-name
+  samples. [Registry](https://zags.nalog.gov.ru/analytics/names/) · [Archive and methodology](https://podborimeni.ru/kak-schitaem)
+  The [НЭН — сервис «Имена»](https://n-e-n.ru/imena/) dataset contributes its
+  first-name field only. It is adapted under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Civil registration statistics add forms published in
+  [Kyrgyzstan (girls)](https://data.gov.kg/dataset/tott-10-nonyjirphbix-nmeh-debohek),
+  [Kyrgyzstan (boys)](https://data.gov.kg/dataset/tott-10-nonyjirphbix-nmeh-majibhnkob)
+  (Kyzmat, CC BY), [Uzbekistan](https://kun.uz/90976304),
+  [Azerbaijan](https://stat.gov.az/menu/6/statistical_yearbooks/source/WM_2026.pdf#page=24),
+  [Moldova](https://www.asp.gov.md/ro/date-deschise/date-statistice/noi-nascuti),
+  [Ukraine](https://pzmrujust.gov.ua/novyny/5737-pershyi-dokument-u-zhytti-iaki-imena-otrymaly-25-tysiach-novonarodzhenykh-u-2025-rotsi)
+  and [Belarus](https://www.gs.by/2026/01/23/v-belarusi-nazvany-samye-populyarnye-i-redkie-detskie-imena-2025-goda-po-oblastyam/).
+- Onomastic references supply attested forms in
+  [Turkmen](https://dergipark.org.tr/en/download/article-file/1567064),
+  [Kyrgyz](https://termin.mamtil.gov.kg/files/13_file.pdf#page=24) and
+  [North Caucasian](https://aheku.net/f1jok/files/3746/kavkaz_imena_new_0.pdf#page=99)
+  languages. The sources contribute name spellings only.
+- Wikidata contributes native name statements (P1705) from items classified as
+  given names (P31), and existing Russian labels where available. It supplements
+  the registry sources with Armenian, Georgian, Belarusian, Ukrainian, Romanian,
+  Tatar and Bashkir forms, among others. [CC0 data](https://www.wikidata.org/wiki/Wikidata:Licensing)
+- US Social Security Administration national counts contribute foreign names
+  with at least 250 total registrations in the five annual snapshots of 1985,
+  1995, 2005, 2015 and 2024. [SSA data](https://www.ssa.gov/oact/babynames/limits.html)
 
 Sources were retrieved on 11 December 2026. The pipeline normalizes Unicode
 and hyphens, filters metadata and mixed-script entries, collapses case and
 е/ё duplicates, and orders the result by the strongest available frequency
-signal. The reference file ships with TypeMate and contains public given
-names and spelling variants.
+signal. Only name spellings ship. Coverage follows the published sources.
+A missing entry means that the spelling deserves review.
 
 ## English keyboard correction vocabulary
 

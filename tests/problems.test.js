@@ -1240,6 +1240,13 @@ test("reference names recognise native spellings and leave unfamiliar labels for
   const document = textDocument([
     "Аружан: Да.",
     "Нилуфар: Да.",
+    "Бобомурод: Да.",
+    "Абдулази: Да.",
+    "Мырзайым: Да.",
+    "Едгорбек: Да.",
+    "Дзвіна: Так.",
+    "Dumitru: Da.",
+    "Bibigözel: Hawa.",
     "Аруузат: Да.",
     "Улуғбек: Да.",
     "Александр Петров: Да.",

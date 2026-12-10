@@ -21,7 +21,7 @@ class AppPaths {
 
     static GivenNamesPath() {
         file := "vscode-extension\typemate-vscode\dictionaries\given-names.txt"
-        return A_IsCompiled ? this.RuntimeFile(file) : A_ScriptDir "\" file
+        return A_IsCompiled ? this.RuntimeFile("given-names.txt") : A_ScriptDir "\" file
     }
 
     static NamesLegacyFile() {
