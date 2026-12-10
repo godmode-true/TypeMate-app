@@ -6,7 +6,7 @@ const { contributes } = require("../package.json");
 const { registerBackgroundTasksStatusBar, updateBackgroundTasksStatusBar } = require("./background-tasks");
 const {
   describeVlcMedia,
-  getStateJobs,
+  getTranscriptLinkedJobs,
   hasExactVlcMediaIdentity,
   jobMediaPathCandidates,
   normalizeMediaPath,
@@ -292,15 +292,13 @@ function transcriptDocumentPath(editor, allowSubtitles = false) {
     : "";
 }
 
-async function resolveTranscriptMedia(documentPath, state) {
-  if (!documentPath) {
+async function resolveTranscriptMedia(documentPath, state, expectedJobId = "") {
+  const linkedJobs = getTranscriptLinkedJobs(state, documentPath);
+  const job = linkedJobs.length === 1 ? linkedJobs[0] : null;
+  if (!documentPath || (expectedJobId && String(job?.id || "") !== expectedJobId)) {
     return { paths: [], identity: new Set() };
   }
-  const documentKey = normalizeMediaPath(documentPath);
-  const linkedJobs = getStateJobs(state).filter((job) => normalizeMediaPath(job.workingTranscriptPath) === documentKey ||
-    normalizeMediaPath(job.subtitlePath) === documentKey);
-  if (linkedJobs.length === 1) {
-    const job = linkedJobs[0];
+  if (job) {
     const candidates = new Set([job.playbackPath, job.mediaPath, ...jobMediaPathCandidates(job)].filter(Boolean));
     for (const candidate of candidates) {
       try {
@@ -311,6 +309,9 @@ async function resolveTranscriptMedia(documentPath, state) {
         // A removed or moved rendition must not hide a usable original.
       }
     }
+  }
+  if (expectedJobId) {
+    return { paths: [], identity: new Set() };
   }
   const parent = path.dirname(documentPath);
   const stem = path.basename(documentPath, path.extname(documentPath)).normalize("NFC").toLowerCase();
@@ -369,7 +370,7 @@ async function openTranscriptMediaInVlc(request) {
   if (request?.documentUri && request.documentUri !== editor?.document?.uri?.toString()) return false;
   const documentPath = transcriptDocumentPath(editor, seekOnOpen);
   if (!documentPath) return;
-  const target = await resolveTranscriptMedia(documentPath, statusBarConfig.readTypeMateState());
+  const target = await resolveTranscriptMedia(documentPath, statusBarConfig.readTypeMateState(), request?.jobId);
   if (editor !== vscode.window.activeTextEditor) return;
   if (!target.paths.length) {
     void updateTranscriptMediaStatus();
@@ -400,7 +401,7 @@ async function openTranscriptMediaInVlc(request) {
   try {
     const args = seekOnOpen ? [...command.args, "--media-start-second=" + startSecond.toFixed(3)] : command.args;
     await new Promise((resolve, reject) => {
-      const child = childProcess.spawn(command.file, [...args, mediaPath], {
+      const child = childProcess.spawn(command.file, [...args, path.normalize(mediaPath)], {
         cwd: command.cwd || path.dirname(command.file), detached: true, stdio: "ignore", windowsHide: true,
       });
       child.once("error", reject);

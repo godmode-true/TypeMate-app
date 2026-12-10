@@ -6,7 +6,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { parseVlcStatus, parseVlcPlaylistCurrentItem } = require("./typemate-process");
 const {
-  getStateJobs,
+  getTranscriptLinkedJobs,
   hasExactVlcMediaIdentity,
   mediaIdentityForVlcStatus,
   normalizeMediaPath,
@@ -652,30 +652,30 @@ async function getCurrentSubtitleWordsForAutocomplete(config, token) {
 }
 
 function getSubtitleSeekCorpus(document, vlcStatus = cachedVlcStatus) {
-  if (!hasExactVlcMediaIdentity(vlcStatus)) {
-    return { blocked: true };
-  }
   const state = readTypeMateState();
-  const job = contextConfig.resolveAutocompleteJob(state, vlcStatus);
+  const linkedJobs = getTranscriptLinkedJobs(state, document?.uri?.fsPath);
   const documentPath = normalizeMediaPath(document?.uri?.fsPath);
-  const owners = documentPath ? getStateJobs(state).filter((candidate) =>
-    [candidate.workingTranscriptPath, candidate.subtitlePath]
-      .some((candidatePath) => normalizeMediaPath(candidatePath) === documentPath)) : [];
-  if (owners.length && !owners.some((owner) => owner.id === job?.id)) {
+  const linkedJob = linkedJobs.length === 1 ? linkedJobs[0] : null;
+  const hasLiveInput = hasExactVlcMediaIdentity(vlcStatus) && !/^(?:stopped|ended)$/iu.test(vlcStatus.state || "");
+  const liveJob = hasLiveInput ? resolveSubtitleContextJob(state, vlcStatus) : null;
+  const useLiveInput = hasLiveInput && (!linkedJobs.length || linkedJobs.some((owner) => owner.id === liveJob?.id));
+  if (!useLiveInput && (document?.uri?.scheme !== "file" || !linkedJob?.id)) {
     return { blocked: true };
   }
 
-  const mediaPath = normalizeMediaPath(vlcStatus.mediaPath || vlcStatus.mediaUri || vlcStatus.uri);
-  const allowPositional = owners.length > 0 || Boolean(documentPath && mediaPath
+  const job = useLiveInput ? liveJob : linkedJob;
+  const mediaPath = normalizeMediaPath(vlcStatus?.mediaPath || vlcStatus?.mediaUri || vlcStatus?.uri);
+  const allowPositional = linkedJobs.length > 0 || Boolean(documentPath && mediaPath
     && documentPath.replace(/\.[^\\/.]+$/u, "") === mediaPath.replace(/\.[^\\/.]+$/u, ""));
-  const subtitlePath = job && job.subtitlePath;
-  const preferredTime = Number(vlcStatus && vlcStatus.time);
+  const subtitlePath = job?.subtitlePath;
+  const preferredTime = useLiveInput ? Number(vlcStatus.time) : NaN;
   const subtitle = subtitlePath ? readSubtitle(subtitlePath, String(job.subtitleRevision || "")) : null;
   return {
     blocks: subtitle && Array.isArray(subtitle.blocks) ? subtitle.blocks : [],
     preferredTime: Number.isFinite(preferredTime) && preferredTime >= 0 ? preferredTime : null,
     subtitlePath: String(subtitlePath || ""),
     allowPositional,
+    openJobId: useLiveInput ? "" : String(linkedJob.id),
   };
 }
 

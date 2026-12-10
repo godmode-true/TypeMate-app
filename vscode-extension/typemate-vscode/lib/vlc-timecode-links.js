@@ -395,6 +395,7 @@ function resolveVlcSeekTargetForSelection(document, selection, status) {
     ...target,
     selectedText,
     seekSeconds: vlcTimecodeSeekTargetSeconds(target.seconds),
+    openJobId: corpus.openJobId || "",
   };
 }
 
@@ -814,9 +815,7 @@ async function handleSeekVlcToSelection(offer) {
   const key = vlcSelectionKey(editor.document, selection);
   const vlc = getVlcConfig();
   const status = await linkConfig.readVlcStatus(vlc.config, { forceRefresh: true });
-  const identity = hasExactVlcMediaIdentity(status) ? mediaIdentityForVlcStatus(status) : "";
-  if (!identity || !playbackSelectionStillCurrent(editor, key)
-    || (offer && (offer.key !== key || identity !== offer.identity))) {
+  if (!playbackSelectionStillCurrent(editor, key) || (offer && offer.key !== key)) {
     vscode.window.setStatusBarMessage("TypeMate: проверьте выделение и открытую запись в VLC", 2800);
     return false;
   }
@@ -824,6 +823,23 @@ async function handleSeekVlcToSelection(offer) {
   const target = resolveVlcSeekTargetForSelection(editor.document, selection, status);
   if (!target || (offer && offer.seconds !== target.seconds)) {
     vscode.window.setStatusBarMessage("TypeMate: для выделения нет однозначного места в записи", 2500);
+    return false;
+  }
+
+  const identity = !target.openJobId && hasExactVlcMediaIdentity(status) ? mediaIdentityForVlcStatus(status) : "";
+  if (offer && (offer.jobId ? offer.jobId !== target.openJobId : offer.identity !== identity)) {
+    scheduleVlcSelectionSeekStatusBarUpdate(editor);
+    return false;
+  }
+  if (target.openJobId) {
+    return Boolean(await vscode.commands.executeCommand("typemate.openTranscriptMediaInVlc", {
+      documentUri: documentIdentity(editor.document),
+      startSecond: target.seekSeconds,
+      jobId: target.openJobId,
+    }));
+  }
+  if (!identity) {
+    vscode.window.setStatusBarMessage("TypeMate: проверьте открытую запись в VLC", 2800);
     return false;
   }
 
@@ -872,26 +888,31 @@ function updateVlcSelectionSeekStatusBar(editor, status) {
   }
 
   const selection = getVlcTextSelection(editor);
-  if (!selection || editor !== vscode.window.activeTextEditor || !hasExactVlcMediaIdentity(status) ||
-      isProblemReviewSelection(editor)) {
+  if (!selection || editor !== vscode.window.activeTextEditor || isProblemReviewSelection(editor)) {
     hideVlcSelectionSeekStatusBar();
     return;
   }
 
   const target = resolveVlcSeekTargetForSelection(editor.document, selection, status);
-  if (!target || target.seekSeconds === null || target.seekSeconds === undefined) {
+  if (!target || target.seekSeconds === null || (!target.openJobId && !hasExactVlcMediaIdentity(status))) {
     hideVlcSelectionSeekStatusBar();
     return;
   }
 
-  vlcSelectionSeekStatusBar.text = `$(play) Воспроизвести в VLC с ${target.timecode}`;
+  const action = target.openJobId ? "Открыть" : "Воспроизвести";
+  vlcSelectionSeekStatusBar.text = `$(play) ${action} в VLC с ${target.timecode}`;
   vlcSelectionSeekStatusBar.tooltip = target.source === "subtitle-text-partial" || target.source === "editorial"
     ? `Ближайший найденный фрагмент записи · ${target.timecode}`
-    : `Перемотать VLC на ${target.timecode} и воспроизвести`;
+    : `${action} запись с ${target.timecode}`;
   vlcSelectionSeekStatusBar.command = {
     command: VLC_SELECTION_SEEK_COMMAND,
     title: "Воспроизвести выделение в VLC",
-    arguments: [{ key: vlcSelectionKey(editor.document, selection), identity: mediaIdentityForVlcStatus(status), seconds: target.seconds }],
+    arguments: [{
+      key: vlcSelectionKey(editor.document, selection),
+      identity: target.openJobId ? "" : mediaIdentityForVlcStatus(status),
+      jobId: target.openJobId,
+      seconds: target.seconds,
+    }],
   };
   // Soft amber — stands out without harsh neon on dark status bars.
   vlcSelectionSeekStatusBar.color = new vscode.ThemeColor("charts.yellow");

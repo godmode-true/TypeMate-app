@@ -66,8 +66,11 @@ test("the transcript VLC action recognizes exact local media and ignores a stale
   assert.equal(isTranscriptMediaOpen(sibling, paused), true);
   assert.equal(isTranscriptMediaOpen(sibling, { ...paused, observationCurrent: false }), false);
   assert.equal(isTranscriptMediaOpen(sibling, { ...paused, mediaUri: pathToFileURL(path.join(folder, "other", path.basename(media))).href }), false);
-  const managed = await resolveTranscriptMedia(document, { jobs: [{ workingTranscriptPath: document, playbackPath: missing, sourcePath: original, mediaAliases: [media] }] });
+  const linked = { id: "recording", workingTranscriptPath: document, playbackPath: missing, sourcePath: original, mediaAliases: [media] };
+  const managed = await resolveTranscriptMedia(document, { jobs: [linked] }, linked.id);
   assert.deepEqual(managed.paths, [media]);
+  assert.deepEqual((await resolveTranscriptMedia(document, { jobs: [linked] }, "old-id")).paths, []);
+  assert.deepEqual((await resolveTranscriptMedia(document, { jobs: [{ ...linked, mediaAliases: [], sourcePath: missing }] }, linked.id)).paths, []);
   assert.equal(isTranscriptMediaOpen(managed, { ...paused, mediaUri: pathToFileURL(original).href }), true);
   assert.deepEqual((await resolveTranscriptMedia(path.join(folder, "заметки.txt"), null)).paths, []);
 });
@@ -346,6 +349,109 @@ test("extension wires injectable modules during activate", () => {
   assert.match(activateSource, /d\.configureEditorEventHandlers\(/u);
   assert.match(activateSource, /d\.registerTypeMateCommands\(context, d\.createTypeMateCommandHandlers\(\)\)/u);
   assert.doesNotMatch(readSource("extension.js"), /function activate\(context\)/u);
+});
+
+test("selecting a uniquely located phrase opens the linked recording when VLC is empty", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-selection-media-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const transcriptPath = path.join(folder, "Опыт.txt");
+  const subtitlePath = path.join(folder, "Опыт.srt");
+  const mediaPath = path.join(folder, "Опыт.mp4");
+  const statePath = path.join(folder, "state.json");
+  const phrase = "посмотрели все варианты";
+  const writeState = (jobs) => fs.writeFileSync(statePath, JSON.stringify({ jobs }));
+  const job = { id: "recording", workingTranscriptPath: transcriptPath, subtitlePath, mediaPath, hasSubtitle: true };
+  fs.writeFileSync(mediaPath, "");
+  fs.writeFileSync(subtitlePath, ["1", "00:00:42,250 --> 00:00:46,000", phrase, ""].join("\n"));
+  writeState([job]);
+
+  const document = {
+    version: 1,
+    uri: { scheme: "file", fsPath: transcriptPath, toString: () => pathToFileURL(transcriptPath).href },
+    languageId: "plaintext",
+    lineCount: 1,
+    lineAt: () => ({ text: phrase }),
+    getText: (range) => range ? phrase.slice(range.start.character, range.end.character) : phrase,
+  };
+  const selection = { isEmpty: false, start: { line: 0, character: 0 }, end: { line: 0, character: phrase.length } };
+  const editor = { document, selections: [selection], selection };
+  let shown = false;
+  const statusItem = { show() { shown = true; }, hide() { shown = false; } };
+  const window = { activeTextEditor: editor, createStatusBarItem: () => statusItem, setStatusBarMessage() {} };
+  const vscode = createMockVscode({ window });
+  const commands = [];
+  vscode.commands.executeCommand = async (...args) => { commands.push(args); return true; };
+  const modulePath = path.join(libDir, "vlc-timecode-links.js");
+  const cached = require.cache[modulePath];
+  const originalLoad = Module._load;
+  let links;
+  try {
+    delete require.cache[modulePath];
+    Module._load = function (name, ...args) {
+      return name === "vscode" ? vscode : originalLoad.call(this, name, ...args);
+    };
+    links = require(modulePath);
+  } finally {
+    Module._load = originalLoad;
+    if (cached) require.cache[modulePath] = cached;
+    else delete require.cache[modulePath];
+  }
+  const context = loadModule(path.join(libDir, "vlc-subtitle-context.js"));
+  const { resolveAutocompleteJob } = loadModule(path.join(libDir, "typemate-status.js"));
+  const { parseSrt } = loadModule(path.join(libDir, "srt-parse.js"));
+  context.configureVlcSubtitleContext({ getDefaultStatePath: () => statePath, resolveAutocompleteJob, parseSrt });
+  const vlcIsEmpty = { state: "stopped", available: false, time: -1 };
+  let vlcStatus = vlcIsEmpty;
+  const transport = [];
+  links.configureVlcTimecodeLinks({
+    getSubtitleSeekCorpus: context.getSubtitleSeekCorpus,
+    readVlcStatus: async () => vlcStatus,
+    sendVlcCommand: async (_url, _auth, action, args) => { transport.push([action, args]); return true; },
+  });
+
+  const extension = { subscriptions: [] };
+  links.registerVlcSelectionSeekStatusBar(extension);
+  t.after(() => extension.subscriptions.forEach((entry) => entry.dispose?.()));
+  links.updateVlcSelectionSeekStatusBar(editor, vlcIsEmpty);
+  assert.equal(shown, true);
+  assert.match(statusItem.text, /Открыть в VLC с 00:00:42/u);
+  const offer = statusItem.command.arguments[0];
+  assert.equal(await links.handleSeekVlcToSelection(offer), true);
+  assert.deepEqual(commands, [
+    ["typemate.openTranscriptMediaInVlc", {
+      documentUri: document.uri.toString(), startSecond: 41.75, jobId: job.id,
+    }],
+  ]);
+
+  assert.deepEqual(transport, []);
+  document.version += 1;
+  assert.equal(await links.handleSeekVlcToSelection(offer), false);
+  assert.equal(commands.length, 1);
+
+  vlcStatus = { available: true, state: "paused", time: 42, playlistId: "7", mediaPath };
+  links.updateVlcSelectionSeekStatusBar(editor, vlcStatus);
+  assert.match(statusItem.text, /Воспроизвести в VLC с 00:00:42/u);
+  const liveOffer = statusItem.command.arguments[0];
+  assert.equal(await links.handleSeekVlcToSelection(liveOffer), true);
+  assert.deepEqual(transport, [["seek", { val: "41" }], ["pl_forceresume", undefined]]);
+
+  vlcStatus = { ...vlcStatus, playlistId: "8", mediaPath: path.join(folder, "Другая запись.mp4") };
+  assert.equal(await links.handleSeekVlcToSelection(liveOffer), false);
+  assert.equal(transport.length, 2);
+  links.updateVlcSelectionSeekStatusBar(editor, vlcStatus);
+  assert.match(statusItem.text, /Открыть в VLC с 00:00:42/u);
+  assert.equal(await links.handleSeekVlcToSelection(statusItem.command.arguments[0]), true);
+  assert.equal(commands.length, 2);
+  assert.equal(transport.length, 2);
+
+  document.uri.fsPath = path.join(folder, "Другой.txt");
+  links.updateVlcSelectionSeekStatusBar(editor, vlcIsEmpty);
+  assert.equal(shown, false);
+  document.uri.fsPath = transcriptPath;
+
+  writeState([job, { ...job, id: "ambiguous" }]);
+  links.updateVlcSelectionSeekStatusBar(editor, vlcIsEmpty);
+  assert.equal(shown, false);
 });
 
 test("VLC selection seek status bar uses attention yellow", () => {

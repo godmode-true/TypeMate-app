@@ -293,6 +293,15 @@ function isJobTranscriptPolished(job) {
   return job.transcriptPolished === true || String(job.transcriptPolishedAt || "").trim() !== "";
 }
 
+function getTranscriptLinkedJobs(state, documentPath) {
+  const documentKey = normalizeMediaPath(documentPath);
+  if (!documentKey) {
+    return [];
+  }
+  return getStateJobs(state).filter((job) => [job.workingTranscriptPath, job.subtitlePath]
+    .some((candidate) => normalizeMediaPath(candidate) === documentKey));
+}
+
 function isAutocompleteReadyJob(job) {
   // Sage «ИИ-проверка» is optional/manual — ghost hints work from the raw transcript.
   return hasJobSubtitle(job);
@@ -533,6 +542,7 @@ module.exports = {
   resolveStatusBarJob,
   resolveStatusBarDisplayJob,
   getStateJobs,
+  getTranscriptLinkedJobs,
   getActiveStateJob,
   getRunningJob,
   getPolishProgressJob,
