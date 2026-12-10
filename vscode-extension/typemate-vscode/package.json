@@ -2,7 +2,7 @@
   "name": "typemate-vscode",
   "displayName": "TypeMate",
   "description": "Инструменты TypeMate для расшифровки и проверки текста в VS Code.",
-  "version": "0.3.108",
+  "version": "0.3.109",
   "publisher": "typemate",
   "icon": "icon.png",
   "engines": {
@@ -302,12 +302,12 @@
         "typemate.russianQuoteCorrectionEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Оформлять прямую речь и явные буквенные обозначения кавычками «ёлочками»."
+          "description": "Оформлять внешние и вложенные кавычки при наборе."
         },
         "typemate.centeredLayoutOnStartup": {
           "type": "boolean",
           "default": true,
-          "description": "Включать центрированную область редактирования при запуске TypeMate в рабочей папке."
+          "description": "При первом открытии папки выравнивать область текста по центру."
         },
         "typemate.formatAdjacentTimecodes": {
           "type": "boolean",
@@ -317,7 +317,7 @@
         "typemate.doubleSpaceCommaEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Заменять два быстрых пробела после слова на запятую и один пробел."
+          "description": "Ставить запятую и один пробел при двойном пробеле после слова, числа или времени вроде 02:00."
         },
         "typemate.typingPunctuationEnabled": {
           "type": "boolean",
@@ -347,7 +347,7 @@
         "typemate.capitalizationCorrectionSentenceStartsEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Исправлять строчную букву в начале предложения, когда его граница ясна."
+          "description": "Писать первое слово предложения с заглавной буквы после точки, вопроса или восклицания."
         },
         "typemate.capitalizationCorrectionTwoInitialCapsEnabled": {
           "type": "boolean",
@@ -455,12 +455,12 @@
         "typemate.paragraphEndPeriodOnEnterEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Ставить точку при переходе на новую строку после реплики без завершающего знака."
+          "description": "В TXT добавлять точку в конце реплики по Enter. Знак внутри закрывающих кавычек уже завершает реплику."
         },
         "typemate.russianSpellingEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Подчёркивать русские опечатки и явные ошибки в падеже и согласовании слов при локальной проверке TypeMate. Правый Shift исправляет ближайшую опечатку слева или открывает варианты."
+          "description": "При завершении слова исправлять опечатку с одним вариантом. Подчёркивать остальные опечатки, ошибки в падеже и согласовании. Правый Shift открывает варианты."
         },
         "typemate.transcriptAutocorrectRulesEnabled": {
           "type": "boolean",
@@ -492,19 +492,19 @@
             "sentence"
           ],
           "default": "paragraph",
-          "description": "Единица проверки текста. По умолчанию проверяется реплика или абзац целиком. Режим sentence проверяет по предложениям."
+          "description": "Проверять текст по предложениям или по целым абзацам."
         },
         "typemate.sageBatchSize": {
           "type": "number",
           "default": 1,
           "minimum": 1,
           "maximum": 32,
-          "description": "Размер группы абзацев для запросов к локальной модели. При пошаговой проверке документа прогресс обновляется по одному абзацу."
+          "description": "Сколько фрагментов Sage проверяет за раз. Большая группа требует больше памяти."
         },
         "typemate.sageThreads": {
           "type": "string",
           "default": "auto",
-          "description": "Число потоков процессора для ИИ-проверки. auto выбирает умеренную нагрузку, max использует все потоки."
+          "description": "Сколько потоков процессора использует Sage. Режим max использует все потоки."
         },
         "typemate.sageProcessPriority": {
           "type": "string",
@@ -514,7 +514,7 @@
             "idle"
           ],
           "default": "normal",
-          "description": "Приоритет процесса ручной ИИ-проверки в Windows. belowNormal освобождает больше ресурсов для других приложений."
+          "description": "Приоритет Sage в Windows. Режим belowNormal оставляет больше ресурсов другим приложениям."
         },
         "typemate.sageCorrectionIgnoreWords": {
           "type": "array",
@@ -688,7 +688,7 @@
         "typemate.wrongLayoutCorrectionEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Исправлять явно английские слова, набранные в русской раскладке, после пробела или Enter. Раскладка клавиатуры сохраняется."
+          "description": "Исправлять русские и английские слова, набранные в соседней раскладке, после пробела или Enter."
         },
         "typemate.debugAutocomplete": {
           "type": "boolean",

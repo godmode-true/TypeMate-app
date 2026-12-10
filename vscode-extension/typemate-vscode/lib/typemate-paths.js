@@ -48,25 +48,21 @@ function getExtensionActiveMarkerPath(env = process.env, homeDir = os.homedir())
 function writeExtensionActiveMarker(version, env = process.env, homeDir = os.homedir()) {
   const markerPath = getExtensionActiveMarkerPath(env, homeDir);
   fs.mkdirSync(path.dirname(markerPath), { recursive: true });
-  fs.writeFileSync(
-    markerPath,
-    `${JSON.stringify(
-      {
-        version,
-        activatedAt: new Date().toISOString(),
-        pid: process.pid,
-      },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
+  const marker = { version, activatedAt: new Date().toISOString(), pid: process.pid };
+  const temporary = `${markerPath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(marker, null, 2) + "\n", "utf8");
+    fs.renameSync(temporary, markerPath);
+  } finally {
+    try { fs.unlinkSync(temporary); } catch {}
+  }
 }
 
 function clearExtensionActiveMarker(env = process.env, homeDir = os.homedir()) {
   const markerPath = getExtensionActiveMarkerPath(env, homeDir);
   try {
-    if (fs.existsSync(markerPath)) {
+    const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    if (marker?.pid === process.pid) {
       fs.unlinkSync(markerPath);
     }
   } catch {

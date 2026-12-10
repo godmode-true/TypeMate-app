@@ -1,53 +1,5 @@
 #Include hotkeys_handlers.ahk
 
-class ShiftAltLanguageSwitchFix {
-    static initialized := false
-    static pendingTap := ""
-
-    static Init() {
-        if this.initialized
-            return
-
-        try {
-            Hotkey("~LShift & LAlt", ObjBindMethod(this, "WatchTap", "LShift"), "On")
-            Hotkey("~RShift & LAlt", ObjBindMethod(this, "WatchTap", "RShift"), "On")
-            this.initialized := true
-        } catch as err {
-            try AppErrorHandler.Report("ShiftAltLanguageSwitchFix.Init", err)
-        }
-    }
-
-    static WatchTap(shiftKey, *) {
-        if GetKeyState("Ctrl", "P")
-            || GetKeyState("LWin", "P")
-            || GetKeyState("RWin", "P")
-            || !GetKeyState(shiftKey, "P")
-            || !GetKeyState("LAlt", "P")
-            || (IsObject(this.pendingTap) && this.pendingTap.InProgress)
-            return
-
-        ; An additional key makes this a shortcut, so pass it through and cancel the layout switch.
-        capture := InputHook("VI1")
-        capture.KeyOpt("{All}", "+EV")
-        capture.KeyOpt("{LAlt}{" shiftKey "}", "-E+N")
-        capture.OnKeyUp := ObjBindMethod(this, "FinishTap", shiftKey)
-        this.pendingTap := capture
-        capture.Start()
-    }
-
-    static FinishTap(shiftKey, capture, *) {
-        if !capture.InProgress || GetKeyState(shiftKey, "P") || GetKeyState("LAlt", "P")
-            return
-        capture.Stop()
-        if GetKeyState("Ctrl", "P") || GetKeyState("Alt", "P") || GetKeyState("Shift", "P")
-            || GetKeyState("LWin", "P") || GetKeyState("RWin", "P")
-            return
-
-        try SendInput("{Blind}{LAlt Down}{" shiftKey " Down}{" shiftKey " Up}{LAlt Up}")
-        finally HotkeySettings.GuardModifierState()
-    }
-}
-
 class HotkeySettings {
     static section := "Hotkeys"
     static initialized := false
@@ -59,6 +11,7 @@ class HotkeySettings {
     static modifierMismatchConfirmMs := 25
     static modifierRecoveryDelayMs := 35
     static modifierRecoveryTimer := ""
+    static rightShiftTapStarted := false
 
     static Init() {
         if this.initialized
@@ -66,7 +19,7 @@ class HotkeySettings {
 
         DirCreate(AppPaths.UserDataDir())
         this.LoadBindings()
-        ShiftAltLanguageSwitchFix.Init()
+        Hotkey("~*$RShift", ObjBindMethod(this, "TrackRightShiftDown"), "On")
         WindowsScreenshotCloser.Init()
         this.RegisterAll()
         this.initialized := true
@@ -93,7 +46,7 @@ class HotkeySettings {
         add({ id: "reloadScript", group: "Системные", title: "Перезапустить TypeMate", description: "Перезапускает программу и применяет новые изменения.", context: "global", contextName: "В любом окне", defaultBinding: "^!R", passThrough: true, handler: ObjBindMethod(this, "ReloadScript") })
         add({ id: "toggleGoogle", group: "Системные", title: "Показать или скрыть Google", description: "Показывает или скрывает встроенное окно Google.", context: "global", contextName: "В любом окне", defaultBinding: "^RShift", handler: ObjBindMethod(this, "ToggleGoogle") })
         add({ id: "searchGoogleHint", group: "Системные", title: "Google: поиск по подсказке", description: "Если видна inline-подсказка, открывает Google и сразу ищет её слово. Повторное нажатие скрывает окно.", context: "typingOrGoogleVisible", contextName: "При наборе текста или в окне Google", defaultBinding: "^!RShift", handler: ObjBindMethod(this, "SearchGoogleHint") })
-        add({ id: "toggleActiveWindowAlwaysOnTop", group: "Системные", title: "Окно поверх остальных", description: "Переключает Always on Top для активного окна.", context: "global", contextName: "В любом окне", defaultBinding: "^Esc", handler: ObjBindMethod(this, "ToggleActiveWindowAlwaysOnTop") })
+        add({ id: "toggleActiveWindowAlwaysOnTop", group: "Системные", title: "Окно поверх остальных", description: "Закрепляет активное окно поверх остальных или снимает закрепление.", context: "global", contextName: "В любом окне", defaultBinding: "^Esc", handler: ObjBindMethod(this, "ToggleActiveWindowAlwaysOnTop") })
         add({ id: "googleBack", group: "Системные", title: "Google: назад", description: "Переходит на предыдущую страницу во встроенном окне Google.", context: "global", contextName: "В любом окне", defaultBinding: "^!Left", passThrough: true, handler: ObjBindMethod(this, "GoogleBack") })
         add({ id: "googleForward", group: "Системные", title: "Google: вперед", description: "Переходит на следующую страницу во встроенном окне Google.", context: "global", contextName: "В любом окне", defaultBinding: "^!Right", passThrough: true, handler: ObjBindMethod(this, "GoogleForward") })
         add({ id: "vlcVolumeDown", group: "Системные", title: "Сделать звук тише", description: "Уменьшает общую громкость Windows.", context: "global", contextName: "В любом окне", defaultBinding: "^!+WheelDown", handler: ObjBindMethod(this, "SystemVolumeDown") })
@@ -102,13 +55,13 @@ class HotkeySettings {
         add({ id: "closeWindowsScreenshot", group: "Системные", title: "Закрыть скриншот Windows", description: "Закрывает системное окно выбора скриншота по Esc, даже когда стандартная отмена Windows не срабатывает.", context: "windowsScreenshot", contextName: "Окно скриншота Windows", defaultBinding: "Esc", handler: ObjBindMethod(this, "CloseWindowsScreenshot") })
 
         add({ id: "accentMark", group: "Текст", title: "Поставить ударение", description: "Ставит ударение над буквой перед курсором.", context: "typing", contextName: "При наборе текста", defaultBinding: "!E", handler: ObjBindMethod(this, "InsertAccent") })
-        add({ id: "moveToLineEnd", group: "Текст", title: "Перейти в конец строки", description: "Имитирует нажатие клавиши End без удержанных модификаторов.", context: "typing", contextName: "При наборе текста", defaultBinding: "!vkBF", handler: ObjBindMethod(this, "MoveToLineEnd") })
-        add({ id: "moveToLineStart", group: "Текст", title: "Перейти в начало строки", description: "Имитирует нажатие клавиши Home без удержанных модификаторов.", context: "typing", contextName: "При наборе текста", defaultBinding: "!vkBE", handler: ObjBindMethod(this, "MoveToLineStart") })
-        add({ id: "quickFix", group: "Текст", title: "Исправить опечатку или выбрать вариант", description: "Применяет единственное исправление ближайшей опечатки слева. В списке у курсора используйте стрелки и повторное нажатие правого Shift.", context: "typing", contextName: "При наборе текста", defaultBinding: "RShift", passThrough: true, handler: ObjBindMethod(this, "QuickFixAction") })
-        add({ id: "findReplaceTranscript", group: "Текст", title: "Найти и заменить в расшифровке", description: "Открывает или закрывает окно замены в активном SRT. Значения сохраняются между открытиями. Работает в VS Code/Cursor и в самом окне замены.", context: "typingOrFindReplaceDialog", contextName: "VS Code/Cursor или окно замены", defaultBinding: "^!F", handler: ObjBindMethod(this, "FindReplaceTranscript") })
+        add({ id: "moveToLineEnd", group: "Текст", title: "Перейти в конец строки", description: "Переносит курсор в конец строки, как клавиша End.", context: "typing", contextName: "При наборе текста", defaultBinding: "!vkBF", handler: ObjBindMethod(this, "MoveToLineEnd") })
+        add({ id: "moveToLineStart", group: "Текст", title: "Перейти в начало строки", description: "Переносит курсор в начало строки, как клавиша Home.", context: "typing", contextName: "При наборе текста", defaultBinding: "!vkBE", handler: ObjBindMethod(this, "MoveToLineStart") })
+        add({ id: "quickFix", group: "Текст", title: "Исправить опечатку или выбрать вариант", description: "Показывает варианты для ближайшей опечатки слева или сразу применяет единственный. Стрелки меняют выбор.", context: "typing", contextName: "При наборе текста", defaultBinding: "RShift", passThrough: true, handler: ObjBindMethod(this, "QuickFixAction") })
+        add({ id: "findReplaceTranscript", group: "Текст", title: "Найти и заменить в расшифровке", description: "Ищет и заменяет текст в текущих автосубтитрах. Поля помнят последнее значение.", context: "typingOrFindReplaceDialog", contextName: "VS Code/Cursor или окно замены", defaultBinding: "^!F", handler: ObjBindMethod(this, "FindReplaceTranscript") })
         add({ id: "acceptInlineCompletionWithComma", group: "Текст", title: "Подсказка: принять с запятой", description: "Принимает видимую inline-подсказку и ставит перед ней запятую. По умолчанию Ctrl+. в русской раскладке (Ctrl+/ в английской); обычный Tab принимает без запятой.", context: "typingWithInlineCompletion", contextName: "При видимой подсказке", defaultBinding: "^vkBF", handler: ObjBindMethod(this, "AcceptInlineCompletionWithCommaAction") })
         add({ id: "acceptSkippedWordInlineCompletion", group: "Текст", title: "Пропустить подсказанное слово", description: "Вставляет слово, которое следует за видимой подсказкой.", context: "typing", contextName: "При наборе текста", defaultBinding: "^+Space", handler: ObjBindMethod(this, "AcceptSkippedWordInlineCompletionAction") })
-        add({ id: "openHotstringCreateDialog", group: "Текст", title: "Добавить сокращение", description: "Открывает отдельное окно добавления сокращения. Работает в VS Code/Cursor и в самом окне добавления.", context: "typingOrHotstringCreateDialog", contextName: "VS Code/Cursor или окно добавления", defaultBinding: "^!S", handler: ObjBindMethod(this, "OpenHotstringCreateDialog") })
+        add({ id: "openHotstringCreateDialog", group: "Текст", title: "Добавить сокращение", description: "Открывает в VS Code форму с ярлыком и текстом замены. Повторное нажатие закрывает форму.", context: "typingOrHotstringCreateDialog", contextName: "VS Code/Cursor или окно добавления", defaultBinding: "^!S", handler: ObjBindMethod(this, "OpenHotstringCreateDialog") })
         add({ id: "zoomOut", group: "Текст", title: "Уменьшить масштаб редактора", description: "Делает текст и кнопки редактора мельче.", context: "typing", contextName: "При наборе текста", defaultBinding: "^!WheelDown", handler: ObjBindMethod(this, "ZoomOut") })
         add({ id: "zoomIn", group: "Текст", title: "Увеличить масштаб редактора", description: "Делает текст и кнопки редактора крупнее.", context: "typing", contextName: "При наборе текста", defaultBinding: "^!WheelUp", handler: ObjBindMethod(this, "ZoomIn") })
 
@@ -962,6 +915,13 @@ class HotkeySettings {
         }
     }
     static ToggleGoogle(*) {
+        if (this.Binding("toggleGoogle") = "^RShift") {
+            toggleKey := "HKCU\Keyboard Layout\Toggle"
+            ; Windows value 2 reserves Ctrl+Shift for changing the language or layout.
+            if (RegRead(toggleKey, "Language Hotkey", RegRead(toggleKey, "Hotkey", "")) = "2"
+                || RegRead(toggleKey, "Layout Hotkey", "") = "2")
+                return
+        }
         try GoogleWindow.Toggle()
     }
     static SearchGoogleHint(*) {
@@ -1050,7 +1010,15 @@ class HotkeySettings {
     }
     static MoveToLineEnd(*) => this.SendPlainNavigation("End")
     static MoveToLineStart(*) => this.SendPlainNavigation("Home")
-    static QuickFixAction(*) => QuickFix()
+    static TrackRightShiftDown(*) {
+        this.rightShiftTapStarted := !(GetKeyState("Ctrl", "P") || GetKeyState("Alt", "P")
+            || GetKeyState("LShift", "P") || GetKeyState("LWin", "P") || GetKeyState("RWin", "P"))
+    }
+    static QuickFixAction(*) {
+        if RegExMatch(A_ThisHotkey, "i)^~?\$?RShift Up$") && !this.rightShiftTapStarted
+            return
+        return QuickFix()
+    }
     static AcceptInlineCompletionWithCommaAction(*) => AcceptInlineCompletionWithComma()
     static AcceptSkippedWordInlineCompletionAction(*) => AcceptSkippedWordInlineCompletion()
     static FindReplaceTranscript(*) {

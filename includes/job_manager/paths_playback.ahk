@@ -236,10 +236,13 @@
         return this.OpenPath(AppPaths.JobsDir(), "Папка файлов открыта.")
     }
 
-    static CopySiblingSubtitle(sourceDir, nameNoExt, jobDir) {
+    static CopySiblingSubtitle(sourceDir, nameNoExt, jobDir, previousJob := "") {
         sourceSubtitle := sourceDir "\" nameNoExt ".srt"
         attributes := FileExist(sourceSubtitle)
         if (attributes = "" || InStr(attributes, "D"))
+            return false
+        ; Re-setup generates a fresh transcript for previously generated sidecars.
+        if IsObject(this.SubtitleSidecarOwnershipRecord(previousJob, sourceSubtitle, false))
             return false
 
         FileCopy(sourceSubtitle, jobDir "\" nameNoExt ".srt", true)

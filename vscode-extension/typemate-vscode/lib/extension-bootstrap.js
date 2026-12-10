@@ -45,7 +45,6 @@ function activate(context) {
   }
   // Cursor must stay inert: no VLC polling, Sage, typing pipeline, or active marker.
   if (isCursorHost()) {
-    clearExtensionActiveMarker();
     const channel = vscode.window.createOutputChannel("TypeMate");
     context.subscriptions.push(channel);
     channel.appendLine("TypeMate: skipped activation in Cursor (VS Code only).");
@@ -54,7 +53,11 @@ function activate(context) {
   try {
     extensionActivate(context);
     const extensionVersion = require("../package.json").version || "";
-    writeExtensionActiveMarker(extensionVersion);
+    try {
+      writeExtensionActiveMarker(extensionVersion);
+    } catch (error) {
+      console.warn("TypeMate: could not record extension activation", error);
+    }
     const channel = vscode.window.createOutputChannel("TypeMate");
     context.subscriptions.push(channel);
     channel.appendLine(`TypeMate extension activated (v${extensionVersion}).`);

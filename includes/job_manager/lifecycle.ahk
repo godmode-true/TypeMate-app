@@ -141,17 +141,8 @@
             if !FileExist(mediaPath)
                 return { ok: false, message: "Не удалось скопировать медиафайл." }
 
-            ; Keep the previous recording until setup and the replacement media copy succeed.
-            if (replacementJobId != "") {
-                deleted := this.DeleteJob(replacementJobId)
-                if !IsObject(deleted) || !deleted.ok {
-                    return IsObject(deleted)
-                        ? deleted
-                        : { ok: false, message: "Не удалось заменить прежнюю запись.", refreshJobs: true }
-                }
-            }
-
-            copiedSubtitle := this.CopySiblingSubtitle(sourceDir, nameNoExt, jobDir)
+            previousJob := replacementJobId != "" ? existingJob : ""
+            copiedSubtitle := this.CopySiblingSubtitle(sourceDir, nameNoExt, jobDir, previousJob)
             sourceSignature := this.FileSignatureForPath(sourcePath)
 
             IniWrite(jobId, this.JobInfoPath(jobId), "Job", "id")
@@ -174,6 +165,16 @@
             duration := TranscriptMediaDuration.Read(mediaPath)
             if (duration > 0)
                 this.SetJobMediaDuration(jobId, duration)
+
+            ; Prepare the complete replacement before removing the previous recording.
+            if (replacementJobId != "") {
+                deleted := this.DeleteJob(replacementJobId)
+                if (!IsObject(deleted) || !deleted.ok) && DirExist(this.JobDir(replacementJobId)) {
+                    return IsObject(deleted)
+                        ? deleted
+                        : { ok: false, message: "Не удалось заменить прежнюю запись.", refreshJobs: true }
+                }
+            }
             pendingJobDir := ""
             this.AppendJobToPipelineQueue(jobId)
             ; Do not auto-promote a newly added job to «Текущая» — the user picks

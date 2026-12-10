@@ -55,7 +55,7 @@ $sourcePatterns = @(
     '\Aresources/vscode/(?:install-profile-extension\.ps1|transcriber-profile\.json|jetbrains-mono/(?:OFL\.txt|JetBrainsMono-(?:Regular|Bold|Italic|BoldItalic)\.ttf))\z'
     '\Avscode-extension/typemate-vscode/(?:README\.md|package(?:-lock)?\.json|extension\.js|icon\.png|tenge\.woff|\.vscodeignore)\z'
     '\Avscode-extension/typemate-vscode/lib/(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.js\z'
-    '\Avscode-extension/typemate-vscode/dictionaries/(?:README\.md|[a-z0-9_.-]+\.txt|ru(?:-(?:spacing|case-government|inflected-forms)|_RU(?:-russpell)?)\.bin)\z'
+    '\Avscode-extension/typemate-vscode/dictionaries/(?:README\.md|layout-language-model\.json|[a-z0-9_.-]+\.txt|ru(?:-(?:spacing|case-government|inflected-forms|agreement)|_RU(?:-russpell)?)\.bin)\z'
 )
 $sourcePattern = $sourcePatterns -join '|'
 
@@ -80,11 +80,13 @@ $requiredPaths = @(
     'resources/hotstring-brand-names.json'
     'resources/russian_word_forms.txt'
     'vscode-extension/typemate-vscode/dictionaries/README.md'
+    'vscode-extension/typemate-vscode/dictionaries/layout-language-model.json'
     'vscode-extension/typemate-vscode/dictionaries/ru_RU.bin'
     'vscode-extension/typemate-vscode/dictionaries/ru_RU-russpell.bin'
     'vscode-extension/typemate-vscode/dictionaries/ru-spacing.bin'
     'vscode-extension/typemate-vscode/dictionaries/ru-case-government.bin'
     'vscode-extension/typemate-vscode/dictionaries/ru-inflected-forms.bin'
+    'vscode-extension/typemate-vscode/dictionaries/ru-agreement.bin'
     'vscode-extension/typemate-vscode/package.json'
 )
 $generatedResources = @(

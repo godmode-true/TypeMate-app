@@ -25,9 +25,6 @@ const STRAIGHT_INNER_QUOTE_CHARACTERS = new Set([
 
 const OPEN_BEFORE_PATTERN = /(?:^|[\s([{«—\-:;,])$/u;
 const CLOSE_AFTER_CHAR_PATTERN = /^[\s.,;:!?…)\]»—\-]/u;
-const LETTER_DESIGNATION_BOUNDARY = /^(?:[ \t.,!?;:…)\]]|\r?\n)$/u;
-const LETTER_DESIGNATION_LABEL = /(?:^|[^\p{L}\p{M}\p{N}_])(?:букв(?:а|ы|е|у|ой)|(?:под)?пункт(?:а|е|у|ом)?|вариант(?:а|е|у|ом)?|концепци(?:я|и|ю|ей))[ \t]+$/iu;
-const CHOOSING_WORD = /^(?:выбра(?:л(?:а|и)?|ть)|выбер(?:ем|ете|ут)|выбира(?:л(?:а|и)?|ют|ть)|предпоч(?:ёл|ла|ли))$/iu;
 
 function isCloseAfterChar(nextChar) {
   return !nextChar || CLOSE_AFTER_CHAR_PATTERN.test(nextChar);
@@ -454,39 +451,6 @@ function createRussianQuoteCorrectionPlan(document, change) {
   };
 }
 
-function createCapitalLetterQuotePlan(document, change, startsReply) {
-  const delimiter = change.text;
-  if (!LETTER_DESIGNATION_BOUNDARY.test(delimiter)) return null;
-  const { line, character } = change.range.start;
-  const text = document.lineAt(line).text;
-  if (delimiter.endsWith("\n") ? text.length !== character : text[character] !== delimiter) return null;
-
-  const prefix = text.slice(0, character);
-  const suffix = text.slice(character + delimiter.length);
-  const isolated = /(?:^|[\s(\[])([А-ЯЁ])$/u.exec(prefix);
-  let start;
-  if (isolated) {
-    start = character - 1;
-    const left = prefix.slice(0, start);
-    const endsReply = delimiter === "." && !suffix.trim() && (!left.trim() || startsReply(left));
-    const beforePunctuation = delimiter !== " " && delimiter !== "\t";
-    if (!endsReply && !(beforePunctuation && LETTER_DESIGNATION_LABEL.test(left))) return null;
-  } else {
-    // A choice verb distinguishes «Почему А выбрали?» from ordinary speech.
-    // «Я», «И» and «Б» may still be a pronoun, conjunction or particle here.
-    const question = /(?:^|[^\p{L}])(?:[Пп]очему|[Зз]ачем)[ \t]+([А-ЯЁ])[ \t]+([а-яё]+)$/du.exec(prefix);
-    if (!question || "ЯИБ".includes(question[1]) || !CHOOSING_WORD.test(question[2])) return null;
-    start = question.indices[1][0];
-  }
-  const { outerOpen, straightOuterOpen } = analyzeRussianQuoteNesting(prefix.slice(0, start));
-  if (outerOpen || straightOuterOpen || /^\s*["»”]/u.test(suffix)) return null;
-  return {
-    start: { line, character: start },
-    end: { line, character: start + 1 },
-    replacement: `${OUTER_OPEN}${text[start]}${OUTER_CLOSE}`,
-  };
-}
-
 function createRussianInnerQuoteNormalizationPlan(document, lineNumber) {
   if (!document || typeof lineNumber !== "number" || lineNumber < 0 || lineNumber >= document.lineCount) {
     return null;
@@ -561,7 +525,6 @@ module.exports = {
   normalizeInnerRussianQuotesInText,
   normalizeRussianQuotesInText,
   createRussianQuoteCorrectionPlan,
-  createCapitalLetterQuotePlan,
   createRussianInnerQuoteNormalizationPlan,
   buildRussianQuoteNormalizationTextEdits,
   isTypedDoubleQuoteCharacter,

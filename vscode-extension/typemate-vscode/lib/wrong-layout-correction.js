@@ -1,10 +1,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { russianSpellingWordStatus } = require("./russian-spelling-problems");
+const { isLineBreakInsertion } = require("./text-char-utils");
+const languageModel = require("../dictionaries/layout-language-model.json");
 
 const RUSSIAN_KEYS = "йцукенгшщзхъфывапролджэячсмитьбюё";
 const ENGLISH_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
 const SHIFTED_ENGLISH_KEYS = "QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>~";
+const languageProfiles = Object.fromEntries(Object.entries(languageModel).map(([language, { pairs, triples }]) =>
+  [language, { pairs: new Set(pairs.split(" ")), triples: new Set(triples.split(" ")) }]));
 const ENGLISH_KEYBOARD_TERM = /^[a-z0-9][a-z0-9.'-]{1,31}$/u;
 const SHORT_WORDS_IN_ENGLISH = new Set([
   "am", "an", "and", "are", "as", "at", "be", "but", "by", "can", "did", "do", "for", "get", "got", "has",
@@ -65,6 +69,52 @@ function translateRussianKeys(word) {
   return translated;
 }
 
+function translateEnglishKeys(word) {
+  let translated = "";
+  for (const letter of word) {
+    if (letter === "-") {
+      translated += letter;
+      continue;
+    }
+    const plain = ENGLISH_KEYS.indexOf(letter);
+    const shifted = SHIFTED_ENGLISH_KEYS.indexOf(letter);
+    if (plain < 0 && shifted < 0) {
+      return "";
+    }
+    translated += plain >= 0 ? RUSSIAN_KEYS[plain] : RUSSIAN_KEYS[shifted].toUpperCase();
+  }
+  return translated;
+}
+
+function unusualSequences(word, profile) {
+  let pairs = 0;
+  let triples = 0;
+  for (const part of word.replaceAll("ё", "е").split("-")) {
+    const bounded = "^" + part + "$";
+    for (let index = 0; index < bounded.length - 1; index += 1) {
+      if (!profile.pairs.has(bounded.slice(index, index + 2))) pairs += 1;
+      if (index + 2 < bounded.length && !profile.triples.has(bounded.slice(index, index + 3))) triples += 1;
+    }
+  }
+  return { pairs, triples };
+}
+
+function plausibleLayoutChange(original, converted, from, to, knownTarget = false) {
+  if (converted.length < (knownTarget ? 4 : 5) || !/^[a-zа-яё]+(?:-[a-zа-яё]+)*$/iu.test(converted)) {
+    return false;
+  }
+  const source = unusualSequences(original, languageProfiles[from]);
+  if (knownTarget) {
+    return (source.pairs >= 1 || source.triples >= Math.max(2, Math.ceil(original.length * 0.3))) &&
+      unusualSequences(converted, languageProfiles[to]).pairs <= 1;
+  }
+  if (source.pairs < 1 || source.triples < Math.max(3, Math.ceil(original.length * 0.5))) {
+    return false;
+  }
+  const target = unusualSequences(converted, languageProfiles[to]);
+  return target.pairs === 0 && target.triples <= Math.floor(converted.length / 5);
+}
+
 function wordBeforeBoundary(text, boundaryCharacter, delimiter) {
   const hasLineBreak = delimiter !== " ";
   if (hasLineBreak ? text.length !== boundaryCharacter : text[boundaryCharacter] !== " ") {
@@ -79,13 +129,28 @@ function wordBeforeBoundary(text, boundaryCharacter, delimiter) {
   return { word: match[1], start: end - match[1].length, end, suffix: match[2] };
 }
 
+function englishKeysBeforeBoundary(text, boundaryCharacter, delimiter) {
+  if (delimiter === " " ? text[boundaryCharacter] !== " " || /^[A-Za-z0-9_]/u.test(text[boundaryCharacter + 1] || "")
+      : text.length !== boundaryCharacter) {
+    return null;
+  }
+  const prefix = text.slice(0, boundaryCharacter);
+  const match = /(?:^|[\s(«„“"—–])([\[{\x60~]?[A-Za-z][A-Za-z[\]{};:'"\x60~<>.,-]*?)([,.!?;:…)\]}»”"]*)$/u.exec(prefix);
+  if (!match || match[1].length < 4 || match[1].length > 32 ||
+      /\.(?:com|org|net|ru|kz|io|txt|srt|pdf|json)$/iu.test(match[1])) {
+    return null;
+  }
+  const end = boundaryCharacter - match[2].length;
+  return { word: match[1], start: end - match[1].length, end, suffix: match[2] };
+}
+
 function captureWrongLayoutCandidate(event) {
   const { document, contentChanges } = event ?? {};
   if (event?.reason !== undefined || contentChanges?.length !== 1) {
     return null;
   }
   const { range, rangeLength, text } = contentChanges[0];
-  if (rangeLength !== 0 || ![" ", "\n", "\r\n"].includes(text)) {
+  if (rangeLength !== 0 || (text !== " " && !isLineBreakInsertion(text))) {
     return null;
   }
   const { line, character } = range.start;
@@ -97,9 +162,11 @@ function wrongLayoutCandidateAtBoundary(document, line, character, delimiter) {
       line >= document.lineCount) {
     return null;
   }
-  const original = wordBeforeBoundary(document.lineAt(line).text, character, delimiter);
-  const replacement = original ? translateRussianKeys(original.word) : "";
-  return replacement ? { ...original, line, character, delimiter, replacement } : null;
+  const text = document.lineAt(line).text;
+  const russian = wordBeforeBoundary(text, character, delimiter);
+  const original = russian || englishKeysBeforeBoundary(text, character, delimiter);
+  const replacement = !original ? "" : russian ? translateRussianKeys(original.word) : translateEnglishKeys(original.word);
+  return replacement ? { ...original, line, character, delimiter, replacement, from: russian ? "ru" : "en" } : null;
 }
 
 function englishWordBefore(text, wordStart) {
@@ -117,13 +184,29 @@ function createWrongLayoutCorrectionPlan(document, candidate, previousCorrection
     return null;
   }
   const text = document.lineAt(candidate.line).text;
-  const live = wordBeforeBoundary(text, candidate.character, candidate.delimiter);
+  const readWord = candidate.from === "en" ? englishKeysBeforeBoundary : wordBeforeBoundary;
+  const live = readWord(text, candidate.character, candidate.delimiter);
   if (!live || live.start !== candidate.start || live.word !== candidate.word || live.suffix !== candidate.suffix) {
     return null;
   }
 
   const translated = candidate.replacement.toLowerCase();
   const { words, pairs, pairEndings } = readLayoutVocabulary();
+  if (candidate.from === "en") {
+    const source = live.word.toLowerCase();
+    if (words.has(source) || SHORT_WORDS_IN_ENGLISH.has(source) || isCatalogTitleWord(source)) {
+      return null;
+    }
+    const status = russianWordStatus(candidate.replacement);
+    if (status === "loading" || !plausibleLayoutChange(source, translated, "en", "ru", status !== "unknown")) {
+      return null;
+    }
+    return {
+      start: { line: candidate.line, character: live.start },
+      end: { line: candidate.line, character: live.end },
+      replacement: candidate.replacement,
+    };
+  }
   const previous = translated.length < 4 || pairEndings.has(translated) ? englishWordBefore(text, live.start) : null;
   const pair = previous && pairs.has(`${previous.word.toLowerCase()} ${translated}`);
   const continuesCorrection = previous && previousCorrection?.line === candidate.line &&
@@ -140,7 +223,7 @@ function createWrongLayoutCorrectionPlan(document, candidate, previousCorrection
   const knownEnglish = standaloneUp || pair || typedPair || words.has(translated) ||
     ((continuesCorrection || afterEnglishWithPunctuation) && SHORT_WORDS_IN_ENGLISH.has(translated)) ||
     (translated.length >= 4 && isCatalogTitleWord(translated));
-  if (!knownEnglish) {
+  if (!knownEnglish && !plausibleLayoutChange(live.word.toLowerCase(), translated, "ru", "en")) {
     return null;
   }
   const russianStatus = russianWordStatus(live.word);

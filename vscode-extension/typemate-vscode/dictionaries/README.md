@@ -47,6 +47,12 @@ hotstring catalog. The Russian dictionaries and user-protected terms still
 take precedence for in-language words. Recognized keyboard sequences retain
 their typed case.
 
+The two-way layout correction also uses common letter pairs and triples from
+`en-layout-wordfreq.txt` and the bundled OpenCorpora word forms. The table
+includes word starts and endings. This lets the editor recognize a plausible
+word outside its vocabulary when the typed sequence is clearly unusual.
+Regenerate `layout-language-model.json` with `node scripts/build-layout-language-model.mjs`.
+
 ## Russian word forms
 
 `ru_RU-russpell.bin` indexes the word forms from

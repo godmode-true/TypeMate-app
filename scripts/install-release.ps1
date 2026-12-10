@@ -1,9 +1,25 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param([string] $ProgressPath = "")
+
+$ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $ProgressPreference = "SilentlyContinue"
 
 if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
     throw "Для установки нужна Windows x64."
+}
+
+function Write-InstallProgress([int] $Step, [string] $Message) {
+    if (-not $ProgressPath) { return }
+    $temporary = "$ProgressPath.tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, "[Setup]`r`nStep=$Step`r`nMessage=$Message`r`n", [Text.Encoding]::Unicode)
+        if ([IO.File]::Exists($ProgressPath)) { [IO.File]::Replace($temporary, $ProgressPath, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $ProgressPath) }
+    } catch [IO.IOException] {
+        # A status file read must not interrupt installation.
+    } finally {
+        try { [IO.File]::Delete($temporary) } catch [IO.IOException] {}
+    }
 }
 
 function Get-VSCodeCli {
@@ -19,6 +35,7 @@ function Get-VSCodeCli {
 }
 
 function Install-VSCode {
+    Write-InstallProgress 3 "Загружаем VS Code"
     Write-Host "Устанавливаю Microsoft VS Code для текущего пользователя..."
     $installer = Join-Path ([System.IO.Path]::GetTempPath()) ("TypeMate-VSCode-" + [guid]::NewGuid().ToString("N") + ".exe")
     try {
@@ -28,6 +45,7 @@ function Install-VSCode {
         if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch '(^|, )CN=Microsoft Corporation(,|$)') {
             throw "Не удалось проверить подпись установщика Microsoft VS Code."
         }
+        Write-InstallProgress 3 "Устанавливаем VS Code"
         $install = Start-Process -FilePath $installer -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MERGETASKS=!runcode", "/copilotcli=none"
         ) -PassThru -WindowStyle Hidden
@@ -122,12 +140,13 @@ function Assert-ReleasePayload {
 }
 
 function Get-ReleaseDownload {
-    param([string] $Name, [string] $Url, [string] $Sha256, [string] $Directory, [string] $Existing = "")
+    param([string] $Name, [string] $Url, [string] $Sha256, [string] $Directory, [string] $Component, [string] $Existing = "")
     New-Item -ItemType Directory -Force -Path $Directory | Out-Null
     $archive = Join-Path $Directory $Name
     if ($Existing -and (Test-Path -LiteralPath $Existing -PathType Leaf) -and (Get-FileHash -LiteralPath $Existing).Hash -eq $Sha256) {
         Copy-Item -LiteralPath $Existing -Destination $archive
     } else {
+        Write-InstallProgress 3 "Загружаем $Component"
         Write-Host "Загружаю $Name..."
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 300 -OutFile $archive
@@ -149,7 +168,7 @@ function Prepare-ReleaseDependencies {
         $name = "vlc-3.0.23-win64.zip"
         $url = "https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/$name"
         $hash = "992D19DBD0B8A7CDE9167D2F7780B1EF6F92ACC8A71ACFA736101A21F35181E1"
-        $archive = Get-ReleaseDownload $name $url $hash $Downloads
+        $archive = Get-ReleaseDownload $name $url $hash $Downloads "VLC"
         $player = Join-Path $Candidate "player"
         Expand-Archive -LiteralPath $archive -DestinationPath $player
         $stagedPlayer = Join-Path $player $playerName
@@ -162,7 +181,7 @@ function Prepare-ReleaseDependencies {
     $vibe = "vibe_3.0.19_x64-setup.exe"
     $vibeUrl = "https://github.com/thewh1teagle/vibe/releases/download/v3.0.19/$vibe"
     $vibeHash = "94045EA713C9D70CF1A5727CF4C1CC73117DE128526FA89D374F3FF530C7F5A3"
-    $null = Get-ReleaseDownload $vibe $vibeUrl $vibeHash (Join-Path $Candidate "installers") (Join-Path $InstallDir "installers\$vibe")
+    $null = Get-ReleaseDownload $vibe $vibeUrl $vibeHash (Join-Path $Candidate "installers") "Vibe" (Join-Path $InstallDir "installers\$vibe")
     "installers\$vibe"
 
     $ffmpeg = "ffmpeg-9.1-essentials_build"
@@ -175,7 +194,7 @@ function Prepare-ReleaseDependencies {
     $ffmpegHash = "B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD"
     $toolsDir = Join-Path $Candidate "tools"
     New-Item -ItemType Directory -Path $toolsDir | Out-Null
-    $archive = Get-ReleaseDownload "$ffmpeg.zip" $ffmpegUrl $ffmpegHash $Downloads
+    $archive = Get-ReleaseDownload "$ffmpeg.zip" $ffmpegUrl $ffmpegHash $Downloads "FFmpeg"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
@@ -348,6 +367,7 @@ try {
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $target
     }
+    Write-InstallProgress 2 "Проверяем файлы TypeMate"
     Write-Host "Проверяю новый TypeMate..."
     Test-ReleaseExecutable $candidate (Join-Path $stage "self-test")
 
@@ -355,12 +375,14 @@ try {
     $managedUpgrade = $managed -and [IO.File]::Exists($exe) -and $cli
     $dependencies = @()
     if (-not $managedUpgrade) {
+        Write-InstallProgress 3 "Готовим компоненты"
         $dependencies = @(Prepare-ReleaseDependencies $candidate $installDir (Join-Path $stage "downloads"))
         if (-not $cli) {
             Install-VSCode
             $cli = Get-VSCodeCli
         }
         if (-not $cli) { throw "Microsoft VS Code не найден после установки." }
+        Write-InstallProgress 3 "Настраиваем профиль Transcriber"
         Install-TranscriberFont
         Write-Host "Готовлю рабочий профиль Transcriber..."
         $profileArgs = @{ CodeCli = $cli; VsixPath = Join-Path $candidate "typemate-vscode.vsix"; ProfilePath = Join-Path $candidate "transcriber-profile.json" }
@@ -369,7 +391,9 @@ try {
 
     $running = @(Get-Process -Name "TypeMate" -ErrorAction SilentlyContinue | Where-Object SessionId -EQ $sessionId)
     if (@($running | Where-Object Path -NE $exe).Count) { throw "Закройте другой экземпляр TypeMate и повторите установку." }
+    Write-InstallProgress 4 "Копируем файлы TypeMate"
     if ($running.Count) {
+        Write-InstallProgress 4 "Закрываем прежнюю версию TypeMate"
         $restartPrevious = $true
         Start-Process -FilePath $exe -ArgumentList "--shutdown" -WindowStyle Hidden | Out-Null
         foreach ($process in $running) {
@@ -380,6 +404,7 @@ try {
     }
 
     Publish-ReleaseFiles $candidate $installDir (Join-Path $stage "previous") ($dependencies + $payload) {
+        Write-InstallProgress 5 "Запускаем TypeMate"
         $launch = @{ FilePath = $exe; WorkingDirectory = $installDir; WindowStyle = "Hidden"; PassThru = $true }
         if ($managedUpgrade) {
             Write-Host "Открываю обновлённый TypeMate."

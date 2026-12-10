@@ -1,35 +1,62 @@
 #Requires AutoHotkey v2.0
 #NoTrayIcon
 #SingleInstance Off
+#Warn VarUnset, Off
 ;@Ahk2Exe-SetName TypeMate Setup
 ;@Ahk2Exe-SetDescription TypeMate Windows Setup
 ;@Ahk2Exe-SetOrigFilename TypeMate-Setup-win64.exe
 ;@Ahk2Exe-SetVersion __SETUP_VERSION__
 
+#Include includes\app_paths.ahk
+#Include includes\hidden_process.ahk
+#Include includes\notification_center.ahk
+#Include includes\ui_native.ahk
+#Include includes\window_bounds.ahk
+
 scratch := ""
 exitCode := 1
+progressTimer := ""
 try {
     scratch := CreateSetupDirectory()
+    progressPath := scratch "\setup-progress.ini"
+    UpdateSetupProgress(progressPath)
     FileInstall("setup-payload.zip", scratch "\setup-payload.zip")
     FileInstall("extract-release.ps1", scratch "\extract-release.ps1")
     powershell := A_WinDir "\System32\WindowsPowerShell\v1.0\powershell.exe"
-    command := '"' powershell '" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "' scratch
+    command := '"' powershell '" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' scratch
         . '\extract-release.ps1" -ArchiveSha256 __KIT_SHA256__'
-    exitCode := RunWait(command, scratch)
+    progressTimer := UpdateSetupProgress.Bind(progressPath)
+    SetTimer(progressTimer, 250)
+    exitCode := HiddenProcess.RunWait(command, scratch)
+    SetTimer(progressTimer, 0)
+    NotificationCenter.FinishProgress()
     if exitCode {
         report := scratch "\setup-error.txt"
         message := FileExist(report) ? FileRead(report, "UTF-8") : "Установка завершилась с ошибкой (код " exitCode ")."
         MsgBox(message, "Установка TypeMate", "Iconx")
+    } else {
+        NotificationCenter.Show("TypeMate установлен", "Ход загрузки моделей виден на вкладке «Компоненты».", "success")
+        Sleep(2000)
     }
 } catch as err {
+    NotificationCenter.FinishProgress()
     MsgBox(err.Message, "Установка TypeMate", "Iconx")
 } finally {
+    if IsObject(progressTimer)
+        SetTimer(progressTimer, 0)
     try {
         if scratch && DirExist(scratch) && !InStr(FileGetAttrib(scratch), "L")
             DirDelete(scratch, true)
     }
 }
 ExitApp(exitCode)
+
+UpdateSetupProgress(path, *) {
+    step := IniRead(path, "Setup", "Step", "1")
+    step := IsInteger(step) ? Min(5, Max(1, Integer(step))) : 1
+    message := IniRead(path, "Setup", "Message", "Распаковываем установщик")
+    NotificationCenter.ShowProgress("Установка TypeMate", "Шаг " step " из 5 · " message, (step - 1) * 20)
+}
 
 CreateSetupDirectory() {
     guid := Buffer(16)

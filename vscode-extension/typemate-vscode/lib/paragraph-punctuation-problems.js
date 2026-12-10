@@ -9,12 +9,13 @@ const {
 const { SPEAKER_LINE_PREFIX_PATTERN } = require("./duplicate-speaker-problems");
 const { findTimecodeHighlightRangesInText } = require("./transcript-highlight-ranges");
 const { findMisplacedTerminalSeparator } = require("./punctuation-spacing");
+const { isLineBreakInsertion } = require("./text-char-utils");
 
 const PARAGRAPH_ENDING_HIGHLIGHT_SPACES_AFTER_QUOTE = 2;
 const CLOSING_QUOTE_CHARACTERS = "»\"";
 const TERMINAL_PUNCTUATION_BEFORE_CLOSING_QUOTE_PATTERN = new RegExp(
   `(?:\\.{3}|…|[!?])\\s*[${CLOSING_QUOTE_CHARACTERS}]\\s*$`,
-  "gu",
+  "u",
 );
 const PARAGRAPH_VALID_ENDING_PATTERN =
   /(?:\.{3}|…|[.!?]|\(\d{2}:\d{2}:\d{2}\)|\[\d{2}:\d{2}:\d{2}\]|(?<![\d:])(\d{2}:\d{2}:\d{2})(?![\d:])|[\(\[][^\n\)\]]*?\d{2}:\d{2}:\d{2}[^\n\(\[]*?[\)\]]|(?:\.{3}|…|[!?])\s*[»"])\s*$/u;
@@ -39,16 +40,16 @@ function hasValidParagraphEnding(lineText) {
 }
 
 function createParagraphEndPeriodPlan(document, change, { lineEdited = false } = {}) {
-  if (document?.languageId !== "plaintext" || change?.rangeLength !== 0 ||
-      !/^\r?\n[ \t]*$/u.test(change.text || "")) {
+  if (document?.languageId !== "plaintext" || change?.rangeLength !== 0 || !isLineBreakInsertion(change.text)) {
     return null;
   }
   const line = change.range.start.line;
   const source = documentLineText(document, line);
   const text = source.trimEnd();
+  const beforeClosingQuotes = text.replace(/[»"”\s]+$/u, "");
   if ((!lineEdited && change.range.start.character !== source.length) ||
       !isBlankLine(documentLineText(document, line + 1)) ||
-      !/[\p{L}\p{N}]$/u.test(text) || hasValidParagraphEnding(text) ||
+      !/[\p{L}\p{N}]$/u.test(beforeClosingQuotes) || hasValidParagraphEnding(text) ||
       /(?:https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+)$/iu.test(text)) {
     return null;
   }
@@ -64,7 +65,7 @@ function findLastValidParagraphEndingEndIndex(lineText) {
 
   let bestEndIndex = null;
   PARAGRAPH_VALID_ENDING_MARKER_PATTERNS.forEach((pattern) => {
-    const markerPattern = new RegExp(pattern.source, pattern.flags);
+    const markerPattern = new RegExp(pattern.source, "gu");
     let match;
 
     while ((match = markerPattern.exec(text)) !== null) {

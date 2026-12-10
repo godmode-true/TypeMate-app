@@ -12,7 +12,6 @@ const {
 const { createLineStartSpeakerRoleExpansionPlan } = require("./speaker-role-expansion");
 const {
   createRussianQuoteCorrectionPlan,
-  createCapitalLetterQuotePlan,
   createRussianInnerQuoteNormalizationPlan,
   shouldApplyRussianQuoteCorrection,
 } = require("./russian-quotes");
@@ -59,10 +58,9 @@ const {
 } = require("./hyphen-resources");
 const { isWordCharacter } = require("./text-char-utils");
 const { createWrongLayoutCorrectionPlan, wrongLayoutCandidateAtBoundary } = require("./wrong-layout-correction");
-const { createRememberedSpellingPlan } = require("./russian-spelling-problems");
+const { createRememberedSpellingPlan, createUniqueRussianSpellingPlan } = require("./russian-spelling-problems");
 const { readSpellingReplacements } = require("./spelling-replacements");
 const { correctionReplacementFeedback, showCorrectionMessage } = require("./sage-autocorrect-feedback");
-const { parseSpeakerLabelCandidateInLine } = require("./local-text-problems");
 
 const DOUBLE_SPACE_COMMA_TIMEOUT_MS = 650;
 const HYPHEN_INSTANT_APPLY_DELAY_MS = 35;
@@ -226,7 +224,7 @@ async function applySubtitleTypoCorrection(event, subtitleCorrection) {
 async function applyRememberedSpellingCorrection(event) {
   if (event?.reason !== undefined || isTypingCorrectionBusy()) return false;
   const context = getSingleInsertChangeEditorContext(event);
-  if (!context || !/^(?:[ .,!…?;]|\r?\n)$/u.test(context.change.text)) return false;
+  if (!context || !/^(?:[ .,!…?;]|\r?\n[ \t]*)$/u.test(context.change.text)) return false;
   const { document, change, editor } = context;
   const { line, character } = change.range.start;
   const config = vscode.workspace.getConfiguration("typemate");
@@ -240,6 +238,31 @@ async function applyRememberedSpellingCorrection(event) {
     moveCursor: false,
     afterApplied: () => {
       armDoubleSpaceCommaAfterWordCorrection(document, change, plan, config);
+      afterTypingTextMutation(editor);
+    },
+  });
+}
+
+async function applyUniqueSpellingCorrection(event) {
+  if (event?.reason !== undefined || isTypingCorrectionBusy()) return false;
+  const context = getSingleInsertChangeEditorContext(event);
+  if (!context) return false;
+  const { document, change, editor } = context;
+  const config = vscode.workspace.getConfiguration("typemate", document);
+  if (!config.get("russianSpellingEnabled", true)) return false;
+  const { line, character } = change.range.start;
+  const plan = withSentenceInitialCapitalization(document,
+    createUniqueRussianSpellingPlan(document, line, character, change.text), config);
+  if (!plan) return false;
+  return applyDocumentReplacePlan(editor, plan, {
+    wordCorrection: true,
+    undoStopBefore: true,
+    undoStopAfter: true,
+    moveCursor: false,
+    afterApplied: () => {
+      armDoubleSpaceCommaAfterWordCorrection(document, change, plan, config);
+      const feedback = correctionReplacementFeedback(plan.original, plan.replacement);
+      if (feedback) showCorrectionMessage(document, feedback);
       afterTypingTextMutation(editor);
     },
   });
@@ -329,28 +352,6 @@ async function applyRussianQuoteCorrection(event) {
   return applyDocumentReplacePlan(context.editor, plan, {
     setApplyingFlag: createTypingCorrectionFlagSetter("russianQuote"),
     afterApplied: afterTypingTextMutation,
-  });
-}
-
-async function applyCapitalLetterQuotes(event) {
-  if (event?.reason !== undefined || isTypingCorrectionBusy()) return false;
-  const context = getSingleInsertChangeEditorContext(event);
-  if (!context || !["plaintext", "srt"].includes(context.document.languageId)) return false;
-  const { document, change, editor } = context;
-  const config = vscode.workspace.getConfiguration("typemate", document);
-  if (!config.get("russianQuoteCorrectionEnabled", true)) return false;
-  const plan = createCapitalLetterQuotePlan(document, change, (left) =>
-    parseSpeakerLabelCandidateInLine(left)?.colon === left.trimEnd().length - 1);
-  if (!plan) return false;
-  return applyDocumentReplacePlan(editor, plan, {
-    wordCorrection: true,
-    undoStopBefore: true,
-    undoStopAfter: true,
-    moveCursor: false,
-    afterApplied: () => {
-      armDoubleSpaceCommaAfterWordCorrection(document, change, plan, config);
-      afterTypingTextMutation(editor);
-    },
   });
 }
 
@@ -674,6 +675,7 @@ async function applyHotstringExpansion(event) {
     setApplyingFlag: createTypingCorrectionFlagSetter("hotstring"),
     undoStopBefore: true,
     undoStopAfter: true,
+    moveCursor: plan.cursor.line === plan.start.line,
     revealCursor: true,
     afterApplied: afterHotstringExpansionApplied,
   });
@@ -915,6 +917,7 @@ function createTypingCorrectionHandlerMap() {
     applyEllipsisCorrection,
     applyHotstringExpansion,
     applyRememberedSpellingCorrection,
+    applyUniqueSpellingCorrection,
     applySubtitleTypoCorrection,
     applyWrongLayoutCorrection,
     applyCapitalizationCorrection,
@@ -923,7 +926,6 @@ function createTypingCorrectionHandlerMap() {
     applyParagraphEndPeriod,
     applyLineStartSpeakerRoleExpansion,
     applyRussianQuoteCorrection,
-    applyCapitalLetterQuotes,
     applyRussianInnerQuoteNormalization,
     formatAdjacentTimecodes,
   };

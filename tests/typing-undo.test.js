@@ -21,6 +21,8 @@ let handleDocumentChange;
 let subtitleCorrections;
 let provider;
 let createParticipantNameCompletion;
+let russianSpellingWordStatus;
+let loadRussianSpellingDictionary;
 try {
   Module._load = (request, ...args) => request === "vscode" ? vscode : load.call(Module, request, ...args);
   const lib = "../vscode-extension/typemate-vscode/lib/";
@@ -31,6 +33,8 @@ try {
   spelling = require(lib + "spelling-replacements");
   subtitleCorrections = require(lib + "subtitle-correction-suggestions");
   provider = require(lib + "inline-completion-provider");
+  ({ russianSpellingWordStatus } = require(lib + "russian-spelling-problems"));
+  ({ loadRussianSpellingDictionary } = require(lib + "russian-spelling-dictionary"));
   ({ createParticipantNameCompletion } = require(lib + "participant-name-completion"));
   const { configureSubtitleAutocomplete } = require(lib + "subtitle-autocomplete");
   const { DEFAULT_NAMES } = require(lib + "participant-names");
@@ -59,18 +63,25 @@ function openTranscript(t, initial, { visibleThrough = Infinity } = {}) {
     getBundledCatalogPath: () => path.resolve(__dirname, "../resources/hotstrings_catalog.txt"),
   });
 
-  let line = initial;
+  let buffer = initial;
   let lastCorrection;
   let reveals = 0;
   let feedback;
   vscode.window.setStatusBarMessage = (message) => { feedback = message; };
   let document = {
     uri: { scheme: "untitled", toString: () => "untitled:typing-undo-test" },
-    languageId: "plaintext", isDirty: true, version: 1, lineCount: 1,
-    lineAt: () => ({ text: line }),
-    offsetAt: (position) => position.character,
+    languageId: "plaintext", isDirty: true, version: 1,
+    get lineCount() { return buffer.split(/\r?\n/u).length; },
+    lineAt: (line) => ({ text: buffer.split(/\r?\n/u)[line] }),
+    offsetAt({ line, character }) {
+      const breaks = Array.from(buffer.matchAll(/\r?\n/gu));
+      return line ? breaks[line - 1].index + breaks[line - 1][0].length + character : character;
+    },
   };
-  const position = (offset) => new vscode.Position(0, offset);
+  const position = (offset) => {
+    const lines = buffer.slice(0, offset).split(/\r?\n/u);
+    return new vscode.Position(lines.length - 1, lines.at(-1).length);
+  };
   const range = (from, to) => new vscode.Range(position(from), position(to));
   const editor = {
     document,
@@ -79,30 +90,36 @@ function openTranscript(t, initial, { visibleThrough = Infinity } = {}) {
     revealRange() { reveals += 1; },
     async edit(callback) {
       callback({ replace: ({ start, end }, text) => {
-        lastCorrection = { offset: start.character, before: line.slice(start.character, end.character), after: text };
-        change(start.character, end.character, text);
+        const from = document.offsetAt(start);
+        const to = document.offsetAt(end);
+        lastCorrection = { offset: from, before: buffer.slice(from, to), after: text };
+        const activeOffset = document.offsetAt(this.selection.active);
+        const caretOffset = activeOffset < from ? activeOffset : Math.max(activeOffset - to, 0) + from + text.length;
+        change(from, to, text, undefined, caretOffset);
       } });
       return true;
     },
   };
   vscode.window.activeTextEditor = editor;
 
-  function change(from, to, text, reason) {
-    line = line.slice(0, from) + text + line.slice(to);
+  function change(from, to, text, reason, caretOffset = from + text.length) {
+    const contentChange = { text, range: range(from, to), rangeOffset: from, rangeLength: to - from };
+    buffer = buffer.slice(0, from) + text + buffer.slice(to);
     document.version += 1;
-    const caret = position(from + text.length);
+    const caret = position(caretOffset);
     editor.selection = Object.assign(new vscode.Selection(caret, caret), { isEmpty: true });
-    handleDocumentChange({ document, reason, contentChanges: [{ text, range: range(from, to), rangeOffset: from, rangeLength: to - from }] });
+    handleDocumentChange({ document, reason, contentChanges: [contentChange] });
   }
 
   return {
-    text: () => line,
+    text: () => buffer,
+    caret: () => editor.selection.active,
     reveals: () => reveals,
     feedback: () => feedback,
     showSubtitleWord(word) {
       subtitleCorrections.rememberSubtitleCorrectionOffer(document, {
         completionText: word, typedWord: "", subtitleSourceKey: "test-subtitle",
-        line: 0, wordStart: line.length, character: line.length,
+        line: 0, wordStart: buffer.length, character: buffer.length,
       });
     },
     reopen() {
@@ -220,13 +237,13 @@ test("typing a doubled letter in the offered subtitle word is corrected and undo
   assert.equal(doc.text(), "Потому что тут болььше.");
 });
 
-test("only unmistakable uppercase Cyrillic letter designations are quoted while typing", async (t) => {
+test("typing leaves isolated Cyrillic letters unquoted", async (t) => {
   const doc = openTranscript(t, "");
   for (const [initial, key, expected] of [
-    ["А", ".", "«А»."],
-    ["Респондент: В", ".", "Респондент: «В»."],
-    ["Почему А выбрали", "?", "Почему «А» выбрали?"],
-    ["Выбрали вариант В", ".", "Выбрали вариант «В»."],
+    ["А", ".", "А."],
+    ["Респондент: В", ".", "Респондент: В."],
+    ["Почему А выбрали", "?", "Почему А выбрали?"],
+    ["Выбрали вариант В", ".", "Выбрали вариант В."],
     ["А", " ", "А "],
     ["Почему Я выбрала", "?", "Почему Я выбрала?"],
     ["Почему а выбрали", "?", "Почему а выбрали?"],
@@ -236,6 +253,61 @@ test("only unmistakable uppercase Cyrillic letter designations are quoted while 
     await doc.edit(0, doc.text().length, initial);
     await doc.edit(initial.length, initial.length, key);
     assert.equal(doc.text(), expected, initial);
+  }
+});
+
+test("Enter expands abbreviations and supplies a period on the preceding line", async (t) => {
+  const doc = openTranscript(t, "");
+  const entries = [["трж", "«фраза»"], ["сов", "«фраза!»"], ["дсж", "длинная фраза"]];
+  const catalogText = entries.map(([abbr, replacement]) =>
+    `food_drinks||${encodeURIComponent(abbr)}|${encodeURIComponent(replacement)}`).join("\n");
+  fs.writeFileSync(path.join(process.env.APPDATA, "hotstrings_catalog.txt"), catalogText);
+
+  for (const [abbr, newline, expected] of [
+    ["трж", "\r\n  ", "«фраза»."], ["сов", "\r\n", "«фраза!»"], ["дсж", "\n", "длинная фраза."],
+  ]) {
+    const line = `Это ${abbr}`;
+    await doc.edit(0, doc.text().length, line);
+    await doc.edit(line.length, line.length, newline);
+    assert.equal(doc.text(), `Это ${expected}${newline}`);
+    assert.equal(doc.caret().line, 1);
+    assert.equal(doc.caret().character, newline.split("\n")[1].length);
+  }
+});
+
+test("typing applies the only spelling fix and Undo keeps the original word available", async (t) => {
+  const doc = openTranscript(t, "Мы смортели");
+  russianSpellingWordStatus("");
+  await loadRussianSpellingDictionary();
+
+  await doc.edit(doc.text().length, doc.text().length, " ");
+  assert.equal(doc.text(), "Мы смотрели ");
+  await doc.undo();
+  assert.equal(doc.text(), "Мы смортели ");
+  await doc.edit(doc.text().length - 1, doc.text().length, "");
+  await doc.edit(doc.text().length, doc.text().length, " ");
+  assert.equal(doc.text(), "Мы смортели ");
+
+  for (const word of ["карова", "зьраствуйте"]) {
+    await doc.edit(0, doc.text().length, word);
+    await doc.edit(word.length, word.length, " ");
+    assert.equal(doc.text(), word + " ");
+  }
+});
+
+test("two typed spaces add a comma after clock times and numbers ending in zero", async (t) => {
+  const doc = openTranscript(t, "");
+  for (const text of ["Сейчас в 02:00", "Число 10.00", "Результат 0"]) {
+    await doc.edit(0, doc.text().length, text);
+    await doc.edit(text.length, text.length, " ");
+    await doc.edit(text.length + 1, text.length + 1, " ");
+    assert.equal(doc.text(), text + ", ");
+  }
+  for (const text of ["00:34:56", "00:34:56.000", "example.com"]) {
+    await doc.edit(0, doc.text().length, text);
+    await doc.edit(text.length, text.length, " ");
+    await doc.edit(text.length + 1, text.length + 1, " ");
+    assert.equal(doc.text(), text + "  ");
   }
 });
 

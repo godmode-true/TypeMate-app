@@ -813,7 +813,7 @@ class VSCodeExtensionSettings {
                 id: "inlineAutocompleteEnabled",
                 key: "typemate.inlineAutocompleteEnabled",
                 title: "Подсказки по текущей расшифровке",
-                description: "Показывать inline-подсказки из текста активного медиафайла.",
+                description: "Подсказывает продолжение реплики серым текстом. Tab вставляет подсказку.",
                 default: true
             },
             {
@@ -827,21 +827,21 @@ class VSCodeExtensionSettings {
                 id: "wrongLayoutCorrectionEnabled",
                 key: "typemate.wrongLayoutCorrectionEnabled",
                 title: "Исправлять слова, набранные в неверной раскладке",
-                description: "Распознавать английские слова, набранные русскими клавишами, и заменять их при наборе.",
+                description: "Исправляет русские и английские слова, набранные в соседней раскладке, после пробела или Enter.",
                 default: true
             },
             {
                 id: "hotstringHintStatusBarEnabled",
                 key: "typemate.hotstringHintStatusBarEnabled",
                 title: "Подсказки сокращений в статус-баре",
-                description: "Показывать варианты сокращений TypeMate справа внизу VS Code, не занимая строку набора.",
+                description: "Показывает полную фразу для сокращения внизу VS Code.",
                 default: true
             },
             {
                 id: "hotstringHintEditorBadgeEnabled",
                 key: "typemate.hotstringHintEditorBadgeEnabled",
-                title: "Бейдж сокращений возле слова",
-                description: "Показывать компактный бейдж с вариантами сокращений прямо в строке набора.",
+                title: "Сокращения рядом со словом",
+                description: "Показывает варианты раскрытия рядом с тем, что вы печатаете.",
                 default: false
             },
             {
@@ -883,21 +883,21 @@ class VSCodeExtensionSettings {
                 id: "capitalizationCorrectionEnabled",
                 key: "typemate.capitalizationCorrectionEnabled",
                 title: "Автоисправление регистра",
-                description: "Главный переключатель всех исправлений регистра во время набора.",
+                description: "Включает все выбранные ниже правила для заглавных и строчных букв.",
                 default: true
             },
             {
                 id: "capitalizationCorrectionNamesEnabled",
                 key: "typemate.capitalizationCorrectionNamesEnabled",
                 title: "Имена участников",
-                description: "Поднимать первую букву известных имен из списка участников и словаря имен.",
+                description: "Пишет имена из словаря и списка участников с заглавной буквы.",
                 default: true
             },
             {
                 id: "capitalizationCorrectionSentenceStartsEnabled",
                 key: "typemate.capitalizationCorrectionSentenceStartsEnabled",
                 title: "Начало предложения",
-                description: "Делать первую букву заглавной в безопасных началах предложений.",
+                description: "Пишет первое слово предложения с заглавной буквы после точки, вопроса или восклицания.",
                 default: true
             },
             {
@@ -911,7 +911,7 @@ class VSCodeExtensionSettings {
                 id: "capitalizationCorrectionApostropheCapsEnabled",
                 key: "typemate.capitalizationCorrectionApostropheCapsEnabled",
                 title: "Заглавная после апострофа",
-                description: "Исправлять английские опечатки вроде «don'T».",
+                description: "Исправляет регистр после апострофа, например don'T → don't.",
                 default: true
             },
             {
@@ -925,7 +925,7 @@ class VSCodeExtensionSettings {
                 id: "doubleSpaceCommaEnabled",
                 key: "typemate.doubleSpaceCommaEnabled",
                 title: "Запятая по двойному пробелу",
-                description: "Быстрое второе нажатие пробела после слова заменяет два пробела на запятую и один пробел.",
+                description: "Два быстрых пробела после слова, числа или времени вроде 02:00 ставят запятую и оставляют пробел.",
                 default: true
             },
             {
@@ -939,28 +939,28 @@ class VSCodeExtensionSettings {
                 id: "expandParticipantDigitsOnBlankLine",
                 key: "typemate.expandParticipantDigitsOnBlankLine",
                 title: "Цифры участников в начале строки",
-                description: "Разворачивать 1-9, 0, -, = в имена участников.",
+                description: "В начале строки клавиши 1–9, 0, − и = вставляют назначенные имена с двоеточием.",
                 default: true
             },
             {
                 id: "expandSpeakerRolesOnBlankLine",
                 key: "typemate.expandSpeakerRolesOnBlankLine",
                 title: "Модератор, респондент и интервьюер в начале строки",
-                description: "Разворачивать М, Р и И в роли спикеров.",
+                description: "В начале строки М, Р и И вставляют метки «Модератор», «Респондент» и «Интервьюер».",
                 default: true
             },
             {
                 id: "paragraphEndPeriodOnEnterEnabled",
                 key: "typemate.paragraphEndPeriodOnEnterEnabled",
                 title: "Точка при переходе на новую строку",
-                description: "Enter в конце реплики ставит точку, если она заканчивается словом или числом.",
+                description: "В TXT Enter добавляет точку в конце реплики. Знак внутри закрывающих кавычек уже завершает реплику.",
                 default: true
             },
             {
                 id: "russianQuoteCorrectionEnabled",
                 key: "typemate.russianQuoteCorrectionEnabled",
                 title: "Кавычки-ёлочки в прямой речи",
-                description: "При наборе и при сохранении: внешние кавычки — «», вложенные — „“. Исправляет кривые пары вроде «Траженту» с прямой открывающей или обеими прямыми кавычками.",
+                description: "Оформляет внешние и вложенные кавычки при наборе и сохранении.",
                 default: true
             },
             {
@@ -988,42 +988,42 @@ class VSCodeExtensionSettings {
                 id: "russianSpellingEnabled",
                 key: "typemate.russianSpellingEnabled",
                 title: "Русская орфография",
-                description: "Подчёркивать опечатки по локальному словарю. Правый Shift исправляет ближайшую опечатку слева или показывает варианты.",
+                description: "Исправляет опечатку при завершении слова, если найден один вариант. Правый Shift открывает варианты для подчёркнутых слов.",
                 default: true
             },
             {
                 id: "transcriptAutocorrectRulesEnabled",
                 key: "typemate.transcriptAutocorrectRulesEnabled",
                 title: "Подсказки по правилам расшифровок",
-                description: "Предлагать в редакторе исправления по общим правилам подготовки расшифровок.",
+                description: "Показывает, где можно применить правила подготовки автосубтитров к рабочему тексту.",
                 default: false
             },
             {
                 id: "sageCorrectionEnabled",
                 key: "typemate.sageCorrectionEnabled",
                 title: "Проверка Sage",
-                description: "Подсвечивать орфографию, пунктуацию и согласование через локальную модель Sage.",
+                description: "Добавляет внизу VS Code кнопку «ИИ-проверка». Sage работает на вашем компьютере.",
                 default: true
             },
             {
                 id: "paragraphPunctuationCheckEnabled",
                 key: "typemate.paragraphPunctuationCheckEnabled",
                 title: "Пунктуация в конце абзаца",
-                description: "Отмечать абзацы без точки, ? ! … или тайм-кода перед пустой строкой.",
+                description: "Подсвечивает реплики, в конце которых пропущен знак или таймкод.",
                 default: true
             },
             {
                 id: "workbenchNavMenuEnabled",
                 key: "typemate.workbenchNavMenuEnabled",
                 title: "Меню навигации (шестерёнка)",
-                description: "Показывать слева внизу иконку шестерёнки с быстрым переходом в Проводник, Настройки и другие разделы.",
+                description: "Добавляет слева внизу меню для перехода к разделам VS Code.",
                 default: true
             },
             {
                 id: "centeredLayoutOnStartup",
                 key: "typemate.centeredLayoutOnStartup",
                 title: "Центрированный редактор при запуске",
-                description: "Один раз включать centered layout в рабочей области VS Code.",
+                description: "При первом открытии папки в VS Code выравнивает область текста по центру.",
                 default: true
             }
         ]
@@ -1068,7 +1068,7 @@ class VSCodeExtensionSettings {
                 id: "minAutocompletePrefixLength",
                 key: "typemate.minAutocompletePrefixLength",
                 title: "Минимум букв для подсказки расшифровки",
-                description: "Сколько букв нужно набрать перед inline-подсказкой слова из текущей расшифровки.",
+                description: "Сколько букв нужно набрать до появления подсказки из записи.",
                 default: 1,
                 min: 1,
                 max: 8,
@@ -1079,7 +1079,7 @@ class VSCodeExtensionSettings {
                 id: "hotstringHintMinPrefixLength",
                 key: "typemate.hotstringHintMinPrefixLength",
                 title: "Минимум букв для подсказки сокращений",
-                description: "Сколько букв нужно набрать перед бейджем вариантов сокращений TypeMate.",
+                description: "Сколько букв нужно набрать, чтобы увидеть подходящие сокращения.",
                 default: 2,
                 min: 1,
                 max: 8,
@@ -1089,8 +1089,8 @@ class VSCodeExtensionSettings {
             {
                 id: "hotstringHintBadgeMaxMatches",
                 key: "typemate.hotstringHintBadgeMaxMatches",
-                title: "Вариантов сокращений в бейдже",
-                description: "Сколько подходящих сокращений показывать рядом со словом до скрытия в +N.",
+                title: "Вариантов рядом со словом",
+                description: "Остальные варианты свернуты в счётчик рядом со словом.",
                 default: 2,
                 min: 1,
                 max: 6,
@@ -1101,7 +1101,7 @@ class VSCodeExtensionSettings {
                 id: "sageBatchSize",
                 key: "typemate.sageBatchSize",
                 title: "Размер пачки Sage",
-                description: "Сколько предложений отправлять локальной модели Sage за один batch-запрос. Больше — быстрее на сильном железе, но выше расход памяти.",
+                description: "Сколько фрагментов Sage проверяет за раз. Большая группа требует больше памяти.",
                 default: 4,
                 min: 1,
                 max: 32,

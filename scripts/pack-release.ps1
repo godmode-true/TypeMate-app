@@ -81,6 +81,11 @@ function New-SetupExecutable([string] $Stage, [string] $Destination, [string] $V
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "TypeMate-Setup.ahk"))
     [IO.File]::WriteAllText($launcher, $template.Replace("__SETUP_VERSION__", "$Version.0").Replace("__KIT_SHA256__", $PackHash),
         [Text.UTF8Encoding]::new($true))
+    $setupIncludeDir = Join-Path $Stage "includes"
+    [IO.Directory]::CreateDirectory($setupIncludeDir) | Out-Null
+    foreach ($name in @("app_paths.ahk", "hidden_process.ahk", "notification_center.ahk", "ui_native.ahk", "window_bounds.ahk")) {
+        [IO.File]::Copy((Join-Path $repoRoot "includes\$name"), (Join-Path $setupIncludeDir $name))
+    }
     [IO.File]::Copy((Join-Path $PSScriptRoot "extract-release.ps1"), (Join-Path $Stage "extract-release.ps1"))
     $arguments = '/in "{0}" /out "{1}" /base "{2}" /icon "{3}" /silent' -f $launcher, $Destination, $base, $icon
     $process = Start-Process -FilePath $compiler -ArgumentList $arguments -WorkingDirectory $Stage -Wait -PassThru -WindowStyle Hidden

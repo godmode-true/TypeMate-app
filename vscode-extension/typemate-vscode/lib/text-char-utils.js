@@ -5,6 +5,10 @@ function isSingleTypingChange(text) {
   return CAPITALIZATION_BOUNDARY_TEXTS.has(value) || Array.from(value).length === 1;
 }
 
+function isLineBreakInsertion(text) {
+  return /^(?:\r\n?|\n)[ \t]*$/u.test(text || "");
+}
+
 function hasWordCharacterBefore(text, index) {
   if (index <= 0) {
     return false;
@@ -40,6 +44,7 @@ function lastCodePoint(value) {
 module.exports = {
   CAPITALIZATION_BOUNDARY_TEXTS,
   isSingleTypingChange,
+  isLineBreakInsertion,
   hasWordCharacterBefore,
   isWordCharacter,
   isCasedLetter,

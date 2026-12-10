@@ -705,16 +705,22 @@ InsertTimecode() {
     if !EditorContext.IsEditorForeground(editorWindow) || !WinActive("ahk_id " editorWindow)
         return
 
-    activeVersion := VSCodeExtensionSetup.ReadActiveExtensionVersion()
-    ; The F21 protocol is supported from 0.3.79, including while a newer build waits for activation.
-    if (RegExMatch(activeVersion, "^\d+\.\d+\.\d+$") && VerCompare(activeVersion, "0.3.79") >= 0
-        && VscodeIpc.RequestTimecodeInsert(timecode)) {
+    if VscodeIpc.RequestTimecodeInsert(timecode, &request) {
         Send("{F21}")
+        SetTimer(CheckTimecodeRequest.Bind(request, editorWindow), -1200)
         return
     }
 
-    if !PasteText(timecode)
-        VlcController.NotifyUnavailable("Не удалось вставить таймкод.")
+    VlcController.NotifyUnavailable("Не удалось передать таймкод в VS Code. Нажмите Ctrl+Пробел ещё раз.")
+}
+
+CheckTimecodeRequest(request, editorWindow, *) {
+    if !WinActive("ahk_id " editorWindow)
+        return
+    try {
+        if (FileRead(VscodeIpc.TimecodeRequestPath(), "UTF-8") = request)
+            VlcController.NotifyUnavailable("VS Code не принял таймкод. Поставьте курсор в рабочий текст и повторите. Если ошибка повторится, нажмите «Перезапустить расширения» в карточке TypeMate.")
+    }
 }
 
 PasteText(text) {

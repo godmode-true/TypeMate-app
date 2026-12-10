@@ -161,6 +161,7 @@ class NotificationCenter {
     static corner := ""
     static motion := false
     static editorFeedback := ""
+    static progressItem := ""
 
     static FormatTenge(tenths) {
         whole := RegExReplace(String(tenths // 10), "\B(?=(?:\d{3})+$)", Chr(0x202F))
@@ -168,7 +169,8 @@ class NotificationCenter {
         return whole (fraction ? "," fraction : "") " ₸"
     }
 
-    static Show(title, message := "", kind := "info", durationMs := 0, editorStatusBar := "") {
+    static Show(title, message := "", kind := "info", durationMs := 0, editorStatusBar := "",
+        action := "", progress := 0) {
         previousCritical := A_IsCritical
         Critical("On")
         try {
@@ -180,7 +182,9 @@ class NotificationCenter {
                 duration: durationMs > 0 ? durationMs : NotificationSettings.DurationMs(),
                 createdAt: now,
                 count: 1,
-                editorAnchor: ""
+                editorAnchor: "",
+                action: action,
+                progress: progress
             }
             if (item.kind = "reward") {
                 try DllCall("winmm\PlaySoundW", "Str", AppPaths.TranscriptRewardSoundPath(), "Ptr", 0,
@@ -190,7 +194,19 @@ class NotificationCenter {
             }
             if IsObject(item.editorAnchor)
                 this.DismissEditorFeedback()
-            if !this.Coalesce(item, now)
+            if (item.kind = "progress") {
+                if IsObject(this.progressItem) {
+                    current := this.progressItem
+                    if (current.title = item.title && current.message = item.message && current.progress = item.progress)
+                        return true
+                    current.title := item.title
+                    current.message := item.message
+                    current.progress := item.progress
+                } else {
+                    this.progressItem := item
+                    this.queue.InsertAt(1, item)
+                }
+            } else if !this.Coalesce(item, now)
                 this.Enqueue(item)
 
             if !this.monitor {
@@ -204,6 +220,29 @@ class NotificationCenter {
             return false
         } finally {
             Critical(previousCritical ? previousCritical : "Off")
+        }
+    }
+
+    static ShowProgress(title, message, percent := 0) {
+        return this.Show(title, message, "progress", , , , Min(100, Max(0, percent)))
+    }
+
+    static FinishProgress() {
+        if !IsObject(this.progressItem)
+            return
+        item := this.progressItem
+        this.progressItem := ""
+        for index, pending in this.queue {
+            if (ObjPtr(pending) = ObjPtr(item)) {
+                this.queue.RemoveAt(index)
+                break
+            }
+        }
+        for card in this.visible {
+            if (ObjPtr(card.item) = ObjPtr(item)) {
+                this.CloseCard(card)
+                break
+            }
         }
     }
 
@@ -546,6 +585,7 @@ class NotificationCenter {
             card.Destroy()
         this.visible := []
         this.queue := []
+        this.progressItem := ""
         this.monitor := 0
     }
 
@@ -736,6 +776,15 @@ class NotificationToast {
             this.titleControl := gui.AddEdit(options)
             this.messageControl := gui.AddEdit(options)
         }
+        if (this.item.kind = "progress") {
+            this.closeControl.Visible := false
+            this.progressControl := gui.AddProgress(bounds " Range0-100 -Theme c" UiNative.Accent
+                " Background" UiNative.LineStrong)
+        }
+        if this.item.HasOwnProp("action") && IsObject(this.item.action) {
+            this.actionControl := gui.AddButton(bounds, this.item.action.label)
+            this.actionControl.OnEvent("Click", ObjBindMethod(this, "InvokeAction"))
+        }
         gui.OnEvent("Close", ObjBindMethod(NotificationCenter, "CloseCard", this))
         gui.Show("NA Hide x-32000 y-32000 w1 h1")
     }
@@ -762,6 +811,9 @@ class NotificationToast {
         }
         this.width := width
         pad := this.Px(14)
+        extraHeight := this.HasOwnProp("progressControl") ? this.Px(12)
+            : this.HasOwnProp("actionControl") ? this.Px(34) : 0
+        contentLimit := Max(1, heightLimit - extraHeight)
         icon := this.Px(28)
         closeSize := this.Px(28)
         closeX := Max(pad, width - pad - closeSize)
@@ -769,7 +821,7 @@ class NotificationToast {
         badgeX := Max(pad, closeX - badgeWidth - this.Px(4))
         textX := Min(pad + icon + this.Px(10), closeX)
         titleY := pad + this.Px(4)
-        titleLimit := Max(1, Min(this.titleLineHeight * 2 + this.Px(4), heightLimit - titleY - pad))
+        titleLimit := Max(1, Min(this.titleLineHeight * 2 + this.Px(4), contentLimit - titleY - pad))
         titleWidth := Max(1, badgeX - textX - this.Px(6))
         titleHeight := this.MeasureEditText(this.titleControl, this.item.title, titleWidth,
             titleLimit, this.titleLineHeight)
@@ -779,17 +831,33 @@ class NotificationToast {
         this.queueBadgeControl.Move(badgeX, pad, badgeWidth, closeSize)
         headerBottom := Max(pad + closeSize, titleY + titleHeight)
         hasMessage := this.item.message != ""
-        this.height := Min(heightLimit, headerBottom + pad)
+        this.height := Min(contentLimit, headerBottom + pad)
         if hasMessage {
             messageY := headerBottom + this.Px(5)
             messageWidth := Max(1, width - textX - pad)
-            messageLimit := Max(1, heightLimit - messageY - pad)
+            messageLimit := Max(1, contentLimit - messageY - pad)
             messageHeight := this.MeasureEditText(this.messageControl, this.item.message, messageWidth,
                 messageLimit, this.messageLineHeight)
             this.messageControl.Move(textX, messageY, messageWidth, messageHeight)
-            this.height := Min(heightLimit, messageY + messageHeight + pad)
+            this.height := Min(contentLimit, messageY + messageHeight + pad)
         }
         this.messageControl.Visible := hasMessage
+        if this.HasOwnProp("progressControl") {
+            rowY := Max(0, this.height - pad + this.Px(6))
+            this.progressControl.Move(textX, rowY, Max(1, width - textX - pad), this.Px(6))
+            this.progressControl.Value := this.item.progress
+            this.height := rowY + this.Px(6) + pad
+        }
+        if this.HasOwnProp("actionControl") {
+            rowY := Max(0, this.height - pad + this.Px(6))
+            this.actionControl.Move(textX, rowY, Max(1, Min(this.Px(108), width - textX - pad)), this.Px(28))
+            this.height := rowY + this.Px(28) + pad
+        }
+    }
+
+    InvokeAction(*) {
+        NotificationCenter.CloseCard(this)
+        this.item.action.callback.Call()
     }
 
     LayoutReward(limit, heightLimit) {
@@ -893,7 +961,7 @@ class NotificationToast {
             this.deadline += now - this.pausedAt
             this.pausedAt := 0
         }
-        if (!this.closingAt && !hovering && now >= this.deadline)
+        if (this.item.kind != "progress" && !this.closingAt && !hovering && now >= this.deadline)
             this.closingAt := now
         if this.closingAt {
             elapsed := now - this.closingAt
@@ -944,6 +1012,8 @@ class NotificationToast {
         this.iconControl.SetFont("s" Round(11 * ratio, 2), "Segoe MDL2 Assets")
         this.closeControl.SetFont("s" Round(10 * ratio, 2) " c" UiNative.Text, "Segoe MDL2 Assets")
         this.queueBadgeControl.SetFont("s" Round(9 * ratio, 2) " c" UiNative.Muted, "Segoe UI")
+        if this.HasOwnProp("actionControl")
+            this.actionControl.SetFont("s" Round(10 * ratio, 2), "Segoe UI")
         this.titleLineHeight := this.EditLineHeight(this.titleControl)
         this.messageLineHeight := this.EditLineHeight(this.messageControl)
     }

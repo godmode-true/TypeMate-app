@@ -23,8 +23,8 @@ const TYPING_CORRECTION_PIPELINE = [
   "applyDoubleSpaceComma",
   "applyHyphenCorrection",
   "applyLineStartSpeakerRoleExpansion",
-  "applyCapitalLetterQuotes",
   "applyWrongLayoutCorrection",
+  "applyUniqueSpellingCorrection",
   "applyCapitalizationCorrection",
   "applyEmDashCorrection",
 ];

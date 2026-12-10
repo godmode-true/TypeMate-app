@@ -109,8 +109,28 @@ test("layout correction combines with the comma gesture and recognizes brand and
   assert.equal(correction("Кув Игдд ", englishOptions), "Red Bull");
   assert.equal(correction("Кув Игдд ", { russianWordStatus: (word) => word === "Кув" ? "protected" : "unknown" }), "Bull");
   assert.equal(correction("США ", { russianWordStatus: () => "known" }), undefined);
-  assert.equal(correction("Ыгзукщвщк ", englishOptions), undefined);
   assert.equal(correction("Ыгзукщвщк ", { ...englishOptions, isCatalogTitleWord: (word) => word === "superodor" }), "Superodor");
+});
+
+test("layout correction uses letter sequences for Russian and English words outside the vocabulary", () => {
+  const unknown = { russianWordStatus: () => "unknown" };
+  for (const [text, replacement] of [
+    ["Это j,kfrjvthysq ", "облакомерный"],
+    ["Это Ыгзукщвщк ", "Superodor"],
+    ["Это зшчудскфае ", "pixelcraft"],
+  ]) {
+    const { document, candidate } = layoutCandidate(text);
+    assert.equal(createWrongLayoutCorrectionPlan(document, candidate, null, unknown)?.replacement, replacement);
+  }
+  const known = { russianWordStatus: () => "known" };
+  const { document, candidate } = layoutCandidate("Она сказала «Ghbdtn!» ");
+  const plan = createWrongLayoutCorrectionPlan(document, candidate, null, known);
+  const text = document.lineAt(0).text;
+  assert.equal(text.slice(0, plan.start.character) + plan.replacement + text.slice(plan.end.character), "Она сказала «Привет!» ");
+  for (const text of ["Слово morning ", "Тест quartzmerchant ", "Ссылка https://ghbdtn ", "Ссылка ghbdtn@example.net ", "Код XQJ-123 "]) {
+    const { document, candidate } = layoutCandidate(text);
+    assert.equal(createWrongLayoutCorrectionPlan(document, candidate, null, known), null);
+  }
 });
 
 

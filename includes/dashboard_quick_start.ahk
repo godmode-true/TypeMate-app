@@ -5,7 +5,7 @@ class DashboardQuickStart {
             <section class='quick-start-overview' aria-labelledby='quickStartContents'>
                 <div>
                     <h2 id='quickStartContents'>От записи до готового текста</h2>
-                    <p>Возьмите короткий фрагмент разговора, на котором удобно потренироваться. Можно просто прочитать примеры и вернуться к любому шагу, когда он понадобится.</p>
+                    <p>Для первой расшифровки подойдёт минутный фрагмент интервью.</p>
                 </div>
                 <ol class='quick-start-contents'>
                     <li><a href='#quickStartRecording' data-help-panel='quickStartPanel' data-help-target='quickStartRecording'>Подготовьте запись</a></li>
@@ -76,8 +76,8 @@ class DashboardQuickStart {
                     <div class='quick-start-body'>
                         <div class='quick-start-prose'>
                             <p>Начните печатать реплику. Если TypeMate нашёл продолжение в записи, оно появится серым текстом. <kbd>Tab</kbd> принимает видимую подсказку. Можно продолжить набор своими словами.</p>
-                            <p>Для повторяющихся фраз заведите <a href='#hotstringsPanel' data-help-panel='hotstringsPanel'>сокращения</a>. <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> открывает форму из редактора. Выберите категорию, задайте короткий ввод и полный текст. После сохранения введите сокращение и пробел.</p>
-                            <p>При завершении слова TypeMate умеет распознавать английские слова, набранные русскими клавишами. Например, <code>зщцук гз</code> превращается в <code>power up</code>. Два быстрых пробела после слова ставят запятую и оставляют пробел. Кавычки, тире и регистр настраиваются во вкладке <a href='#vscodePanel' data-help-panel='vscodePanel'>«Настройки VS Code»</a>.</p>
+                            <p>Для повторяющихся фраз заведите <a href='#hotstringsPanel' data-help-panel='hotstringsPanel'>сокращения</a>. <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> открывает форму из редактора. Введите ярлык и нужную фразу. TypeMate сохранит их в «Прочее». В редакторе введите ярлык и нажмите пробел или Enter.</p>
+                            <p>После пробела или Enter TypeMate исправляет слова в обе стороны. Например, <code>ghbdtn</code> → <code>привет</code> и <code>зщцук гз</code> → <code>power up</code>. Два быстрых пробела после слова ставят запятую и оставляют пробел. Кавычки, тире и регистр настраиваются во вкладке <a href='#vscodePanel' data-help-panel='vscodePanel'>«Настройки VS Code»</a>.</p>
                             <p><a href='#helpTyping' data-help-panel='helpPanel' data-help-target='helpTyping'>Подсказки, знаки и сочетания при наборе</a></p>
                         </div>
                         <aside class='quick-start-example' aria-label='Пример сокращения'>

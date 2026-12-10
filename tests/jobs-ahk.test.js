@@ -23,6 +23,96 @@ const {
 const { readJobManagerSource, jobManagerPartNames } = require("./lib/job-manager-source");
 const { readAppControllerSource, appControllerPartNames } = require("./lib/app-controller-source");
 
+test("re-setup keeps the old recording when the replacement cannot copy its subtitles", (t) => {
+  const ahk = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-replace-recording-"));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const script = path.join(scratch, "replace.ahk");
+  fs.writeFileSync(script, String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.join(__dirname, "../includes/app_util.ahk")}
+${readJobManagerSource()}
+class AppPaths {
+    static UserDataDir() => A_ScriptDir
+    static UserDataFile(name) => A_ScriptDir "\" name
+    static JobsDir() => A_ScriptDir "\jobs"
+}
+class ThemedDialog {
+    static Confirm(*) => true
+}
+class TranscriptionSetupDialog {
+    static Prompt(*) => {topic: ""}
+}
+class TranscriptMediaDuration {
+    static Read(*) => 0
+}
+class Fixture extends JobManager {
+    static deleteCalled := false
+    static previousId := "20260101-010101-old"
+    static replacementId := "20260101-010102-new"
+    static FindJobIdForSourcePath(*) => this.previousId
+    static JobById(id) => { id: id, dir: this.JobDir(id) }
+    static MakeJobId(*) => this.replacementId
+    static SourceMatchesStoredMedia(*) => true
+    static DefaultTranscriptionSetup() => {}
+    static SubtitleSidecarOwnershipRecord(*) => A_Args[1] = "owned" ? {} : false
+    static AppendJobToPipelineQueue(*) => true
+    static PublishState() => true
+    static EnsureJobPoster(*) => true
+    static PipelineOccupantJobId() => ""
+    static StartTranscription(*) => true
+    static DeleteJob(id) {
+        this.deleteCalled := true
+        if !FileExist(this.JobInfoPath(this.replacementId))
+            throw Error("The replacement had no metadata when deletion started.")
+        return {ok: true}
+    }
+}
+try {
+    media := A_ScriptDir "\sample.mp4"
+    subtitle := A_ScriptDir "\sample.srt"
+    FileAppend("test media", media, "UTF-8")
+    FileAppend("test subtitle", subtitle, "UTF-8")
+    DirCreate(Fixture.JobDir(Fixture.previousId))
+    handle := 0
+    if A_Args[1] = "locked" {
+        handle := DllCall("CreateFileW", "Str", subtitle, "UInt", 0x80000000, "UInt", 0,
+            "Ptr", 0, "UInt", 3, "UInt", 0x80, "Ptr", 0, "Ptr")
+        if handle = -1
+            throw OSError()
+    }
+    try result := Fixture.CreateFromPath(media)
+    finally {
+        if handle
+            DllCall("CloseHandle", "Ptr", handle)
+    }
+    if A_Args[1] = "locked" {
+        if result.ok || Fixture.deleteCalled || DirExist(Fixture.JobDir(Fixture.replacementId))
+            throw Error("A failed copy published the replacement or removed the previous recording.")
+    } else {
+        copied := FileExist(Fixture.JobDir(Fixture.replacementId) "\sample.srt") != ""
+        if !result.ok || !Fixture.deleteCalled || copied != (A_Args[1] = "external")
+            throw Error(result.message)
+    }
+    ExitApp(0)
+} catch as err {
+    FileAppend(err.Message Chr(10) err.Stack, "**", "UTF-8")
+    ExitApp(1)
+}
+`);
+  for (const mode of ["locked", "external", "owned"]) {
+    const cwd = path.join(scratch, mode);
+    fs.mkdirSync(cwd);
+    const runScript = path.join(cwd, "replace.ahk");
+    fs.copyFileSync(script, runScript);
+    const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", runScript, mode], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, mode + ": " + (result.stderr || result.stdout));
+  }
+});
+
 const dashboardIncludesDir = path.resolve(__dirname, "../includes");
 
 test("upgrading a ready transcription merges defaults and refreshes its SRT while keeping the working TXT", (t) => {
@@ -540,8 +630,15 @@ test("AppController source starts with media_match module split", () => {
 test("Home and End hotkeys expose searchable key names in dashboard descriptions", () => {
   const hotkeysSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys.ahk"), "utf8");
 
-  assert.match(hotkeysSource, /moveToLineStart[\s\S]*?Имитирует нажатие клавиши Home/u);
-  assert.match(hotkeysSource, /moveToLineEnd[\s\S]*?Имитирует нажатие клавиши End/u);
+  assert.match(hotkeysSource, /moveToLineStart"[^\r\n]*description: "[^"]*\bHome\b/u);
+  assert.match(hotkeysSource, /moveToLineEnd"[^\r\n]*description: "[^"]*\bEnd\b/u);
+});
+
+test("the VLC shortcut leaves the timecode format to the editor even without an activation marker", () => {
+  const handlers = fs.readFileSync(path.resolve(__dirname, "../includes/hotkeys_handlers.ahk"), "utf8");
+  const insertion = handlers.slice(handlers.indexOf("\nInsertTimecode()"), handlers.indexOf("\nPasteText("));
+  assert.match(insertion, /RequestTimecodeInsert\(timecode, &request\)[\s\S]*?Send\("\{F21\}"\)/u);
+  assert.doesNotMatch(insertion, /ReadActiveExtensionVersion|PasteText\(/u);
 });
 
 test("Ctrl+Esc toggles Always on Top for the active window", () => {
@@ -676,10 +773,7 @@ test("keyboard state is guarded without releasing physically held hotkey modifie
     hotkeysSource,
     /static ReleaseModifier\(modifier\)[\s\S]*?keybd_event[\s\S]*?SendEvent\("\{Blind\}\{" modifier\.key " Up\}"\)/u,
   );
-  assert.match(
-    hotkeysSource,
-    /class ShiftAltLanguageSwitchFix[\s\S]*?capture\.KeyOpt\("\{All\}", "\+EV"\)[\s\S]*?capture\.OnKeyUp[\s\S]*?SendInput\("\{Blind\}\{LAlt Down\}[\s\S]*?finally HotkeySettings\.GuardModifierState\(\)/u,
-  );
+  assert.doesNotMatch(hotkeysSource, /Hotkey\("~[LR]Shift & LAlt"|SendInput\("\{Blind\}\{LAlt Down\}/u);
   assert.match(
     hotkeysSource,
     /static ReloadScript\(\*\)[\s\S]*?ReleaseStuckInputState\(\)[\s\S]*?RestartProcessClean\(\)/u,

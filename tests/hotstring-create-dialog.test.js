@@ -73,35 +73,23 @@ test("startup does not instantiate user-facing dialog WebViews", () => {
   );
 });
 
-test("both hotstring creation surfaces use the shared category selector", () => {
+test("the dashboard creation form uses the shared category selector", () => {
   const dashboard = read("includes/dashboard_shell.ahk");
   const dashboardPanels = read("includes/dashboard_panels.ahk");
-  const quickDialog = read("includes/hotstring_create_dialog.ahk");
   const sharedSelect = read("includes/dashboard_script_select.ahk");
   const uiWebView = read("includes/ui_webview.ahk");
   const categorySelect = /<select id='hotstringGlobalCategory'[^>]*>/u;
 
   assert.match(dashboard, categorySelect);
-  assert.match(quickDialog, categorySelect);
   assert.doesNotMatch(dashboard, /hotstringGlobalCategory[^>]*data-dashboard-select-skip/u);
-  assert.doesNotMatch(quickDialog, /hotstringGlobalCategory[^>]*data-dashboard-select-skip/u);
   assert.match(dashboard, /__HOTSTRING_CATEGORY_OPTIONS__/u);
   assert.match(dashboardPanels, /<option value='__new__'>/u);
-  assert.match(quickDialog, /DashboardPanels\.HotstringCategoryOptionsHtml\(\)/u);
-  assert.match(quickDialog, /categoryId === '__new__'/u);
-  assert.match(quickDialog, /hotstringGlobalCategory\.addEventListener\('change'/u);
-  assert.match(quickDialog, /DashboardScriptSelect\.Part\(\)/u);
-  assert.match(quickDialog, /data-dashboard-select-fill-viewport='1'/u);
-  assert.match(quickDialog, /installDashboardSelectValueSync\(\)/u);
-  assert.match(quickDialog, /observeDashboardSelects\(\)/u);
-  assert.match(quickDialog, /refreshDashboardSelects\(\)/u);
   assert.match(sharedSelect, /class DashboardScriptSelect/u);
   assert.match(sharedSelect, /dashboardSelectFillViewport === '1'/u);
   assert.match(sharedSelect, /viewportHeight - \(viewportInset \* 2\)/u);
   assert.match(sharedSelect, /setDashboardSelectActive\(dashboardSelectState\.activeOptionIndex, true\)/u);
   assert.match(uiWebView, /static SelectButtonCss\(\)/u);
   assert.match(uiWebView, /static StylesForDialog\(\)[\s\S]*?this\.SelectButtonCss\(\)[\s\S]*?this\.SelectLayerCss\(\)/u);
-  assert.doesNotMatch(quickDialog, /category-combobox/u);
 });
 
 const ahkExe = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey/v2/AutoHotkey64.exe");
@@ -115,7 +103,7 @@ test("abbreviations saved without a category work in VS Code and keep existing m
   const catalog = require("../vscode-extension/typemate-vscode/lib/hotstring-catalog");
 
   try {
-    const source = ["app_util", "hotstring_settings", "hotstring_editor", "hotstring_runtime"]
+    const source = ["app_util", "hotstring_settings", "hotstring_editor", "hotstring_runtime", "hotstring_create_dialog"]
       .map((file) => `#Include ${path.join(root, "includes", `${file}.ahk`)}`)
       .join("\n");
     fs.writeFileSync(script, `#Requires AutoHotkey v2
@@ -129,6 +117,10 @@ class AppPaths {
 }
 class HotstringGuard {
     static LoadAbbreviations() => true
+}
+class DashboardBridge {
+    static result := ""
+    static PostHotstringEditorResult(json) => this.result := json
 }
 class AppErrorHandler {
     static Report(context, err) {
@@ -144,8 +136,12 @@ try {
         throw Error("The default category disappeared into the archive")
     if (A_Args[1] = "archived" && (HotstringSettings.archivedCategories.Length || HotstringSettings.IsEnabled(id)))
         throw Error("Recovering the existing category changed its previous enablement")
-    if !InStr(HotstringEditor.AddDashboardEntry("", "firsttm", "Saved", ""), '"ok":true')
-        throw Error("Single entry without a category was rejected")
+    state := { result: "" }
+    HotstringCreateDialog.OnMessage(state, "submit|firsttm|Saved%20%7C%20%2B")
+    if (state.result != "submit" || !HotstringCreateDialog.Save(state.payload).ok)
+        throw Error("Quick creation without a category was rejected")
+    if !InStr(DashboardBridge.result, '"ok":true')
+        throw Error("The dashboard did not receive the new entry")
     if !InStr(HotstringEditor.AddDashboardEntries("", "secondtm%1Ethirdtm", "Saved", ""), '"ok":true')
         throw Error("Multiple entries without a category were rejected")
     if !InStr(HotstringEditor.AddDashboardEntry("cars", "explicittm", "Car", ""), '"ok":true')
@@ -172,20 +168,21 @@ try {
       const result = spawnSync(ahkExe, ["/ErrorStdOut", script, mode], { cwd: scratch, encoding: "utf8", timeout: 20_000 });
       assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
       const misc = fs.readFileSync(path.join(overrides, mode === "new" ? "typemate_misc.ahk" : "legacy.ahk"), "utf8");
-      for (const shortcut of ["firsttm", "secondtm", "thirdtm"]) assert.ok(misc.includes(`:${shortcut}::Saved`));
+      assert.ok(misc.includes("::firsttm::Saved | +"));
+      for (const shortcut of ["secondtm", "thirdtm"]) assert.ok(misc.includes(`:${shortcut}::Saved`));
       if (mode !== "new") assert.ok(misc.includes(":eldertm::Existing"));
       assert.ok(fs.readFileSync(path.join(overrides, "cars.ahk"), "utf8").includes(":explicittm::Car"));
     }
 
     catalog.configureHotstringCatalog({ getDataDir: () => profile, getRuntimeDir: () => profile });
-    assert.equal(catalog.readEnabledHotstringSuggestions().get("firsttm")?.replacement, "Saved");
+    assert.equal(catalog.readEnabledHotstringSuggestions().get("firsttm")?.replacement, "Saved | +");
   } finally {
     catalog.configureHotstringCatalog({ getDataDir: () => "", getRuntimeDir: () => "" });
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
 
-test("quick-create window stays centered while expandable sections change its height", () => {
+test("quick-create window stays centered when feedback changes its height", () => {
   const quickDialog = read("includes/hotstring_create_dialog.ahk");
   const resizeStart = quickDialog.indexOf("static ApplyMeasuredHeight");
   const resizeEnd = quickDialog.indexOf("static Save(request)", resizeStart);
@@ -197,24 +194,15 @@ test("quick-create window stays centered while expandable sections change its he
   assert.doesNotMatch(resizeSource, /\? "top"/u);
 });
 
-test("Ctrl+Alt+S saves through the dashboard result contract and publishes live updates", () => {
+test("Ctrl+Alt+S presents two text inputs and one submit button", () => {
   const source = read("includes/hotstring_create_dialog.ahk");
-  const start = source.indexOf("static Save(request)");
-  const end = source.indexOf("static OnMessage", start);
-
-  assert.ok(start >= 0 && end > start);
-  const save = source.slice(start, end);
-  assert.match(save, /HotstringEditor\.CreateCategoryAndAddEntry\(/u);
-  assert.match(save, /HotstringEditor\.AddDashboardEntry\(/u);
-  assert.match(save, /DashboardBridge\.PostHotstringEditorResult\(json\)/u);
-  assert.doesNotMatch(save, /HotstringEditor\.AddEntry\(/u);
-
-  const onMessageStart = source.indexOf("static OnMessage(state, message)");
-  const onMessageEnd = source.indexOf("static Resolve", onMessageStart);
-  assert.ok(onMessageStart >= 0 && onMessageEnd > onMessageStart);
-  const onMessage = source.slice(onMessageStart, onMessageEnd);
-  assert.match(onMessage, /if \(parts\.Length < 7\)/u);
-  assert.match(onMessage, /options:\s*NameInputDialog\.UrlDecode\(parts\[7\]\)/u);
+  const html = source.match(/<main>[\s\S]*?<\/main>/u)?.[0];
+  assert.ok(html);
+  assert.deepEqual(Array.from(html.matchAll(/<input id='([^']+)' type='text'/gu), (match) => match[1]), [
+    "hotstringGlobalAbbr", "hotstringGlobalReplacement",
+  ]);
+  assert.equal(Array.from(html.matchAll(/<button\b[^>]* type='submit'/gu)).length, 1);
+  assert.doesNotMatch(html, /<(select|textarea)\b/u);
 });
 
 test("both creation surfaces show prefix hints and block exact duplicate abbreviations", () => {
@@ -229,7 +217,7 @@ test("both creation surfaces show prefix hints and block exact duplicate abbrevi
   assert.match(quickDialog, /hotstring-abbr-input-shell[\s\S]*?hotstringGlobalAbbrHint/u);
   assert.match(
     quickDialog,
-    /function findHotstringAbbrSuggestion\(\)[\s\S]*?candidateKey\.indexOf\(typedKey\) === 0[\s\S]*?exact:\s*hotstringAbbrConflict/u,
+    /function findHotstringAbbrSuggestion\(\)[\s\S]*?candidateKey\.indexOf\(typedKey\) === 0[\s\S]*?exact:\s*normalizeHotstringAbbrKey\(entry\.abbr\) === typedKey/u,
   );
   assert.match(quickDialog, /completion\.textContent = suffix \+ ' → ' \+ replacement/u);
   assert.match(quickDialog, /hotstringGlobalSave\.disabled = !formIsComplete\(abbrSuggestion\)/u);
@@ -317,8 +305,8 @@ test("duplicate checks use the same case-folded е/ё key as VS Code expansion",
   assert.match(editor, /static AbbrMatches[\s\S]*?AbbrRuntimeKey\(entryAbbr\)[\s\S]*?AbbrRuntimeKey\(abbr\)/u);
   for (const source of [dashboard, quickDialog]) {
     assert.match(source, /function normalizeHotstringAbbrKey[\s\S]*?toLocaleLowerCase\('ru-RU'\)[\s\S]*?replace\(\/ё\/g, 'е'\)/u);
-    assert.match(source, /function hotstringAbbrConflict[\s\S]*?normalizeHotstringAbbrKey/u);
   }
+  assert.match(dashboard, /function hotstringAbbrConflict[\s\S]*?normalizeHotstringAbbrKey/u);
 });
 
 test("name-category saves use bare replacements while legacy entries display them without migration", () => {

@@ -272,6 +272,9 @@ TYPEMATE_INSTANCE_MUTEX := AppLaunch.mutex
 AppLaunch.StartInstanceReceiver()
 OnMessage(AppLaunch.InstanceMessage(), TypeMateHandleInstanceMessage)
 
+if AppUpdate.bootNonce != ""
+    NotificationCenter.ShowProgress("Обновление TypeMate", "Шаг 2 из 2 · Запуск новой версии", 90)
+
 AppBootstrap.InitCore()
 AppBootstrap.InitApplication()
 AppBootstrap.OpenDashboardIfNeeded()

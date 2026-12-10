@@ -10,6 +10,7 @@ const {
   correctKnownNameCapitalization,
 } = require("./capitalization-word-rules");
 const { isCasedLetter, isLowercaseLetter, isUppercaseLetter } = require("./capitalization-text-utils");
+const { isLineBreakInsertion } = require("./text-char-utils");
 
 const NAMES_HOTSTRING_CATEGORY_ID = "imena";
 const HOTSTRING_EXPANSION_FIRST_WORD_PATTERN = /^([\p{L}]+(?:['’`-][\p{L}]+)*)(.*)$/u;
@@ -167,7 +168,7 @@ function isHotstringExpansionBoundaryCharacter(text) {
     return false;
   }
   // Match AHK default EndChars: Space and Enter expand; Tab never does.
-  if (value === "\n" || value === "\r") {
+  if (isLineBreakInsertion(value)) {
     return true;
   }
   if (Array.from(value).length !== 1 || value.includes("\n") || value.includes("\r")) {
@@ -429,7 +430,7 @@ function createHotstringExpansionPlan(document, change, suggestions, options = {
 
   // Enter already split the line; keep `Имя:` without trailing whitespace before
   // the newline, replace only the abbreviation, and preserve the new line.
-  if (insertedText === "\n" || insertedText === "\r") {
+  if (isLineBreakInsertion(insertedText)) {
     const replacement = formatHotstringExpansionReplacement(suggestion, "", capitalizationContext);
     return {
       start: {
@@ -443,7 +444,7 @@ function createHotstringExpansionPlan(document, change, suggestions, options = {
       replacement,
       cursor: {
         line: start.line + 1,
-        character: 0,
+        character: insertedText.match(/[ \t]*$/u)[0].length,
       },
       typed,
       expectedOriginal: typed,

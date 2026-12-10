@@ -6,6 +6,9 @@ class AppUpdate {
     static manualCheck := false
     static announced := ""
     static offeredVersion := ""
+    static downloadSize := 0
+    static workerStartedAt := ""
+    static completedUpdate := false
     static trayLabel := "Проверить обновления TypeMate"
 
     static IsManaged() {
@@ -64,6 +67,7 @@ class AppUpdate {
             Sleep(100)
         }
         this.bootNonce := ""
+        this.completedUpdate := true
         SafeCall("AppAssets.InstallExplorerDll", (*) => AppAssets.InstallExplorerDll())
         SafeCall("ShellContextMenu.Init", (*) => ShellContextMenu.Init(true))
         return true
@@ -74,11 +78,15 @@ class AppUpdate {
             return
 
         A_TrayMenu.Add(this.trayLabel, (*) => this.OnAction())
+        if this.completedUpdate {
+            NotificationCenter.FinishProgress()
+            this.Notify("TypeMate обновлён", "Установлена версия " this.Version() ".", "success")
+        }
         this.PostState()
         state := this.ReadStatus()
         if (state.name = "available" || state.name = "ready")
             this.Offer(state.version)
-        SetTimer(() => this.Check(), -10000)
+        SetTimer(() => this.Check(), -1500)
         SetTimer(() => this.Check(), 30 * 60 * 1000)
     }
 
@@ -97,18 +105,18 @@ class AppUpdate {
             return
         }
         if this.HasActiveWork() {
-            this.Notify("Обновление TypeMate", "Завершите текущую задачу или сохраните правки в TypeMate, затем снова выберите обновление.")
+            this.Notify("Обновление TypeMate", "Завершите обработку или сохраните изменения в TypeMate. Затем нажмите «Обновить» ещё раз.")
             return
         }
         if !ThemedDialog.Confirm("Обновление TypeMate",
-            "Установить версию " this.offeredVersion "? TypeMate перезапустится после загрузки. Редактор и VLC продолжат работу.",
+            "Установить версию " this.offeredVersion "? TypeMate перезапустится. VS Code и VLC останутся открыты.",
             "Обновить", "Позже", , true)
             return
         state := this.ReadStatus()
         if (state.name = "ready" && state.version = this.offeredVersion)
             this.BeginWorker("Apply", DllCall("GetCurrentProcessId", "UInt"))
-        else if this.BeginWorker("Prepare")
-            this.Notify("Обновление TypeMate", "Загружаю и проверяю новую версию.")
+        else
+            this.BeginWorker("Prepare")
     }
 
     static HasActiveWork() {
@@ -125,6 +133,11 @@ class AppUpdate {
             this.LaunchWorker(mode, parentPid, &pid)
             this.workerPid := pid
             this.operation := mode
+            if mode != "Check" {
+                this.workerStartedAt := A_Now
+                this.downloadSize := mode = "Prepare" ? this.OfferedPackageSize() : 0
+                this.ShowProgress(mode)
+            }
             this.workerPoll := ObjBindMethod(this, "Poll")
             SetTimer(this.workerPoll, 300)
             this.PostState()
@@ -152,6 +165,8 @@ class AppUpdate {
     static Poll(*) {
         state := this.ReadStatus()
         if ProcessExist(this.workerPid) {
+            if (this.operation = "Prepare")
+                this.ShowProgress("Prepare")
             if (this.operation = "Apply" && state.name = "applying" && !this.HasActiveWork())
                 AppLaunch.RequestShutdown()
             return
@@ -161,12 +176,14 @@ class AppUpdate {
         SetTimer(this.workerPoll, 0)
         this.workerPid := 0
         this.operation := ""
+        if mode != "Check"
+            NotificationCenter.FinishProgress()
         this.PostState()
         if (state.name = "ready" && mode = "Prepare" && state.version = this.offeredVersion) {
             if !this.HasActiveWork()
                 this.BeginWorker("Apply", DllCall("GetCurrentProcessId", "UInt"))
             else
-                this.Notify("Обновление готово", "Завершите текущую задачу, затем снова выберите обновление.")
+                this.Notify("Обновление скачано", "Завершите обработку и нажмите «Обновить», чтобы установить новую версию.")
         } else if (mode = "Check" && state.name = "available") {
             this.Offer(state.version, this.manualCheck)
         } else if (mode = "Check" && state.name = "current") {
@@ -176,6 +193,46 @@ class AppUpdate {
         } else if (mode != "Check" || this.manualCheck) {
             this.Notify("Обновление TypeMate", state.message != "" ? state.message : "Попробуйте ещё раз.", "error")
         }
+    }
+
+    static OfferedPackageSize() {
+        try offer := FileRead(this.StatePath("offer.json"), "UTF-8")
+        catch
+            return 0
+        if !RegExMatch(offer, '"payload"\s*:\s*"([A-Za-z0-9+/=]{1,4096})"', &match)
+            return 0
+        buffer := Buffer(4096)
+        bytes := buffer.Size
+        if !DllCall("Crypt32\CryptStringToBinaryW", "Str", match[1], "UInt", 0, "UInt", 1,
+            "Ptr", buffer, "UInt*", &bytes, "Ptr", 0, "Ptr", 0, "Int")
+            return 0
+        payload := StrGet(buffer, bytes, "UTF-8")
+        return RegExMatch(payload, '"size"\s*:\s*(\d{1,9})', &size) ? Integer(size[1]) : 0
+    }
+
+    static ShowProgress(mode) {
+        title := "Обновление TypeMate " this.offeredVersion
+        if mode = "Apply" {
+            NotificationCenter.ShowProgress(title, "Шаг 2 из 2 · Установка и перезапуск TypeMate", 50)
+            return
+        }
+        message := "Шаг 1 из 2 · Загрузка обновления"
+        progress := 0
+        if this.downloadSize {
+            loaded := 0
+            loop files this.StatePath("download-*.exe"), "F" {
+                if (A_LoopFileTimeCreated >= this.workerStartedAt)
+                    loaded := Max(loaded, A_LoopFileSize)
+            }
+            if loaded >= this.downloadSize || FileExist(this.StatePath("TypeMate-App-win64.exe")) {
+                message := "Шаг 1 из 2 · Проверка скачанных файлов"
+                progress := 49
+            } else if loaded {
+                message := "Шаг 1 из 2 · " Format("{:.1f} из {:.1f} МБ", loaded / 1048576, this.downloadSize / 1048576)
+                progress := Floor(49 * loaded / this.downloadSize)
+            }
+        }
+        NotificationCenter.ShowProgress(title, message, progress)
     }
 
     static ReadStatus() {
@@ -190,7 +247,8 @@ class AppUpdate {
         this.SetTray(version)
         if (version != this.announced || manual) {
             this.announced := version
-            this.Notify("Доступен TypeMate " version, "Кнопка обновления есть в рабочей панели и в меню значка TypeMate.")
+            NotificationCenter.Show("Доступен TypeMate " version, "TypeMate перезапустится после установки.", "info",
+                12000, , { label: "Обновить", callback: ObjBindMethod(this, "OnAction") })
         }
     }
 

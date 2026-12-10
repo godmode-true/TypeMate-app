@@ -1,4 +1,5 @@
 const { RUSSIAN_LETTERS, swapLetters, loadRussianSpellingDictionary } = require("./russian-spelling-dictionary");
+const { isLineBreakInsertion } = require("./text-char-utils");
 const { CORRECTION_CATEGORY_SPELLING, CORRECTION_CATEGORY_AGREEMENT } = require("./sage-correction-categories");
 const { RUSSIAN_CASE_GOVERNMENT_SOURCE, findRussianCaseGovernmentIssues } = require("./russian-case-government");
 const { findRussianAgreementIssues } = require("./russian-agreement");
@@ -45,25 +46,34 @@ function russianSpellingRevision(document, config) {
   return ensureRussianSpellingDictionary() ? updateProtectedWords() : "loading";
 }
 
-function createRememberedSpellingPlan(document, line, character, delimiter, rules) {
+function spellingWordAtBoundary(document, line, character, delimiter) {
+  const lineBreak = isLineBreakInsertion(delimiter);
   if (!["plaintext", "srt"].includes(document.languageId) || !["file", "untitled"].includes(document.uri?.scheme) ||
-      line >= document.lineCount || !rules || !/^(?:[ .,!…?;]|\r?\n)$/u.test(delimiter)) {
+      line >= document.lineCount || (!lineBreak && !/^[ .,!…?;]$/u.test(delimiter))) {
     return null;
   }
   const text = documentLineText(document, line);
-  const lineBreak = delimiter.endsWith("\n");
   if (lineBreak ? text.length !== character : text[character] !== delimiter || /^[\p{L}\p{N}_]/u.test(text[character + 1] || "")) {
     return null;
   }
   const original = /(?:^|[\s([«„“"'—–])([А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*)$/u.exec(text.slice(0, character))?.[1];
-  const key = original?.toLowerCase();
-  if (!key || !Object.hasOwn(rules, key) || !isSpellingReplacementPair(original, rules[key])) {
+  if (!original) {
     return null;
   }
   const startCharacter = character - original.length;
   if (startCharacter <= (parseSpeakerLabelCandidateInLine(text)?.colon ?? -1)) {
     return null;
   }
+  return { original, start: { line, character: startCharacter }, end: { line, character } };
+}
+
+function createRememberedSpellingPlan(document, line, character, delimiter, rules) {
+  const word = rules && spellingWordAtBoundary(document, line, character, delimiter);
+  const key = word?.original.toLowerCase();
+  if (!key || !Object.hasOwn(rules, key) || !isSpellingReplacementPair(word.original, rules[key])) {
+    return null;
+  }
+  const { original, start, end } = word;
   const inputParts = original.split("-");
   const replacement = rules[key].split("-").map((part, index) => {
     const input = inputParts[index];
@@ -71,7 +81,25 @@ function createRememberedSpellingPlan(document, line, character, delimiter, rule
     if (input && /^[А-ЯЁ]/u.test(input)) return part[0].toUpperCase() + part.slice(1);
     return part.toLowerCase();
   }).join("-");
-  return { start: { line, character: startCharacter }, end: { line, character }, replacement };
+  return { start, end, replacement };
+}
+
+function createUniqueRussianSpellingPlan(document, line, character, delimiter) {
+  const word = spellingWordAtBoundary(document, line, character, delimiter);
+  if (!word || !RUSSIAN_CASE.test(word.original) || !RUSSIAN_WORD.test(word.original) || word.original.length > 32) {
+    return null;
+  }
+  const status = russianSpellingWordStatus(word.original);
+  if (status === "protected" || status === "loading" ||
+      (status === "known" && !dictionary.suggestWordSplit(word.original)) ||
+      (word.original.includes("-") && word.original.split("-").every(isKnownWord))) {
+    return null;
+  }
+  const fixes = russianSpellingSuggestions(word.original);
+  if (fixes.length !== 1 || fixes[0].requiresSelection) {
+    return null;
+  }
+  return { ...word, replacement: fixes[0].replacement };
 }
 
 function ensureRussianSpellingDictionary() {
@@ -306,4 +334,5 @@ module.exports = {
   collectRussianSpellingProblems,
   russianSpellingSuggestions,
   createRememberedSpellingPlan,
+  createUniqueRussianSpellingPlan,
 };

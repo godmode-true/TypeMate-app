@@ -2234,6 +2234,16 @@ test("Enter supplies a period at the end of an unfinished plaintext reply", () =
   assert.equal(planAtEnd("Аида: Мы всё", "\n", "обсудили"), null);
   assert.equal(planAtEnd("Аида: Мы всё обсудили", "\nновая реплика"), null);
   assert.equal(planAtEnd("Аида: Мы всё обсудили", "\n", "", "srt"), null);
+  for (const line of ['Он сказал «да»', 'Он сказал "да"', 'Он сказал «„да”»']) {
+    assert.deepEqual(planAtEnd(line, "\r\n  ", "  "), {
+      start: { line: 0, character: line.length },
+      end: { line: 0, character: line.length },
+      replacement: ".",
+    });
+  }
+  for (const line of ['Он сказал «да.»', 'Он сказал «да!»', 'Он сказал "да?"', 'Он сказал «да…»', 'Он сказал «да,»', 'Он сказал «да:»', 'Он сказал «„да?”»']) {
+    assert.equal(planAtEnd(line), null, line);
+  }
 });
 
 test("repeated word squiggle and paragraph fill can appear on the same line", () => {

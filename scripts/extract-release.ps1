@@ -42,7 +42,7 @@ try {
             }
         } finally { $zip.Dispose() }
     } finally { $archive.Dispose() }
-    & (Join-Path $destination "install-release.ps1")
+    & (Join-Path $destination "install-release.ps1") -ProgressPath (Join-Path $PSScriptRoot "setup-progress.ini")
 } catch {
     try {
         [IO.File]::WriteAllText((Join-Path $PSScriptRoot "setup-error.txt"), $_.Exception.Message, [Text.UTF8Encoding]::new($false))

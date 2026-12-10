@@ -511,7 +511,7 @@ function stripTokenEdgePunctuation(value) {
 function isBlockedDoubleSpaceCommaContext(value) {
   const raw = trailingNonWhitespaceToken(value);
   // "(01:33:01)" / "слово)" — the closer means the marker is finished; double-space
-  // must insert ", ". Only bare tokens like 01:33:01 / example.com stay blocked.
+  // must insert ", ". Bare video timecodes and links stay protected.
   if (/[)"\]\}»”’]$/u.test(raw)) {
     return false;
   }
@@ -520,11 +520,14 @@ function isBlockedDoubleSpaceCommaContext(value) {
 }
 
 function isTimecodeLikeToken(value) {
-  return /^\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?$/u.test(String(value || ""));
+  return /^\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,3})?$/u.test(String(value || ""));
 }
 
 function isUrlLikeToken(value) {
   const token = String(value || "");
+  if (/^\d+\.\d+$/u.test(token)) {
+    return false;
+  }
   return (
     /^(?:https?:\/\/|www\.)\S+$/iu.test(token) ||
     /^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+(?:\/\S*)?$/u.test(token)

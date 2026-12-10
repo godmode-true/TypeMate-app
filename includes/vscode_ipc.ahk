@@ -35,8 +35,12 @@ class VscodeIpc {
         return (DateDiff(A_NowUTC, "19700101000000", "Seconds") * 1000) + A_MSec
     }
 
-    static RequestTimecodeInsert(timecode) {
+    static TimecodeRequestPath() {
+        return AppPaths.PersistentUserDataDir() "\vscode-timecode-insert.txt"
+    }
+
+    static RequestTimecodeInsert(timecode, &payload) {
         payload := this.UnixTimeMillis() "|" SubStr(timecode, 2, -1)
-        return AppUtil.WriteTextAtomic(AppPaths.UserDataFile("vscode-timecode-insert.txt"), payload, "UTF-8")
+        return AppUtil.WriteTextAtomic(this.TimecodeRequestPath(), payload, "UTF-8")
     }
 }
