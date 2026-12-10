@@ -185,13 +185,11 @@ class MediaActions {
     }
 
     static StartEnhance(action, inputPath, config, ffmpegPath, outputPath, subtitleSource, nearSource) {
-        installed := DeepFilterSetup.FindInstallation()
+        filter := DeepFilterSetup.EnsureReady()
+        if !filter.ok
+            return this.Result(false, filter.message)
+
         plan := AudioEnhance.BuildStandalonePlan(inputPath, ffmpegPath, this.WorkDir())
-        if plan.useDeepFilter && !installed.found {
-            ensure := DeepFilterSetup.EnsureReady()
-            if ensure.HasOwnProp("downloading") && ensure.downloading
-                return this.Result(false, "Сначала дождитесь загрузки модуля очистки звука в разделе «Компоненты».")
-        }
 
         operationId := FormatTime(A_Now, "yyyyMMdd-HHmmss") "-" action "-" A_TickCount
         operationDir := this.WorkDir() "\" operationId
@@ -201,7 +199,7 @@ class MediaActions {
         if !AudioEnhance.WritePlanToPath(planPath, plan)
             return this.Result(false, "Не удалось подготовить план очистки звука.")
 
-        deepFilterPath := installed.found ? installed.path : ""
+        deepFilterPath := filter.path
         stagedPath := nearSource ? operationDir "\result." config.outputExt : ""
         logPath := operationDir "\enhance.ffmpeg.err"
         stdoutPath := operationDir "\enhance.out"

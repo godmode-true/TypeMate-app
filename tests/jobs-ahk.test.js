@@ -1823,6 +1823,61 @@ if ((Prepare-PlaybackBaseMedia) -ne $preparedPlaybackPath -or $script:ffmpegRuns
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
 
+test("subtitle preparation reuses the original audio after a failed encode", { skip: process.platform !== "win32" }, (t) => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../includes/job_manager/transcription_scripts.ahk"), "utf8");
+  const start = source.indexOf("function Prepare-EnhancedAudio()");
+  const end = source.indexOf("function Prepare-EnhancedPlayback(", start);
+  assert.ok(start >= 0 && end > start);
+
+  const temp = fs.realpathSync(os.tmpdir());
+  const directory = fs.mkdtempSync(path.join(temp, "typemate-audio-prepare-"));
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(directory)), temp);
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$chunkDir = $PWD.Path",
+    "$media = Join-Path $chunkDir 'source.wav'",
+    "$deepFilterPath = Join-Path $chunkDir 'filter.exe'",
+    "$enhancedAudioPath = Join-Path $chunkDir 'audio.m4a'",
+    "$enhancePlanPath = Join-Path $chunkDir 'plan.json'",
+    "$pipelineEnhanceAudioEnabled = $true",
+    "$script:encodePasses = 0",
+    "Set-Content -LiteralPath $enhancePlanPath -Value (@{ enabled = $true; useDeepFilter = $true; attenLimDb = 12 } | ConvertTo-Json)",
+    "function Write-Log {}",
+    "function Write-ProgressState {}",
+    "function Append-FileToLog {}",
+    "function Get-SmoothProgressEstimate { return 30 }",
+    "function Format-Invariant($value) { return [string]$value }",
+    "function Test-OutputReady($file) { return [IO.File]::Exists($file) }",
+    "function Invoke-ToolWithSmoothProgress($tool, $arguments) {",
+    "    $output = $arguments[-1]",
+    "    if ($arguments -contains '-D') { $output = Join-Path $arguments[-2] ([IO.Path]::GetFileName($output)) }",
+    "    [IO.File]::WriteAllText($output, 'wav fixture')",
+    "    return 0",
+    "}",
+    "function Invoke-ToolWithFfmpegProgress($tool, $arguments) {",
+    "    $script:encodePasses++",
+    "    [IO.File]::WriteAllText($arguments[-1], 'audio fixture')",
+    "    if ($script:encodePasses -eq 1) { return 1 }",
+    "    return 0",
+    "}",
+    source.slice(start, end),
+    "if ((Prepare-EnhancedAudio) -ne '' -or $script:encodePasses -ne 0) { throw 'Unavailable filter should leave the source alone.' }",
+    "Set-Content -LiteralPath $deepFilterPath -Value 'filter fixture'",
+    "if ((Prepare-EnhancedAudio) -ne '' -or (Test-Path -LiteralPath $enhancedAudioPath)) { throw 'A partial result must not be available for playback.' }",
+    "if ((Prepare-EnhancedAudio) -ne $enhancedAudioPath -or $script:encodePasses -ne 2) { throw 'The retry should encode a fresh audio track.' }",
+    "if ((Prepare-EnhancedAudio) -ne $enhancedAudioPath -or $script:encodePasses -ne 2) { throw 'The prepared track should be reused.' }",
+    "if (@(Get-ChildItem -LiteralPath $chunkDir -Recurse -File | Where-Object { $_.Extension -eq '.wav' }).Count) { throw 'Temporary extraction files remain.' }",
+  ].join("\n");
+  const result = childProcess.spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
+  ], { cwd: directory, encoding: "utf8", timeout: 15_000, windowsHide: true });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
 test("TypeMate status bar shows pipeline stage progress without filename", () => {
   assert.equal(
     api.statusBarProgressText({
@@ -2882,6 +2937,15 @@ cases := [
     { input: "Как вы считаете что можно сделать?", expected: "Как вы считаете, что можно сделать?" },
     { input: "Можно сделать это в коммуникации чтобы было узнаваемо.", expected: "Можно сделать это в коммуникации, чтобы было узнаваемо." },
     { input: "То, что они стараются чтобы больше людей.", expected: "То, что они стараются, чтобы больше людей." },
+    { input: "Мы изменили дизайн чтобы было удобнее.", expected: "Мы изменили дизайн, чтобы было удобнее." },
+    { input: "Я добавил картинку чтобы её показать.", expected: "Я добавил картинку, чтобы её показать." },
+    { input: "Сделай так чтобы было удобно.", expected: "Сделай так, чтобы было удобно." },
+    { input: "Надо чтобы все услышали.", expected: "Надо, чтобы все услышали." },
+    { input: "Не то чтобы я согласился.", expected: "Не то чтобы я согласился." },
+    { input: "Вместо того чтобы уйти он стал спорить.", expected: "Вместо того чтобы уйти он стал спорить." },
+    { input: "Нет чтобы помолчать!", expected: "Нет чтобы помолчать!" },
+    { input: "Я пришёл не чтобы спорить, а чтобы договориться.", expected: "Я пришёл не чтобы спорить, а чтобы договориться." },
+    { input: "Мы пришли только чтобы узнать.", expected: "Мы пришли только чтобы узнать." },
     { input: "Это дорого а вкус тот же.", expected: "Это дорого, а вкус тот же." },
     { input: "А сколько стоит?", expected: "А сколько стоит?" },
     { input: "Буква а не нужна.", expected: "Буква а не нужна." },
@@ -2920,6 +2984,8 @@ boundaryCases := [
     { left: "Что можно сделать в такой коммуникации", right: "Чтобы узнаваемо было?", gap: "100", expected: "Что можно сделать в такой коммуникации," },
     { left: "Я думаю", right: "Что вы думаете?", gap: "100", expected: "Я думаю" },
     { left: "То, что они стараются", right: "чтобы больше людей", gap: "000", expected: "То, что они стараются," },
+    { left: "Мы изменили дизайн", right: "чтобы было удобнее.", gap: "100", expected: "Мы изменили дизайн," },
+    { left: "Мы изменили дизайн", right: "чтобы было удобнее.", gap: "800", expected: "Мы изменили дизайн" },
     { left: "Было дорого", right: "а вкус тот же.", gap: "100", expected: "Было дорого," },
     { left: "Было дорого", right: "А что вы заказали?", gap: "100", expected: "Было дорого" },
     { left: "Я думаю", right: "Что реклама ярче.", gap: "800", expected: "Я думаю" },

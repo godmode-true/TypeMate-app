@@ -224,12 +224,33 @@ test("sentence spacing appears in the regular problem list with concrete fixes",
     "Сайт пример.РФ. Протокол https://example.org/да?нет.",
     "Речь А.И. Иванова. Прочитай стр.М.",
     "12:30 01:22:56,000 2,5 10.12.2026.",
+    "Я хочу чтобы вы услышали.",
+    "Не то чтобы я согласился.",
+    "Я пришёл не чтобы спорить, а чтобы договориться.",
+    "Мы пришли просто чтобы поговорить."
   ];
   const document = { languageId: "plaintext", lineCount: testLines.length, lineAt: (line) => ({ text: testLines[line] }) };
   const issues = collectDocumentProblems(document).filter((problem) => problem.source === "Пунктуация TypeMate");
   assert.deepEqual(issues.map(({ start, suggestions }) => [start.line, suggestions[0].replacement]), [
-    [0, ". "], [1, ","], [2, " "],
+    [0, ". "], [1, ","], [2, " "], [6, ", "],
   ]);
+});
+
+test("Tab keeps a verified comma inside the suggested phrase and skips an inferred leading comma", () => {
+  const { createTypeMateInlineCompletionItem } = withMockVscode(() => require(lib + "inline-completion-provider"));
+  for (const [before, offered, expected] of [
+    ["Мы ", "изменили дизайн, чтобы было удобнее", "изменили дизайн, чтобы было удобнее"],
+    ["Мы изменили дизайн ", ", чтобы было удобнее", "чтобы было удобнее"],
+    ["", "Я хочу,чтобы вы услышали", "Я хочу, чтобы вы услышали"],
+    ["", "Не то, чтобы я согласился", "Не то чтобы я согласился"],
+  ]) {
+    const item = createTypeMateInlineCompletionItem(
+      { version: 10, lineAt: () => ({ text: before }) },
+      { line: 0, character: before.length },
+      before, { insertText: offered, subtitleSourceKey: "test-srt", appendOnly: true },
+    );
+    assert.equal(item.command.arguments[0].insertText, expected, offered);
+  }
 });
 
 test("native Tab receives one separator and no transcribed comma at the boundary", () => {

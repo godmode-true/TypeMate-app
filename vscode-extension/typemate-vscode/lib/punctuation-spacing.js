@@ -10,6 +10,34 @@ const SENTENCE_SPACE_ABBREVIATIONS = new Set(
 );
 const CYRILLIC_DOMAIN_ENDINGS = new Set(["рф", "рус", "москва", "онлайн", "сайт", "орг", "ком", "укр", "бел"]);
 
+const PURPOSE_GOVERNOR = /(?:^|[^а-яё])(?:(?:хоч(?:у|ешь|ет|ется)|хот(?:им|ите|ят|ел[аи]?)|надо|нужно|необходимо|важно|попросил[аи]?|просил[аи]?|прошу|попросите|попроси|сделай(?:те)?\s+так)$|(?:сделал[аи]?|сделай(?:те)?|изменил[аи]?|поменял[аи]?|добавил[аи]?|добавь(?:те)?|подготовил[аи]?|показал[аи]?|приш[её]л|пришл[аи]|позвонил[аи]?|позвали|переехал[аи]?)(?:\s+(?!(?:чтобы|что|как|и|а|но|или|лишь|только)(?![а-яё]))[а-яё-]+){0,5}$)/iu;
+const PURPOSE_COMPOUND_END = /(?:^|[^а-яё])(?:не\s+то|(?:вместо|для|ради|без)\s+того|с\s+тем|лишь|только|исключительно|ровно|просто|нет|не|затем)$/iu;
+const PURPOSE_INFINITIVE = /^(?:(?:не|его|е[её]|их|это|сразу|лучше|потом)\s+){0,3}[а-яё]{2,}(?:ть|ти|чь)(?:ся|сь)?(?![а-яё])/iu;
+const PURPOSE_PREDICATE = /(?:^|[^а-яё])(?:был[аои]?|буд(?:ет|ут|ем|ете)|стал[аио]?|мог(?:ли|ла|ло)?|смог(?:ли|ла|ло)?|можно|удобно|понятно|поня(?:л[аи]?|ть)|увидел[аи]?|услышал[аи]?|получил[аи]?|ответил[аи]?|объяснил[аи]?|приш[её]л|пришл[аи]|выбрал[аи]?|согласил(?:ся|ась|ись)|сделал[аи]?|попробовал[аи]?|проверил[аи]?|зна(?:л[аи]?|ю|ют))(?![а-яё])/iu;
+
+function isClearPurposeClause(before, after) {
+  const main = before.split(/[.!?…;:\r\n]/u).at(-1).trim();
+  const clause = after.split(/[.!?…;:\r\n]/u, 1)[0].trim();
+  return /^[а-яё]/iu.test(clause) &&
+    !/[«»"“”„]/u.test(main + clause) &&
+    !PURPOSE_COMPOUND_END.test(main) &&
+    PURPOSE_GOVERNOR.test(main) &&
+    (PURPOSE_INFINITIVE.test(clause) || PURPOSE_PREDICATE.test(clause));
+}
+
+function findPurposeCommaIssues(text) {
+  const issues = [];
+  for (const match of text.matchAll(/([ \t\u00a0\u202f]+)чтобы(?=[ \t\u00a0\u202f])/giu)) {
+    if (isClearPurposeClause(text.slice(0, match.index), text.slice(match.index + match[0].length))) {
+      issues.push({
+        start: match.index, end: match.index + match[1].length, replacement: ", ",
+        title: "Пропущена запятая перед «чтобы»", label: "Поставить запятую перед «чтобы»",
+      });
+    }
+  }
+  return issues;
+}
+
 function hasPlainTextBeforePunctuation(text) {
   return /[а-яё][»”")\]]*$/iu.test(text) && !hasTechnicalPunctuationContext(text);
 }
@@ -30,7 +58,7 @@ function isMissingPunctuationSpace(line, index, mark) {
 }
 
 function findProseSpacingIssues(line) {
-  const issues = [];
+  const issues = findPurposeCommaIssues(line);
   for (const match of line.matchAll(/\.{3}|[!?]+(?:\.\.)?|[.,;…]/gu)) {
     const [mark] = match;
     if (isMissingPunctuationSpace(line, match.index, mark)) {
@@ -157,6 +185,9 @@ function normalizeSubtitleSuggestionSpacing(value, before, after) {
     const left = index === 0 ? before.slice(-1) : source[index - 1];
     const right = source[index + 1] || "";
     if (/\d/u.test(left) && /\d/u.test(right)) return ",";
+    const purposeClause = /^[ \t\u00a0\u202f]*чтобы[ \t\u00a0\u202f]+/iu.exec(source.slice(index + 1));
+    if (index > 0 && /[а-яё]$/iu.test(source.slice(0, index)) && purposeClause &&
+        isClearPurposeClause(before + source.slice(0, index), source.slice(index + 1 + purposeClause[0].length))) return /^\s/u.test(purposeClause[0]) ? "," : ", ";
     return /\S/u.test(left) && /\S/u.test(right) ? " " : "";
   }).replace(/ {2,}/gu, " ");
   const leading = !before || /[ \t\u00a0\u202f]$/u.test(before) ? text.replace(/^[ \t]+/u, "") : text;
@@ -194,6 +225,7 @@ module.exports = {
   hasTechnicalPunctuationContext,
   findMisplacedTerminalSeparator,
   findProseSpacingIssues,
+  isClearPurposeClause,
   normalizeSubtitleSuggestionSpacing,
   createTypedPunctuationPlan,
 };

@@ -896,6 +896,63 @@ test("Ctrl+Backspace dispatches to the configured speaker draft handler", async 
   assert.equal(await registration.handler(), applied);
 });
 
+test("Ctrl+Backspace clears a reopened speaker label and keeps the line", async () => {
+  const vscode = createMockVscode();
+  vscode.Position.prototype.isEqual = function (other) {
+    return this.line === other.line && this.character === other.character;
+  };
+  const lines = ["Алексей: Предыдущая реплика.", "Ибрагим: \u00a0 ", "Марина: Следующая реплика."];
+  const caret = new vscode.Position(1, "Ибрагим:".length);
+  const calls = [];
+  let undoOptions;
+  const editor = {
+    document: { languageId: "plaintext", uri: { scheme: "file" }, lineAt: (line) => ({ text: lines[line] }) },
+    selection: { active: caret, isEmpty: true },
+    get selections() { return [this.selection]; },
+    async edit(callback, options) {
+      undoOptions = options;
+      callback({ delete({ start, end }) {
+        assert.equal(start.line, end.line);
+        lines[start.line] = lines[start.line].slice(0, start.character) + lines[end.line].slice(end.character);
+      } });
+      return true;
+    },
+    revealRange() {},
+  };
+  vscode.window.activeTextEditor = editor;
+  vscode.commands.executeCommand = (...args) => calls.push(args);
+  const disposable = () => ({ dispose() {} });
+  vscode.workspace.onDidChangeTextDocument = disposable;
+  vscode.window.onDidChangeTextEditorSelection = disposable;
+  vscode.window.onDidChangeActiveTextEditor = disposable;
+
+  const originalLoad = Module._load;
+  let handlers;
+  try {
+    Module._load = (name, ...args) => name === "vscode" ? vscode : originalLoad.call(Module, name, ...args);
+    const modulePath = path.join(libDir, "speaker-paragraph-handlers.js");
+    delete require.cache[require.resolve(modulePath)];
+    handlers = require(modulePath);
+  } finally {
+    Module._load = originalLoad;
+  }
+  handlers.configureSpeakerParagraphHandlers({ readParticipantNames: () => ["Ибрагим"] });
+  handlers.registerSpeakerDraftBackspace({ subscriptions: [] });
+  assert.deepEqual(calls, [["setContext", "typemate.speakerDraftBackspace", true]]);
+  await handlers.handleSpeakerDraftBackspace();
+  assert.deepEqual(lines, ["Алексей: Предыдущая реплика.", "", "Марина: Следующая реплика."]);
+  assert.deepEqual(editor.selection.active, new vscode.Position(1, 0));
+  assert.deepEqual(undoOptions, { undoStopBefore: true, undoStopAfter: true });
+
+  for (const otherLine of ["Примечание: ", "Ибрагим: Реплика уже записана.", "Алексей: Первое."]) {
+    lines[1] = otherLine;
+    editor.selection = { isEmpty: true, active: new vscode.Position(1, otherLine.length) };
+    await handlers.handleSpeakerDraftBackspace();
+    assert.deepEqual(calls.at(-1), ["deleteWordLeft"]);
+    assert.equal(lines[1], otherLine);
+  }
+});
+
 test("editor event handlers stay in dedicated module", () => {
   const moduleSource = readSource("lib/editor-event-handlers.js");
   assert.match(moduleSource, /const vscode = require\("vscode"\)/u);

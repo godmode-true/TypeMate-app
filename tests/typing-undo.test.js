@@ -22,6 +22,8 @@ let subtitleCorrections;
 let provider;
 let createParticipantNameCompletion;
 let russianSpellingWordStatus;
+let russianSpellingRevision;
+let collectRussianSpellingProblems;
 let loadRussianSpellingDictionary;
 try {
   Module._load = (request, ...args) => request === "vscode" ? vscode : load.call(Module, request, ...args);
@@ -33,7 +35,7 @@ try {
   spelling = require(lib + "spelling-replacements");
   subtitleCorrections = require(lib + "subtitle-correction-suggestions");
   provider = require(lib + "inline-completion-provider");
-  ({ russianSpellingWordStatus } = require(lib + "russian-spelling-problems"));
+  ({ russianSpellingWordStatus, russianSpellingRevision, collectRussianSpellingProblems } = require(lib + "russian-spelling-problems"));
   ({ loadRussianSpellingDictionary } = require(lib + "russian-spelling-dictionary"));
   ({ createParticipantNameCompletion } = require(lib + "participant-name-completion"));
   const { configureSubtitleAutocomplete } = require(lib + "subtitle-autocomplete");
@@ -295,6 +297,23 @@ test("typing applies the only spelling fix and Undo keeps the original word avai
     await doc.edit(word.length, word.length, " ");
     assert.equal(doc.text(), word + " ");
   }
+});
+
+test("final capitals in common Russian words are found and fixed without changing the first letter", async (t) => {
+  const doc = openTranscript(t, "Модератор: ПочемУ? КамАЗ, ПРИВЕТ, https://example.org/ПочемУ.");
+  russianSpellingWordStatus("");
+  await loadRussianSpellingDictionary();
+  const document = vscode.window.activeTextEditor.document;
+  const problems = collectRussianSpellingProblems(document, russianSpellingRevision(document, vscode.workspace.getConfiguration("typemate")), []);
+  const capitalization = problems.filter((problem) => problem.title === "Лишняя заглавная буква");
+  assert.deepEqual(capitalization.map(({ fragment, replacement }) => [fragment, replacement]), [["ПочемУ", "Почему"]]);
+
+  const line = "Модератор: ПочемУ";
+  await doc.edit(0, doc.text().length, line);
+  await doc.edit(line.length, line.length, "?");
+  assert.equal(doc.text(), "Модератор: Почему?");
+  await doc.undo();
+  assert.equal(doc.text(), "Модератор: ПочемУ?");
 });
 
 test("two typed spaces add one comma after numbers, 18+ and closed phrases with a subtitle suggestion", async (t) => {

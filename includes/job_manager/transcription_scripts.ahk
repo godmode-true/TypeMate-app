@@ -563,87 +563,77 @@ function Prepare-EnhancedAudio() {
         Write-Log ($plan.summary)
         return ''
     }
-
-    Write-ProgressState 0 'Подготавливаю запись для обработки.' 'enhance_extract'
-    Write-Log ('Audio enhance plan: ' + $plan.summary)
-    Remove-Item -LiteralPath $enhancedAudioPath -Force -ErrorAction SilentlyContinue
-
-    $workingSource = $media
-    $sourceWav = Join-Path $chunkDir 'enhance-source-48k.wav'
-    $dfOutputDir = Join-Path $chunkDir 'deepfilter-out'
-    Remove-Item -LiteralPath $sourceWav -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $dfOutputDir) {
-        Remove-Item -LiteralPath $dfOutputDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-
-    $extractOut = Join-Path $chunkDir 'enhance.extract.out'
-    $extractErr = Join-Path $chunkDir 'enhance.extract.err'
-    $extractArgs = @(
-        '-hide_banner', '-y',
-        '-i', $media,
-        '-vn', '-map', '0:a:0',
-        '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le',
-        $sourceWav)
-    $extractExit = Invoke-ToolWithSmoothProgress $ffmpeg $extractArgs $extractOut $extractErr 'enhance_extract' 'Подготавливаю запись для обработки.' 0 100 (Get-SmoothProgressEstimate $durationSeconds 0.35 12 120) $sourceWav
-    Append-FileToLog 'enhance extract ffmpeg stderr' $extractErr
-    if ($extractExit -eq 0 -and (Test-Path -LiteralPath $sourceWav)) {
-        $workingSource = $sourceWav
-        Write-ProgressState 100 'Запись подготовлена.' 'enhance_extract'
-    } else {
-        Write-Log ('Could not extract analysis WAV; continuing from original media. exit=' + $extractExit)
-        Remove-Item -LiteralPath $sourceWav -Force -ErrorAction SilentlyContinue
-    }
-
-    if ($plan.useDeepFilter -and -not [string]::IsNullOrWhiteSpace($deepFilterPath) -and (Test-Path -LiteralPath $deepFilterPath) -and (Test-Path -LiteralPath $workingSource)) {
-        Write-ProgressState 0 'Очистка звука нейросетью.' 'enhance_deepfilter'
-        New-Item -ItemType Directory -Force -Path $dfOutputDir | Out-Null
-        $dfOut = Join-Path $chunkDir 'deepfilter.out'
-        $dfErr = Join-Path $chunkDir 'deepfilter.err'
-        $dfArgs = @(
-            '-a', (Format-Invariant $plan.attenLimDb),
-            '-o', $dfOutputDir,
-            $workingSource)
-        Write-Log ('DeepFilterNet attenLimDb=' + (Format-Invariant $plan.attenLimDb))
-        $dfResultPath = Join-Path $dfOutputDir ([IO.Path]::GetFileName($workingSource))
-        $dfExit = Invoke-ToolWithSmoothProgress $deepFilterPath $dfArgs $dfOut $dfErr 'enhance_deepfilter' 'Очистка звука нейросетью.' 0 100 (Get-SmoothProgressEstimate $durationSeconds 0.45 45 600) ''
-        Append-FileToLog 'deep-filter stderr' $dfErr
-        $dfResult = $dfResultPath
-        if ($dfExit -eq 0 -and (Test-Path -LiteralPath $dfResult) -and (Get-Item -LiteralPath $dfResult).Length -gt 1000) {
-            $workingSource = $dfResult
-            Write-ProgressState 100 'Очистка звука нейросетью завершена.' 'enhance_deepfilter'
-            Write-Log ('DeepFilterNet output ready: ' + $dfResult)
-        } else {
-            Write-Log ('DeepFilterNet failed; continuing with FFmpeg only. exit=' + $dfExit)
-        }
-    }
-
-    Write-ProgressState 0 'Программная очистка звука.' 'enhance_normalize'
-    $enhanceOut = Join-Path $chunkDir 'enhance.ffmpeg.out'
-    $enhanceErr = Join-Path $chunkDir 'enhance.ffmpeg.err'
-    $enhanceProgress = Join-Path $chunkDir 'enhance.progress.txt'
-    $enhanceArgs = @(
-        '-hide_banner', '-y',
-        '-progress', $enhanceProgress, '-nostats',
-        '-i', $workingSource,
-        '-vn', '-map', '0:a:0')
-    if (-not [string]::IsNullOrWhiteSpace($plan.ffmpegFilter)) {
-        $enhanceArgs += @('-filter:a', $plan.ffmpegFilter)
-    }
-    $enhanceArgs += @(
-        '-c:a', 'aac', '-b:a', '160k',
-        '-movflags', '+faststart',
-        $enhancedAudioPath)
-    $exit = Invoke-ToolWithFfmpegProgress $ffmpeg $enhanceArgs $enhanceOut $enhanceErr $enhanceProgress $durationSeconds 'enhance_normalize' 'Программная очистка звука.' 0 100
-    Append-FileToLog 'enhance ffmpeg stderr' $enhanceErr
-    if ($exit -ne 0 -or -not (Test-OutputReady $enhancedAudioPath)) {
-        Write-Log ('Enhanced audio failed; using original media. exit=' + $exit)
-        Remove-Item -LiteralPath $enhancedAudioPath -Force -ErrorAction SilentlyContinue
+    if (-not $plan.useDeepFilter -or -not $deepFilterPath -or -not (Test-Path -LiteralPath $deepFilterPath -PathType Leaf)) {
+        Write-Log 'DeepFilterNet unavailable; using the original audio for recognition.'
         return ''
     }
 
-    Write-ProgressState 100 'Звук улучшен.' 'enhance_normalize'
-    Write-Log ('Enhanced audio ready: ' + $enhancedAudioPath)
-    return $enhancedAudioPath
+    Write-ProgressState 0 'Готовлю дорожку для шумоподавления.' 'enhance_extract'
+    Write-Log ('Audio enhance plan: ' + $plan.summary)
+    $sourceWav = Join-Path $chunkDir 'enhance-source-48k.wav'
+    $dfOutputDir = Join-Path $chunkDir 'deepfilter-out'
+    $filteredWav = Join-Path $dfOutputDir ([IO.Path]::GetFileName($sourceWav))
+    $pendingAudioPath = Join-Path $chunkDir 'enhance-pending.m4a'
+    Remove-Item -LiteralPath $sourceWav, $filteredWav, $pendingAudioPath -Force -ErrorAction SilentlyContinue
+
+    try {
+        $extractOut = Join-Path $chunkDir 'enhance.extract.out'
+        $extractErr = Join-Path $chunkDir 'enhance.extract.err'
+        $extractArgs = @(
+            '-hide_banner', '-y',
+            '-i', $media,
+            '-vn', '-map', '0:a:0',
+            # DeepFilterNet 0.5.6 trims 1440 samples at 48 kHz when -D is enabled.
+            '-af', 'aresample=48000:first_pts=0,apad=pad_len=1440', '-ar', '48000', '-c:a', 'pcm_s16le',
+            $sourceWav)
+        $extractExit = Invoke-ToolWithSmoothProgress $ffmpeg $extractArgs $extractOut $extractErr 'enhance_extract' 'Готовлю дорожку для шумоподавления.' 0 100 (Get-SmoothProgressEstimate $durationSeconds 0.35 12 120) $sourceWav
+        Append-FileToLog 'enhance extract ffmpeg stderr' $extractErr
+        if ($extractExit -ne 0 -or -not (Test-OutputReady $sourceWav)) {
+            Write-Log ('Could not extract audio for DeepFilterNet; using the original audio. exit=' + $extractExit)
+            return ''
+        }
+        Write-ProgressState 100 'Дорожка подготовлена.' 'enhance_extract'
+
+        New-Item -ItemType Directory -Force -Path $dfOutputDir | Out-Null
+        $dfOut = Join-Path $chunkDir 'deepfilter.out'
+        $dfErr = Join-Path $chunkDir 'deepfilter.err'
+        $attenuation = Format-Invariant $plan.attenLimDb
+        $dfArgs = @('-D', '-a', $attenuation, '-o', $dfOutputDir, $sourceWav)
+        Write-Log ('DeepFilterNet attenLimDb=' + $attenuation)
+        $dfExit = Invoke-ToolWithSmoothProgress $deepFilterPath $dfArgs $dfOut $dfErr 'enhance_deepfilter' 'Приглушаю фоновый шум.' 0 100 (Get-SmoothProgressEstimate $durationSeconds 0.45 45 600) ''
+        Append-FileToLog 'deep-filter stderr' $dfErr
+        if ($dfExit -ne 0 -or -not (Test-OutputReady $filteredWav)) {
+            Write-Log ('DeepFilterNet failed; using the original audio for recognition. exit=' + $dfExit)
+            return ''
+        }
+        Write-ProgressState 100 'Шумоподавление завершено.' 'enhance_deepfilter'
+
+        $enhanceOut = Join-Path $chunkDir 'enhance.ffmpeg.out'
+        $enhanceErr = Join-Path $chunkDir 'enhance.ffmpeg.err'
+        $enhanceProgress = Join-Path $chunkDir 'enhance.progress.txt'
+        $enhanceArgs = @(
+            '-hide_banner', '-y',
+            '-progress', $enhanceProgress, '-nostats',
+            '-i', $filteredWav,
+            '-vn', '-map', '0:a:0')
+        if (-not [string]::IsNullOrWhiteSpace($plan.ffmpegFilter)) {
+            $enhanceArgs += @('-filter:a', $plan.ffmpegFilter)
+        }
+        $enhanceArgs += @('-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', $pendingAudioPath)
+        $exit = Invoke-ToolWithFfmpegProgress $ffmpeg $enhanceArgs $enhanceOut $enhanceErr $enhanceProgress $durationSeconds 'enhance_normalize' 'Сохраняю дорожку для расшифровки.' 0 100
+        Append-FileToLog 'enhance ffmpeg stderr' $enhanceErr
+        if ($exit -ne 0 -or -not (Test-OutputReady $pendingAudioPath)) {
+            Write-Log ('Enhanced audio failed; using original media. exit=' + $exit)
+            return ''
+        }
+
+        Move-Item -LiteralPath $pendingAudioPath -Destination $enhancedAudioPath -Force
+        Write-ProgressState 100 'Дорожка для расшифровки готова.' 'enhance_normalize'
+        Write-Log ('Enhanced audio ready: ' + $enhancedAudioPath)
+        return $enhancedAudioPath
+    } finally {
+        Remove-Item -LiteralPath $sourceWav, $filteredWav, $pendingAudioPath -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Read-EnhancePlan {
@@ -651,7 +641,7 @@ function Read-EnhancePlan {
         enabled = $false
         useDeepFilter = $false
         attenLimDb = 12
-        ffmpegFilter = 'highpass=f=60'
+        ffmpegFilter = ''
         summary = 'Оставляю оригинал — обработка не нужна для распознавания речи.'
     }
     if ([string]::IsNullOrWhiteSpace($enhancePlanPath) -or -not (Test-Path -LiteralPath $enhancePlanPath)) {

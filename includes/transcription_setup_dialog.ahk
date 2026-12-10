@@ -812,7 +812,7 @@ class TranscriptionSetupDialog {
                 <label class='enhance-audio-row' for='enhanceAudioToggle'>
                     <span class='enhance-audio-copy'>
                         <span class='enhance-audio-title' id='enhanceAudioLabel'>Убрать фоновый шум</span>
-                        <span class='enhance-audio-hint' id='enhanceAudioHint'>Подходит для шумных записей. Оригинал останется прежним.</span>
+                        <span class='enhance-audio-hint' id='enhanceAudioHint'>Подходит для записей с заметным фоном. Обработанный звук сохраняется отдельной дорожкой.</span>
                     </span>
                     <span class='feature-switch'>
                         <input class='feature-toggle' id='enhanceAudioToggle' type='checkbox' aria-labelledby='enhanceAudioLabel' aria-describedby='enhanceAudioHint'__ENHANCE_AUDIO_CHECKED__>

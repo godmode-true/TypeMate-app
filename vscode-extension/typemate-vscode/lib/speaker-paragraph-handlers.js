@@ -16,9 +16,14 @@ function configureSpeakerParagraphHandlers(config = {}) {
 }
 
 function activeDraftPlan(editor = vscode.window.activeTextEditor) {
-  if (!draft || !editor || editor.document !== draft.document || editor.selections.length !== 1 ||
-      !editor.selection.isEmpty || editor.selection.active.line !== draft.line) return null;
-  return createSpeakerDraftBackspacePlan(editor.document, editor.selection.active, handlersConfig.readParticipantNames());
+  if (!editor || editor.selections.length !== 1 || !editor.selection.isEmpty) return null;
+  const { document } = editor;
+  if (document.languageId !== "plaintext" || !["file", "untitled"].includes(document.uri.scheme)) return null;
+
+  const caret = editor.selection.active;
+  const allowRepeatedSpeaker = draft?.document === document && draft.line === caret.line;
+  if (!allowRepeatedSpeaker && !/:\s*$/u.test(document.lineAt(caret.line).text)) return null;
+  return createSpeakerDraftBackspacePlan(document, caret, handlersConfig.readParticipantNames(), { allowRepeatedSpeaker });
 }
 
 function updateDraftContext() {

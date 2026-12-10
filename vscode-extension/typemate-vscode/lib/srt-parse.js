@@ -1,4 +1,5 @@
 const { normalizeCompletionText, normalizeWord } = require("./text-normalize");
+const { isClearPurposeClause } = require("./punctuation-spacing");
 
 const SUBTITLE_GAP_PLACEHOLDER_TEXT = "[TypeMate: нет распознанной речи]";
 const SUBTITLE_END_INDEX = Symbol("typemate.subtitleEndIndex");
@@ -197,9 +198,12 @@ function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
         continue;
       }
       if (purposeConnector) {
-        const left = cue.words.slice(Math.max(0, offset - 2), offset + 1).map((token) => token.norm).join(" ");
-        if (!following.before && following.norm !== "то" && PURPOSE_AFTER_ACTION.test(left) &&
-            !UNSPLIT_PURPOSE_CONJUNCTION.test(left)) {
+        const before = cue.words.slice(Math.max(0, offset - 8), offset + 1);
+        const after = right.slice(first + 1, first + 9);
+        const left = before.map((token) => token.norm).join(" ");
+        const render = (tokens) => tokens.map((token) => (token.before || "") + token.text + (token.after || "")).join("");
+        if (!following.before && following.norm !== "то" && !UNSPLIT_PURPOSE_CONJUNCTION.test(left) &&
+            (PURPOSE_AFTER_ACTION.test(left) || isClearPurposeClause(render(before), render(after)))) {
           word.after = ", ";
         }
       } else if (questionConnector && following.norm === "ли" && !connector.after.trim() &&

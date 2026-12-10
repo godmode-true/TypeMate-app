@@ -130,17 +130,18 @@ function createDeleteSpeakerParagraphPlan(document, activeLine, names) {
   };
 }
 
-function createSpeakerDraftBackspacePlan(document, caret, names) {
+function createSpeakerDraftBackspacePlan(document, caret, names, { allowRepeatedSpeaker = true } = {}) {
   const text = document.lineAt(caret.line).text;
   const label = parseSpeakerLabelCandidateInLine(text);
-  if (!label || caret.character !== text.length || !speakerLabelKeySet(names).has(normalizeWord(label.labelName))) {
+  if (!label || caret.character <= label.colon || !speakerLabelKeySet(names).has(normalizeWord(label.labelName))) {
     return null;
   }
   if (isBlankLine(text.slice(label.colon + 1))) {
     const start = { line: caret.line, character: 0 };
-    return { start, end: caret, cursor: start };
+    const end = { line: caret.line, character: text.length };
+    return { start, end, cursor: start };
   }
-  if (caret.line === 0) return null;
+  if (!allowRepeatedSpeaker || caret.character !== text.length || caret.line === 0) return null;
 
   const previousEnd = caret.line - 1;
   for (let line = previousEnd; line >= 0; line -= 1) {

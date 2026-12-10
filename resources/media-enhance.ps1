@@ -163,7 +163,7 @@ function Join-ToolArguments([string[]]$Arguments) {
 }
 function Read-Plan {
     if (-not (Test-Path -LiteralPath $PlanPath)) {
-        return [pscustomobject]@{ enabled = $true; useDeepFilter = $false; attenLimDb = 0; ffmpegFilter = 'highpass=f=60,loudnorm=I=-18:TP=-1.5:LRA=14'; summary = 'Basic audio cleanup.' }
+        return [pscustomobject]@{ enabled = $true; useDeepFilter = $false; attenLimDb = 0; ffmpegFilter = ''; summary = 'Подготавливаю аудио для экспорта.' }
     }
     return Get-Content -LiteralPath $PlanPath -Raw -Encoding UTF8 | ConvertFrom-Json
 }
@@ -182,40 +182,31 @@ $dfOutputDir = Join-Path $WorkDir 'deepfilter-out'
 $cleanAudioPath = Join-Path $WorkDir 'enhanced-audio.m4a'
 Remove-Item -LiteralPath $sourceWav, $cleanAudioPath -Force -ErrorAction SilentlyContinue
 if (Test-Path -LiteralPath $dfOutputDir) { Remove-Item -LiteralPath $dfOutputDir -Recurse -Force -ErrorAction SilentlyContinue }
-Write-MediaProgress 0 'Готовлю аудио для анализа.'
-$extractOut = Join-Path $WorkDir 'enhance.extract.out'
-$extractErr = Join-Path $WorkDir 'enhance.extract.err'
-$extractArgs = @('-hide_banner', '-y', '-i', $SourceMedia, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', $sourceWav)
-$extractEstimate = if ($Duration -gt 0) { [Math]::Max(12, [Math]::Min(120, $Duration * 0.2)) } else { 30 }
-$extractExit = Invoke-ToolWithTimedProgress $Ffmpeg $extractArgs $extractOut $extractErr 0 12 'Готовлю аудио для анализа' $extractEstimate
-if ($extractExit -eq 0 -and (Test-Path -LiteralPath $sourceWav)) {
-    $workingSource = $sourceWav
-    Write-MediaProgress 12 'Аудио подготовлено.'
-} else {
-    Remove-Item -LiteralPath $sourceWav -Force -ErrorAction SilentlyContinue
-    $extractError = 'Не удалось подготовить аудио для очистки.'
-    if (Test-Path -LiteralPath $extractErr) {
-        $extractError = ((Get-Content -LiteralPath $extractErr -Raw -Encoding UTF8) -split "`r?`n" | Where-Object { $_ -match '\S' } | Select-Object -Last 1)
+if ($plan.useDeepFilter -and $DeepFilter -and (Test-Path -LiteralPath $DeepFilter -PathType Leaf)) {
+    Write-MediaProgress 0 'Готовлю дорожку для шумоподавления.'
+    $extractOut = Join-Path $WorkDir 'enhance.extract.out'
+    $extractErr = Join-Path $WorkDir 'enhance.extract.err'
+    # DeepFilterNet 0.5.6 removes 1440 samples at 48 kHz when -D compensates its lookahead.
+    $extractArgs = @('-hide_banner', '-y', '-i', $SourceMedia, '-vn', '-map', '0:a:0',
+        '-af', 'aresample=48000:first_pts=0,apad=pad_len=1440', '-ar', '48000', '-c:a', 'pcm_s16le', $sourceWav)
+    $extractEstimate = if ($Duration -gt 0) { [Math]::Max(12, [Math]::Min(120, $Duration * 0.2)) } else { 30 }
+    $extractExit = Invoke-ToolWithTimedProgress $Ffmpeg $extractArgs $extractOut $extractErr 0 12 'Готовлю дорожку для шумоподавления' $extractEstimate
+    if ($extractExit -eq 0 -and (Test-OutputReady $sourceWav)) {
+        New-Item -ItemType Directory -Force -Path $dfOutputDir | Out-Null
+        $dfOut = Join-Path $WorkDir 'deepfilter.out'
+        $dfErr = Join-Path $WorkDir 'deepfilter.err'
+        $dfArgs = @('-D', '-a', [string]$plan.attenLimDb, '-o', $dfOutputDir, $sourceWav)
+        $dfEstimate = if ($Duration -gt 0) { [Math]::Max(45, [Math]::Min(600, $Duration * 0.45)) } else { 120 }
+        $dfExit = Invoke-ToolWithTimedProgress $DeepFilter $dfArgs $dfOut $dfErr 12 62 'Приглушаю фоновый шум' $dfEstimate
+        $dfResult = Join-Path $dfOutputDir ([IO.Path]::GetFileName($sourceWav))
+        if ($dfExit -eq 0 -and (Test-OutputReady $dfResult)) {
+            $workingSource = $dfResult
+            Write-MediaProgress 62 'Шумоподавление завершено.'
+        }
     }
-    Write-MediaProgress 100 $extractError
-    exit 1
 }
-if ($plan.useDeepFilter -and -not [string]::IsNullOrWhiteSpace($DeepFilter) -and (Test-Path -LiteralPath $DeepFilter) -and (Test-Path -LiteralPath $workingSource)) {
-    New-Item -ItemType Directory -Force -Path $dfOutputDir | Out-Null
-    $dfOut = Join-Path $WorkDir 'deepfilter.out'
-    $dfErr = Join-Path $WorkDir 'deepfilter.err'
-    $dfArgs = @('-a', [string]$plan.attenLimDb, '-o', $dfOutputDir, $workingSource)
-    $dfEstimate = if ($Duration -gt 0) { [Math]::Max(45, [Math]::Min(600, $Duration * 0.45)) } else { 120 }
-    $dfExit = Invoke-ToolWithTimedProgress $DeepFilter $dfArgs $dfOut $dfErr 12 62 'Нейро-очистка речи DeepFilterNet' $dfEstimate
-    $dfResult = Join-Path $dfOutputDir ([IO.Path]::GetFileName($workingSource))
-    if ($dfExit -eq 0 -and (Test-Path -LiteralPath $dfResult) -and (Get-Item -LiteralPath $dfResult).Length -gt 1000) {
-        $workingSource = $dfResult
-        Write-MediaProgress 62 'DeepFilterNet завершил очистку.'
-    } else {
-        Write-MediaProgress 62 'DeepFilterNet недоступен, продолжаю через FFmpeg.'
-    }
-} else {
-    Write-MediaProgress 62 'Выравниваю громкость через FFmpeg.'
+if ($workingSource -eq $SourceMedia) {
+    Write-MediaProgress 62 'Использую исходную аудиодорожку для экспорта.'
 }
 $enhanceOut = Join-Path $WorkDir 'enhance.ffmpeg.out'
 $enhanceErr = Join-Path $WorkDir 'enhance.ffmpeg.err'
@@ -224,13 +215,23 @@ $enhanceArgs = @(
     '-hide_banner', '-y',
     '-progress', $enhanceProgress, '-nostats',
     '-i', $workingSource,
-    '-vn', '-map', '0:a:0',
-    '-filter:a', [string]$plan.ffmpegFilter,
+    '-vn', '-map', '0:a:0')
+$filters = @()
+if ($workingSource -eq $SourceMedia -and $Mode -eq 'cleanVideo') {
+    $filters += 'aresample=first_pts=0'
+}
+if (-not [string]::IsNullOrWhiteSpace([string]$plan.ffmpegFilter)) {
+    $filters += [string]$plan.ffmpegFilter
+}
+if ($filters.Count -gt 0) {
+    $enhanceArgs += @('-filter:a', ($filters -join ','))
+}
+$enhanceArgs += @(
     '-c:a', 'aac', '-b:a', '160k',
     '-movflags', '+faststart',
     $cleanAudioPath)
 $encodeDuration = if ($Duration -gt 0) { $Duration } else { 600 }
-$enhanceExit = Invoke-ToolWithFfmpegProgress $Ffmpeg $enhanceArgs $enhanceOut $enhanceErr $enhanceProgress $encodeDuration 62 88 'Выравниваю громкость'
+$enhanceExit = Invoke-ToolWithFfmpegProgress $Ffmpeg $enhanceArgs $enhanceOut $enhanceErr $enhanceProgress $encodeDuration 62 88 'Сохраняю аудиодорожку'
 if ($enhanceExit -ne 0 -or -not (Test-OutputReady $cleanAudioPath)) {
     $enhanceError = 'Не удалось очистить звук.'
     if (Test-Path -LiteralPath $enhanceErr) {
@@ -239,10 +240,10 @@ if ($enhanceExit -ne 0 -or -not (Test-OutputReady $cleanAudioPath)) {
     Write-MediaProgress 100 $enhanceError
     exit 1
 }
-Write-MediaProgress 88 'Очищенная дорожка готова.'
+Write-MediaProgress 88 'Аудиодорожка готова.'
 if ($Mode -eq 'cleanAudio') {
     Move-Item -LiteralPath $cleanAudioPath -Destination $TargetPath -Force
-    Write-MediaProgress 100 'Очищенное аудио готово.' 'complete'
+    Write-MediaProgress 100 'Аудио сохранено.' 'complete'
     exit 0
 }
 if ($Mode -eq 'cleanAudioMp4') {
@@ -255,14 +256,14 @@ if ($Mode -eq 'cleanAudioMp4') {
         '-i', $cleanAudioPath,
         '-shortest', '-map', '0:v:0', '-map', '1:a:0',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart',
+        '-c:a', 'copy', '-movflags', '+faststart',
         $TargetPath)
     $videoExit = Invoke-ToolWithTimedProgress $Ffmpeg $videoArgs $videoOut $videoErr 88 100 'Собираю MP4 с чёрным экраном' ([Math]::Max(20, $encodeDuration * 0.35))
     if ($videoExit -ne 0 -or -not (Test-OutputReady $TargetPath)) {
         Write-MediaProgress 100 'Не удалось собрать MP4.'
         exit 1
     }
-    Write-MediaProgress 100 'MP4 с очищенным звуком готов.' 'complete'
+    Write-MediaProgress 100 'MP4 сохранён.' 'complete'
     exit 0
 }
 if ($Mode -eq 'cleanVideo') {
@@ -275,7 +276,7 @@ if ($Mode -eq 'cleanVideo') {
         '-i', $cleanAudioPath,
         '-map', '0:v:0?', '-map', '1:a:0',
         '-c:v', 'copy',
-        '-c:a', 'aac', '-b:a', '160k',
+        '-c:a', 'copy',
         '-movflags', '+faststart',
         $TargetPath)
     $muxExit = Invoke-ToolWithTimedProgress $Ffmpeg $muxArgs $muxOut $muxErr 88 100 'Подставляю очищенный звук в видео' ([Math]::Max(20, $encodeDuration * 0.25))
@@ -283,7 +284,7 @@ if ($Mode -eq 'cleanVideo') {
         Write-MediaProgress 100 'Не удалось подставить очищенный звук.'
         exit 1
     }
-    Write-MediaProgress 100 'Видео с очищенным звуком готово.' 'complete'
+    Write-MediaProgress 100 'Видео сохранено.' 'complete'
     exit 0
 }
 Write-MediaProgress 100 'Неизвестный режим обработки.'

@@ -34,12 +34,11 @@ class AudioEnhance {
 
     static BuildStandalonePlan(mediaPath, ffmpegPath, workDir) {
         if (mediaPath = "" || !FileExist(mediaPath) || ffmpegPath = "" || !FileExist(ffmpegPath) || workDir = "") {
-            return this.FallbackPlan(this.ProfileListening, "Не удалось проанализировать запись. Использую базовую очистку для прослушивания.")
+            return this.FallbackPlan(this.ProfileListening, "Не удалось проанализировать запись. Использую исходную дорожку для экспорта.")
         }
 
         levels := this.AnalyzeLevels(mediaPath, ffmpegPath, workDir)
-        plan := this.PlanFromLevelsForListening(levels)
-        return this.ApplyDeepFilterAvailability(plan)
+        return this.PlanFromLevelsForListening(levels)
     }
 
     static BuildPlan(job, ffmpegPath, analyzeLevels := true) {
@@ -75,8 +74,8 @@ class AudioEnhance {
             profile: this.ProfileAsr,
             useDeepFilter: true,
             attenLimDb: 12,
-            ffmpegFilter: "highpass=f=60",
-            summary: "Лёгкая нейро-очистка по запросу пользователя.",
+            ffmpegFilter: "",
+            summary: "Мягкое шумоподавление для распознавания речи.",
             meanVolumeDb: 0,
             maxVolumeDb: 0,
             dynamicRangeDb: 0
@@ -95,9 +94,8 @@ class AudioEnhance {
             return plan
 
         plan.useDeepFilter := false
-        plan.summary .= ready.HasOwnProp("downloading") && ready.downloading
-            ? " Модуль нейро-очистки скачивается, применяю базовую обработку."
-            : " Нейро-очистка недоступна, применяю базовую обработку."
+        plan.enabled := false
+        plan.summary := "Шумоподавление недоступно. Для распознавания используется исходная дорожка."
         return plan
     }
 
@@ -116,39 +114,19 @@ class AudioEnhance {
     }
 
     static PlanFromLevelsForListening(levels) {
-        tier := this.NoiseTier(levels)
-        plan := {
+        ; RMS measures loudness, not the amount of background noise.
+        gainDb := Max(0, Min(3, -20 - levels.meanVolumeDb, -2 - levels.maxVolumeDb))
+        return {
             enabled: true,
             profile: this.ProfileListening,
-            useDeepFilter: false,
-            attenLimDb: 0,
-            ffmpegFilter: "highpass=f=60,loudnorm=I=-18:TP=-1.5:LRA=14",
-            summary: "Слегка выравниваю громкость без нейро-очистки.",
+            useDeepFilter: true,
+            attenLimDb: 12,
+            ffmpegFilter: gainDb > 0 ? "volume=" StrReplace(Format("{:.1f}", gainDb), ",", ".") "dB,alimiter=limit=0.89125:level=0:latency=1" : "",
+            summary: "Мягко приглушаю фоновый шум.",
             meanVolumeDb: levels.meanVolumeDb,
             maxVolumeDb: levels.maxVolumeDb,
             dynamicRangeDb: levels.dynamicRangeDb
         }
-
-        switch tier {
-            case "clean":
-            plan.summary := "Запись звучит чисто. Слегка выравниваю громкость без нейро-очистки."
-            case "light":
-            plan.useDeepFilter := true
-            plan.attenLimDb := 12
-            plan.summary := "Слабый фон. Очень мягкая нейро-очистка для прослушивания."
-            case "moderate":
-            plan.useDeepFilter := true
-            plan.attenLimDb := 18
-            plan.ffmpegFilter := "highpass=f=60,loudnorm=I=-17:TP=-1.5:LRA=13"
-            plan.summary := "Заметный фон. Мягкая нейро-очистка без изменения тембра голоса."
-            case "heavy":
-            plan.useDeepFilter := true
-            plan.attenLimDb := 24
-            plan.ffmpegFilter := "highpass=f=60,loudnorm=I=-17:TP=-1.5:LRA=12"
-            plan.summary := "Сильный постоянный шум. Лёгкая нейро-очистка для комфортного прослушивания."
-        }
-
-        return plan
     }
 
     static PlanFromLevelsForAsr(levels) {
@@ -174,14 +152,12 @@ class AudioEnhance {
             plan.enabled := true
             plan.useDeepFilter := true
             plan.attenLimDb := 12
-            plan.ffmpegFilter := "highpass=f=60"
-            plan.summary := "Заметный фон. Мягкая нейро-очистка без изменения тембра голоса."
+            plan.summary := "Мягко приглушаю фоновый шум для распознавания речи."
             case "heavy":
             plan.enabled := true
             plan.useDeepFilter := true
             plan.attenLimDb := 18
-            plan.ffmpegFilter := "highpass=f=60"
-            plan.summary := "Сильный постоянный шум. Лёгкая нейро-очистка только для Whisper."
+            plan.summary := "Умеренно приглушаю фоновый шум для распознавания речи."
         }
 
         return plan
@@ -196,9 +172,9 @@ class AudioEnhance {
             profile: profile,
             useDeepFilter: false,
             attenLimDb: 0,
-            ffmpegFilter: isListening ? "highpass=f=60,loudnorm=I=-18:TP=-1.5:LRA=14" : "",
+            ffmpegFilter: "",
             summary: message != "" ? message : (isListening
-                ? "Использую лёгкую обработку для прослушивания."
+                ? "Использую исходную дорожку для экспорта."
                 : "Не удалось оценить запись — оставляю оригинал для Whisper."),
             meanVolumeDb: 0,
             maxVolumeDb: 0,
@@ -219,7 +195,7 @@ class AudioEnhance {
         command := JobManager.QuoteArg(ffmpegPath)
             . " -hide_banner -nostats -t " sampleSeconds
             . " -i " JobManager.QuoteArg(mediaPath)
-            . " -af volumedetect -f null NUL"
+            . " -vn -map 0:a:0 -af volumedetect -f null NUL"
 
         try HiddenProcess.RunWithOutputWait(command, jobDir, jobDir "\audio-analyze.out", stderrPath)
         catch

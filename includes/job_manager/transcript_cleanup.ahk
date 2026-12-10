@@ -4407,7 +4407,10 @@
             return false
 
         connectorKey := StrLower(StrReplace(Trim(connector), "ё", "е"))
-        if ((connectorKey = "что" || connectorKey = "чтобы") && this.IsCompoundConjunctionPrefixBefore(text, connectorStart))
+        if (connectorKey = "чтобы" && RegExMatch(left, "i)(?:^|[^А-ЯЁа-яё])(?:не\h+то|(?:вместо|ради|без)\h+того|нет|не|просто|ровно|затем)$"))
+            return false
+        if ((connectorKey = "что" || connectorKey = "чтобы") && this.IsCompoundConjunctionPrefixBefore(text, connectorStart)
+            && !(connectorKey = "чтобы" && this.HasExplicitPurposeTak(left)))
             return false
 
         if (connectorKey = "что" && RegExMatch(StrLower(StrReplace(right, "ё", "е")), "^(ли|же|бы|за)(?=$|[^а-яе])"))
@@ -4451,17 +4454,24 @@
         intention := "хоч(?:у|ешь|ет|ется)|хот(?:им|ите|ят|ел[аи]?)"
             . "|попросил[аи]?|просил[аи]?|попросить|прошу|попросите|сказал[аи]?|предложил[аи]?"
             . "|позвони(?:л[аи]?|те|ть)?|сдела(?:ть|л[аи]?|йте|й|ем|ете)|приш[её]л|пришл[аи]"
-            . "|нужно|важно|необходимо|достаточно|остался|осталась|остались"
+            . "|надо|нужно|важно|необходимо|достаточно|остался|осталась|остались"
         if RegExMatch(right, "i)^(?:во\s+что\s+бы\s+то\s+ни|то\s+ни)(?=$|[^\p{L}])")
             return false
-        if RegExMatch(left, "i)" boundary "(?:стара(?:юсь|ешься|ется|емся|етесь|ются|лся|лась|лись|ться)|"
-            . "постара(?:юсь|ешься|ется|емся|етесь|ются|лся|лась|лись|ться)|(?:дела(?:ю|ет|ем|ете|ют|л[аи]?)|сдела(?:ю|ет|ем|ете|ют|л[аи]?))\s+(?:так|вс[её]))$")
+        if this.HasExplicitPurposeTak(left) || RegExMatch(left, "i)" boundary "(?:стара(?:юсь|ешься|ется|емся|етесь|ются|лся|лась|лись|ться)|"
+            . "постара(?:юсь|ешься|ется|емся|етесь|ются|лся|лась|лись|ться)|(?:дела(?:ю|ет|ем|ете|ют|л[аи]?)|сдела(?:ю|ет|ем|ете|ют|л[аи]?))\s+вс[её])$")
             return this.PunctuationClauseHasLexicalContent(right)
-        explicitPurpose := "i)" boundary "(?:можно|нужно|надо)\s+(?:сделать|добавить|показать|изменить)(?:\s+[А-ЯЁа-яё-]+){0,5}$"
+        purposeAction := "сделал[аи]?|сделай(?:те)?|изменил[аи]?|поменял[аи]?|добавил[аи]?|добавь(?:те)?"
+            . "|подготовил[аи]?|показал[аи]?|позвонил[аи]?|приш[её]л|пришл[аи]|переехал[аи]?|перепроверил[аи]?"
+        explicitPurpose := "i)" boundary "(?:(?:можно|нужно|надо)\h+(?:сделать|добавить|показать|изменить)|" purposeAction ")"
+            . "(?:\h+(?!(?:чтобы|что|как|и|а|но|или|лишь|только)(?![А-ЯЁа-яё]))[А-ЯЁа-яё-]+){0,5}$"
         if !RegExMatch(left, "i)" boundary "(?:" intention ")$") && !RegExMatch(left, explicitPurpose)
             return false
         return this.PunctuationClauseHasPredicate(right)
-            || RegExMatch(right, "i)^(?:не\s+)?[А-ЯЁа-яё]{2,}(?:ть|ти|чь)(?:ся|сь)?(?=$|[^А-ЯЁа-яё])")
+            || RegExMatch(right, "i)^(?:(?:не|его|е[её]|их|это|сразу|лучше|потом)\h+){0,3}[А-ЯЁа-яё]{2,}(?:ть|ти|чь)(?:ся|сь)?(?=$|[^А-ЯЁа-яё])")
+    }
+
+    static HasExplicitPurposeTak(left) {
+        return RegExMatch(left, "i)(?:^|[^А-ЯЁа-яё])(?:сдела(?:ть|й|йте|л[аи]?|ем)|дела(?:ть|й|йте|л[аи]?|ю|ем))\h+так$")
     }
 
     static HasCommaBlockingWordBeforeConnector(text, connectorStart) {

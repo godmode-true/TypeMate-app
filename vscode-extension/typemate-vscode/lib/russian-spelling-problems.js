@@ -24,6 +24,7 @@ const RUSSIAN_SPELLING_SOURCE = "russianSpelling";
 const LINK_OR_WORD = /(?:[\p{L}][\p{L}\d+.-]*:\/\/|www\.)[^\s<>]+|[\p{L}\p{N}_.+-]+@[\p{L}\p{N}.-]+|[\p{L}\p{M}\p{N}_]+(?:[-‐‑][\p{L}\p{M}\p{N}_]+)*/giu;
 const RUSSIAN_WORD = /^[а-яё]{2,32}(?:-[а-яё]{1,32})*$/iu;
 const RUSSIAN_CASE = /^[А-ЯЁ]?[а-яё]+(?:-[А-ЯЁ]?[а-яё]*)*$/u;
+const RUSSIAN_ACCIDENTAL_FINAL_CAPITAL = /^[А-ЯЁ]?[а-яё]{2,}[А-ЯЁ]$/u;
 const ADJACENT_SWAP_RANK = 0;
 const UNSTRESSED_VOWEL_RANK = 2;
 const SINGLE_EDIT_RANK = 3;
@@ -84,14 +85,23 @@ function createRememberedSpellingPlan(document, line, character, delimiter, rule
   return { start, end, replacement };
 }
 
+function lowercaseAccidentalFinalCapital(word) {
+  return RUSSIAN_ACCIDENTAL_FINAL_CAPITAL.test(word)
+    ? word.slice(0, -1) + word.at(-1).toLowerCase()
+    : "";
+}
+
 function createUniqueRussianSpellingPlan(document, line, character, delimiter) {
   const word = spellingWordAtBoundary(document, line, character, delimiter);
-  if (!word || !RUSSIAN_CASE.test(word.original) || !RUSSIAN_WORD.test(word.original) || word.original.length > 32) {
+  if (!word || !RUSSIAN_WORD.test(word.original) || word.original.length > 32) {
     return null;
   }
+  const capitalization = lowercaseAccidentalFinalCapital(word.original);
+  if (!capitalization && !RUSSIAN_CASE.test(word.original)) return null;
   const status = russianSpellingWordStatus(word.original);
-  if (status === "protected" || status === "loading" ||
-      (status === "known" && !dictionary.suggestWordSplit(word.original)) ||
+  if (status === "protected" || status === "loading") return null;
+  if (capitalization) return status === "known" ? { ...word, replacement: capitalization } : null;
+  if ((status === "known" && !dictionary.suggestWordSplit(word.original)) ||
       (word.original.includes("-") && word.original.split("-").every(isKnownWord))) {
     return null;
   }
@@ -133,10 +143,14 @@ function findLineLanguageIssues(text) {
   for (const match of tokens) {
     const fragment = match[0];
     const word = fragment.replace(/[‐‑]/gu, "-");
-    if (fragment.length > 32 || match.index < labelEnd || !RUSSIAN_WORD.test(word) || !RUSSIAN_CASE.test(word) ||
-        (isKnownWord(word) && !dictionary.suggestWordSplit(word)) || (word.includes("-") && word.split("-").every(isKnownWord))) {
+    if (fragment.length > 32 || match.index < labelEnd || !RUSSIAN_WORD.test(word)) continue;
+    const replacement = lowercaseAccidentalFinalCapital(word);
+    if (replacement && dictionary.hasWord(replacement) && !dictionary.hasPlaceName(replacement)) {
+      words.push({ fragment, offset: match.index, replacement, capitalization: true });
       continue;
     }
+    if (!RUSSIAN_CASE.test(word) || (isKnownWord(word) && !dictionary.suggestWordSplit(word)) ||
+        (word.includes("-") && word.split("-").every(isKnownWord))) continue;
     words.push({ fragment, offset: match.index });
   }
   return words.concat(
@@ -197,16 +211,17 @@ function collectRussianSpellingProblems(document, revision, otherProblems) {
   const result = [];
   const documentId = documentProblemDocumentId(document);
   for (const { line, words } of getLineLanguageIssues(document)) {
-    for (const { fragment, offset, replacement, preposition, caseName, relatedWord, source, details } of words) {
+    for (const { fragment, offset, replacement, preposition, caseName, relatedWord, source, details, capitalization } of words) {
       if (protectedWords.has(normalizeWord(fragment)) || (relatedWord && protectedWords.has(normalizeWord(relatedWord)))) {
         continue;
       }
       const problem = {
         kind: PROBLEM_KIND_TEXT_CORRECTION,
-        correctionCategory: replacement ? CORRECTION_CATEGORY_AGREEMENT : CORRECTION_CATEGORY_SPELLING,
+        correctionCategory: replacement && !capitalization ? CORRECTION_CATEGORY_AGREEMENT : CORRECTION_CATEGORY_SPELLING,
         source: source || (preposition ? RUSSIAN_CASE_GOVERNMENT_SOURCE : RUSSIAN_SPELLING_SOURCE),
-        title: source ? "Согласование слов" : preposition ? "Падеж после предлога" : "Возможная опечатка",
-        details: details || (preposition ? `После «${preposition}» нужен ${caseName} падеж.` : `Проверьте написание «${fragment}».`),
+        title: capitalization ? "Лишняя заглавная буква" : source ? "Согласование слов" : preposition ? "Падеж после предлога" : "Возможная опечатка",
+        details: details || (capitalization ? `Последняя буква должна быть строчной. «${replacement}».` :
+           preposition ? `После «${preposition}» нужен ${caseName} падеж.` : `Проверьте написание «${fragment}».`),
         ...(replacement ? { replacement, rankedFixes: [{ replacement }] } : {}),
         start: { line, character: offset },
         end: { line, character: offset + fragment.length },
