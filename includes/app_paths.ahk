@@ -109,6 +109,11 @@ class AppPaths {
                 : A_ScriptDir "\resources\transcript_autocorrect_defaults.txt"
     }
 
+    static PurposeClauseRulesPath() {
+        return A_IsCompiled ? this.RuntimeFile("purpose-clause-rules.txt")
+            : A_ScriptDir "\vscode-extension\typemate-vscode\dictionaries\purpose-clause-rules.txt"
+    }
+
     static RussianWordFormsPath() {
         return A_IsCompiled
             ? this.RuntimeFile("russian_word_forms.txt")

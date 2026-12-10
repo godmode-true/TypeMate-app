@@ -7,44 +7,28 @@ class VscodeIpc {
 
     static RequestQuickFix(action := "openMenu") {
         action := Trim(action)
-        if (action = "")
-            action := "openMenu"
-
-        id := this.NextRequestId()
-        json := "{"
-        json .= '"version":1,'
-        json .= '"id":"' AppUtil.JsonEscape(id) '",'
-        json .= '"action":"' AppUtil.JsonEscape(action) '",'
-        json .= '"requestedAt":' this.UnixTimeMillis()
-        json .= "}"
-
-        path := this.RequestPath("vscode-quick-fix-request.json", id)
-        return AppUtil.WriteTextAtomic(path, json, "UTF-8")
+        return this.SendJsonRequest("vscode-quick-fix-request.json", "action", action != "" ? action : "openMenu")
     }
 
     static RequestEditorCommand(command) {
         command := Trim(command)
-        if (command = "")
-            return false
+        return command != "" && this.SendJsonRequest("vscode-editor-command-request.json", "command", command)
+    }
 
-        id := this.NextRequestId()
-        json := "{"
-        json .= '"version":1,'
-        json .= '"id":"' AppUtil.JsonEscape(id) '",'
-        json .= '"command":"' AppUtil.JsonEscape(command) '",'
-        json .= '"requestedAt":' this.UnixTimeMillis()
-        json .= "}"
-
-        path := this.RequestPath("vscode-editor-command-request.json", id)
-        return AppUtil.WriteTextAtomic(path, json, "UTF-8")
+    static SendJsonRequest(mailbox, field, value) {
+        requestedAt := this.UnixTimeMillis()
+        id := this.NextRequestId(requestedAt)
+        payload := '{"version":1,"id":"' id '","' field '":"' AppUtil.JsonEscape(value)
+            . '","requestedAt":' requestedAt '}'
+        return this.SendRequest(mailbox, id, payload, &request)
     }
 
     static UnixTimeMillis() {
         return (DateDiff(A_NowUTC, "19700101000000", "Seconds") * 1000) + A_MSec
     }
 
-    static NextRequestId() {
-        return Format("{:013}-{:010}-{:010}", this.UnixTimeMillis(), ProcessExist(), ++this.requestSequence)
+    static NextRequestId(requestedAt) {
+        return Format("{:013}-{:010}-{:010}", requestedAt, ProcessExist(), ++this.requestSequence)
     }
 
     static RequestPath(name, id) {
@@ -59,8 +43,13 @@ class VscodeIpc {
     }
 
     static RequestTimecodeInsert(timecode, &request) {
-        payload := this.UnixTimeMillis() "|" SubStr(timecode, 2, -1)
-        path := this.RequestPath("vscode-timecode-insert.txt", this.NextRequestId())
+        requestedAt := this.UnixTimeMillis()
+        payload := requestedAt "|" SubStr(timecode, 2, -1)
+        return this.SendRequest("vscode-timecode-insert.txt", this.NextRequestId(requestedAt), payload, &request)
+    }
+
+    static SendRequest(mailbox, id, payload, &request) {
+        path := this.RequestPath(mailbox, id)
         request := { path: path, payload: payload }
         return AppUtil.WriteTextAtomic(path, payload, "UTF-8")
     }

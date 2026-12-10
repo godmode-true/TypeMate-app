@@ -38,7 +38,8 @@ const applyingFlagSince = Object.fromEntries(TYPING_CORRECTION_FLAG_NAMES.map((n
 let pipelineHandlers = {};
 let isSingleTypingChangeFn = (text) => Array.from(String(text || "")).length === 1;
 let typingCorrectionChain = Promise.resolve();
-const typingChangeTimes = new WeakMap();
+const typingChangeInputs = new WeakMap();
+let spaceSequenceGeneration = 0;
 const pendingTypeMateEdits = new WeakMap();
 const lastWordCorrections = new WeakMap();
 const restoredWords = new WeakMap();
@@ -119,6 +120,7 @@ function trackRestoredWord(document, restored, changes) {
 // Observe the actual document events before the asynchronous typing pipeline.
 // This also catches Undo issued before editor.edit finishes in the extension host.
 function observeTypingCorrectionChange(event) {
+  rememberTypingInput(event);
   const selfEdit = findTypeMateSelfEdit(event);
   const { document, contentChanges } = event;
   const restored = restoredWords.get(document);
@@ -391,13 +393,32 @@ async function runTypingCorrectionsPipeline(event, subtitleCorrection, wrongLayo
   return applied;
 }
 
+function rememberTypingInput(event) {
+  const change = event?.contentChanges?.[0];
+  if (!change || typingChangeInputs.has(change)) return;
+  const input = { at: Date.now(), generation: spaceSequenceGeneration };
+  if (change.text === " " && change.rangeLength === 0) {
+    const { line, character } = change.range.start;
+    const text = event.document.lineAt(line).text;
+    input.followingSpaces = text.slice(character + 1).match(/^ +/u)?.[0].length || 0;
+  }
+  typingChangeInputs.set(change, input);
+}
+
 function typingChangeTime(change) {
-  return typingChangeTimes.get(change) ?? Date.now();
+  return typingChangeInputs.get(change)?.at ?? Date.now();
+}
+
+function typingSpaceInput(change) {
+  return typingChangeInputs.get(change);
+}
+
+function interruptTypingSpaceSequence() {
+  spaceSequenceGeneration += 1;
 }
 
 function runTypingCorrectionsOnDocumentChange(event, subtitleCorrection = null) {
-  const change = event?.contentChanges?.[0];
-  if (change) typingChangeTimes.set(change, Date.now());
+  rememberTypingInput(event);
   const wrongLayoutCandidate = captureWrongLayoutCandidate(event);
   const run = () => runTypingCorrectionsPipeline(event, subtitleCorrection, wrongLayoutCandidate);
   const queued = typingCorrectionChain.then(run, run);
@@ -446,6 +467,8 @@ module.exports = {
   applyDocumentReplacePlan,
   runTypingCorrectionsOnDocumentChange,
   typingChangeTime,
+  typingSpaceInput,
+  interruptTypingSpaceSequence,
   enqueueTypingCorrectionTask,
   flushTypingCorrectionChain,
 };

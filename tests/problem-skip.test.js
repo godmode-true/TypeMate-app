@@ -83,6 +83,20 @@ test("a spelling quick fix stays skipped while typing the next words in the same
   assert.deepEqual(menu.slice(0, -4).reverse(), spelling.russianSpellingSuggestions("эот")
     .map((suggestion) => suggestion.replacement).filter((replacement) => replacement !== "это"));
 
+  const casing = makeDocument("casing-menu.txt", ["Модератор: ПочемУ? ТолькО вчера."]);
+  const casingProblems = nav.getVisibleDocumentProblems(casing, undefined, options)
+    .filter(({ source }) => source === spelling.RUSSIAN_SPELLING_SOURCE);
+  assert.deepEqual(casingProblems.map(({ fragment, replacement }) => [fragment, replacement]),
+    [["ПочемУ", "Почему"], ["ТолькО", "Только"]]);
+  for (const problem of casingProblems) {
+    const range = new vscode.Range(problem.start, problem.end);
+    const fixes = (context) => nav.provideProblemCodeActions(casing, range, context)
+      .filter(({ command }) => command.command === "typemate.fixProblem");
+    assert.deepEqual(fixes().map(({ title, isPreferred }) => [title, isPreferred]), [[problem.replacement, true]]);
+    assert.deepEqual(fixes({ only: { value: "typemate.spelling." + problem.key } }).map(({ title }) => title),
+      [problem.replacement]);
+  }
+
   const displacedDocument = makeDocument("displaced.txt", ["Это обязатенльо."]);
   const displaced = nav.getVisibleDocumentProblems(displacedDocument, undefined, options)
     .find((problem) => problem.fragment === "обязатенльо");

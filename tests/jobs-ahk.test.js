@@ -2875,6 +2875,10 @@ test(
 #Include ${appUtilPath}
 #Include ${jobsPath}
 
+class AppPaths {
+    static PurposeClauseRulesPath() => "${path.resolve(__dirname, "../vscode-extension/typemate-vscode/dictionaries/purpose-clause-rules.txt")}"
+}
+
 class SubtitleImportFixture extends JobManager {
     static SonaRawPath(job) {
         return job.dir "\raw.txt"
@@ -2938,6 +2942,7 @@ cases := [
     { input: "Можно сделать это в коммуникации чтобы было узнаваемо.", expected: "Можно сделать это в коммуникации, чтобы было узнаваемо." },
     { input: "То, что они стараются чтобы больше людей.", expected: "То, что они стараются, чтобы больше людей." },
     { input: "Мы изменили дизайн чтобы было удобнее.", expected: "Мы изменили дизайн, чтобы было удобнее." },
+    { input: "Нас позвали чтобы помочь.", expected: "Нас позвали, чтобы помочь." },
     { input: "Я добавил картинку чтобы её показать.", expected: "Я добавил картинку, чтобы её показать." },
     { input: "Сделай так чтобы было удобно.", expected: "Сделай так, чтобы было удобно." },
     { input: "Надо чтобы все услышали.", expected: "Надо, чтобы все услышали." },

@@ -110,20 +110,22 @@ function resolveTextCorrectionFixRange(problem, item) {
 }
 
 function buildTextCorrectionSuggestions(problem, document) {
+  const ranked = Array.isArray(problem && problem.rankedFixes) ? problem.rankedFixes : [];
   if (problem?.source === RUSSIAN_SPELLING_SOURCE) {
     const { start, end } = problem;
-    const range = new vscode.Range(start.line, start.character, end.line, end.character);
     if (document && documentLineText(document, start.line).slice(start.character, end.character) !== problem.fragment) {
       return [];
     }
-    return russianSpellingSuggestions(problem.fragment).map((fix) => ({
-      ...fix,
-      id: `spelling:${fix.replacement}`,
-      label: fix.replacement,
-      range,
-    }));
+    if (!ranked.length) {
+      const range = new vscode.Range(start.line, start.character, end.line, end.character);
+      return russianSpellingSuggestions(problem.fragment).map((fix) => ({
+        ...fix,
+        id: `spelling:${fix.replacement}`,
+        label: fix.replacement,
+        range,
+      }));
+    }
   }
-  const ranked = Array.isArray(problem && problem.rankedFixes) ? problem.rankedFixes : [];
   const suggestions = [];
   const seen = new Set();
   if (ranked.length) {

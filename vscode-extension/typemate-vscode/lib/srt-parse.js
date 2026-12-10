@@ -157,8 +157,6 @@ function parseSrt(content) {
   return sortedBlocks;
 }
 
-const PURPOSE_AFTER_ACTION = /(?:^|\s)(?:(?:по)?стара(?:юсь|ешься|ется|емся|етесь|ются|лся|лась|лись|ться)|(?:с?дела(?:ю|ет|ем|ете|ют|л[аи]?))\s+(?:так|все)|попросил[аи]?|нужно|нужен|важно|необходимо)$/u;
-const UNSPLIT_PURPOSE_CONJUNCTION = /(?:^|\s)(?:для того|с тем|затем|с той целью|ради того|вместо того|только|лишь|и|или|либо)$/u;
 const LETTER_LABEL = /^(?:букв\p{L}*|литер\p{L}*|звук\p{L}*|символ\p{L}*|сорт\p{L}*|пункт\p{L}*|план\p{L}*|групп\p{L}*|категори\p{L}*|литр\p{L}*|вариант\p{L}*|класс\p{L}*|витамин\p{L}*|до|от|и|или)$/u;
 const CONTRAST_START = /^(?:не|также|то|потом|теперь|там|тут|здесь|вот|я|ты|он|она|оно|мы|вы|они|мне|тебе|вам|нам|им|у)$/u;
 const CONTRAST_PREDICATE = /^(?:тот|та|то|те|такой|такая|совсем|другой|другая|остал\p{L}*|стан\p{L}*|стал\p{L}*|буд\p{L}*|был\p{L}*|[а-я]{3,}(?:йте|ется|ются|ли|лся|лась))$/u;
@@ -200,10 +198,9 @@ function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
       if (purposeConnector) {
         const before = cue.words.slice(Math.max(0, offset - 8), offset + 1);
         const after = right.slice(first + 1, first + 9);
-        const left = before.map((token) => token.norm).join(" ");
         const render = (tokens) => tokens.map((token) => (token.before || "") + token.text + (token.after || "")).join("");
-        if (!following.before && following.norm !== "то" && !UNSPLIT_PURPOSE_CONJUNCTION.test(left) &&
-            (PURPOSE_AFTER_ACTION.test(left) || isClearPurposeClause(render(before), render(after)))) {
+        if (!following.before && following.norm !== "то" &&
+            isClearPurposeClause(render(before), render(after), { allowFragment: true })) {
           word.after = ", ";
         }
       } else if (questionConnector && following.norm === "ли" && !connector.after.trim() &&

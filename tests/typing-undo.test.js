@@ -67,6 +67,7 @@ function openTranscript(t, initial, { visibleThrough = Infinity } = {}) {
 
   let buffer = initial;
   let lastCorrection;
+  let typedBeforeNextEdit;
   let reveals = 0;
   let feedback;
   vscode.window.setStatusBarMessage = (message) => { feedback = message; };
@@ -91,6 +92,13 @@ function openTranscript(t, initial, { visibleThrough = Infinity } = {}) {
     visibleRanges: [{ contains: (position) => position.line === 0 && position.character <= visibleThrough }],
     revealRange() { reveals += 1; },
     async edit(callback) {
+      if (typedBeforeNextEdit !== undefined) {
+        const text = typedBeforeNextEdit;
+        typedBeforeNextEdit = undefined;
+        const offset = document.offsetAt(this.selection.active);
+        change(offset, offset, text);
+        return false;
+      }
       callback({ replace: ({ start, end }, text) => {
         const from = document.offsetAt(start);
         const to = document.offsetAt(end);
@@ -113,11 +121,33 @@ function openTranscript(t, initial, { visibleThrough = Infinity } = {}) {
     handleDocumentChange({ document, reason, contentChanges: [contentChange] });
   }
 
+  function placeCaret(offset) {
+    const caret = position(offset);
+    editor.selection = Object.assign(new vscode.Selection(caret, caret), { isEmpty: true });
+  }
+  placeCaret(buffer.length);
+
   return {
+    placeCaret,
+    typeBeforeNextEdit(text) { typedBeforeNextEdit = text; },
     text: () => buffer,
     caret: () => editor.selection.active,
     reveals: () => reveals,
     feedback: () => feedback,
+    showInlineOffer(insertText) {
+      const caret = editor.selection.active;
+      provider.rememberVisibleInlineCompletion(document, caret, document.lineAt(caret.line).text.slice(0, caret.character), {
+        insertText, appendOnly: true, subtitleSourceKey: "test-subtitle",
+      });
+    },
+    async typeTogether(inputs) {
+      for (const input of inputs) {
+        const offset = document.offsetAt(editor.selection.active);
+        change(offset, offset, typeof input === "string" ? input : input.text, input.reason);
+      }
+      await typing.flushTypingCorrectionChain();
+      await typing.flushTypingCorrectionChain();
+    },
     showSubtitleWord(word) {
       subtitleCorrections.rememberSubtitleCorrectionOffer(document, {
         completionText: word, typedWord: "", subtitleSourceKey: "test-subtitle",
@@ -145,6 +175,72 @@ function openTranscript(t, initial, { visibleThrough = Infinity } = {}) {
     },
   };
 }
+
+test("a typed pair replaces an existing separator even when a subtitle offer is visible", async (t) => {
+  const text = "Ибрагим: Что происходило что сделали";
+  const doc = openTranscript(t, text + " ");
+  doc.showInlineOffer("в тот день ");
+  await doc.typeTogether([" ", " "]);
+  assert.equal(doc.text(), text + ", ");
+  assert.equal(doc.caret().character, text.length + 2);
+});
+
+test("redo does not count as the first Space while a subtitle offer is visible", async (t) => {
+  const text = "Что происходило";
+  const doc = openTranscript(t, text);
+  doc.showInlineOffer(" дальше ");
+  await doc.typeTogether([{ text: " ", reason: vscode.TextDocumentChangeReason.Redo }, " "]);
+  assert.equal(doc.text(), text + " ");
+  await doc.typeTogether([" "]);
+  assert.equal(doc.text(), text + ", ");
+});
+
+test("a single Space reuses the existing separator before the next word", async (t) => {
+  const text = "Что происходило";
+  const doc = openTranscript(t, text + " там");
+  doc.placeCaret(text.length);
+  doc.showInlineOffer(" потом ");
+  await doc.typeTogether([" "]);
+  assert.equal(doc.text(), text + " там");
+  assert.equal(doc.caret().character, text.length + 1);
+  await doc.typeTogether([" "]);
+  assert.equal(doc.text(), text + ", там");
+});
+
+test("a faster Space still completes the pair when an earlier collapse loses the edit race", async (t) => {
+  const text = "Что происходило";
+  const doc = openTranscript(t, text + " ");
+  doc.showInlineOffer(" потом ");
+  doc.typeBeforeNextEdit(" ");
+  await doc.typeTogether([" "]);
+  assert.equal(doc.text(), text + ", ");
+  assert.equal(doc.caret().character, text.length + 2);
+});
+
+test("an accepted suggestion with a trailing separator starts a fresh Space sequence", async (t) => {
+  const doc = openTranscript(t, "Что");
+  doc.showInlineOffer(" сделали ");
+  await doc.typeTogether([" сделали ", " "]);
+  assert.equal(doc.text(), "Что сделали ");
+  await doc.typeTogether([" "]);
+  assert.equal(doc.text(), "Что сделали, ");
+});
+
+test("a new editor document does not inherit a Space sequence from an old buffer", async (t) => {
+  const doc = openTranscript(t, "Что происходило");
+  await doc.typeTogether([" "]);
+  doc.reopen();
+  await doc.typeTogether([" "]);
+  assert.equal(doc.text(), "Что происходило ");
+});
+
+test("double Space next to an existing comma keeps one comma", async (t) => {
+  const text = "Что происходило, и что сделали?";
+  const doc = openTranscript(t, text);
+  doc.placeCaret(text.indexOf(","));
+  await doc.typeTogether([" ", " "]);
+  assert.equal(doc.text(), text);
+});
 
 test("an undone hotstring stays literal through punctuation, and the next occurrence still expands", async (t) => {
   const doc = openTranscript(t, "Люблю фан");

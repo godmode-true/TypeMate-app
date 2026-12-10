@@ -6,6 +6,7 @@ const {
   applyDocumentReplacePlan,
   createTypingCorrectionFlagSetter,
   typingChangeTime,
+  typingSpaceInput,
   isUndoChange,
   isRestoredWordAtBoundary,
   enqueueTypingCorrectionTask,
@@ -21,7 +22,6 @@ const {
   createDoubleSpaceCommaPlan,
   createDoubleSpaceCommaCandidateAfterHotstringExpansion,
   isMatchingDoubleSpaceCommaCandidate,
-  textDocumentKey,
 } = require("./double-space-comma");
 const { readEnabledHotstringSuggestions, readEnabledHotstringTitleWords, areHotstringsFeatureEnabled } = require("./hotstring-catalog");
 const {
@@ -98,11 +98,15 @@ function resetDoubleSpaceCommaCandidate() {
   doubleSpaceCommaCandidate = null;
 }
 
+function rememberDoubleSpaceCommaCandidate(document, change, candidate) {
+  doubleSpaceCommaCandidate = candidate ? { ...candidate, document, generation: typingSpaceInput(change)?.generation } : null;
+}
+
 function rebaseDoubleSpaceCommaCandidate(document, line, oldSpace, newSpace, lineText) {
   const candidate = doubleSpaceCommaCandidate;
   if (
     !candidate || candidate.line !== line || candidate.spaceStartCharacter !== oldSpace ||
-    candidate.documentKey !== textDocumentKey(document)
+    candidate.document !== document
   ) {
     return;
   }
@@ -127,7 +131,7 @@ function armDoubleSpaceCommaAfterWordCorrection(document, change, plan, config) 
   const space = character + plan.replacement.length - (plan.end.character - plan.start.character);
   const arm = createDoubleSpaceCommaPlan(document,
     { ...change, range: { start: { line, character: space } } }, null, typingChangeTime(change));
-  doubleSpaceCommaCandidate = arm?.candidate ?? null;
+  rememberDoubleSpaceCommaCandidate(document, change, arm?.candidate);
 }
 
 function withSentenceInitialCapitalization(document, plan, config = vscode.workspace.getConfiguration("typemate")) {
@@ -171,18 +175,17 @@ function buildHotstringExpansionCapitalizationOptions(config = vscode.workspace.
   };
 }
 
-function afterHotstringExpansionApplied(editor, plan, typedSpaceAt) {
+function afterHotstringExpansionApplied(editor, plan, spaceChange) {
   afterTypingTextMutation(editor);
   handlersConfig.updateHotstringHintUi();
   const config = vscode.workspace.getConfiguration("typemate");
   if (!config.get("doubleSpaceCommaEnabled", true)) {
     return;
   }
-  if (!Number.isFinite(typedSpaceAt)) return;
+  if (!spaceChange) return;
+  const typedSpaceAt = typingChangeTime(spaceChange);
   const candidate = createDoubleSpaceCommaCandidateAfterHotstringExpansion(editor.document, plan, typedSpaceAt);
-  if (candidate) {
-    doubleSpaceCommaCandidate = candidate;
-  }
+  if (candidate) rememberDoubleSpaceCommaCandidate(editor.document, spaceChange, candidate);
 }
 
 function afterTypingTextMutation(editor) {
@@ -443,13 +446,10 @@ async function formatAdjacentTimecodes(event) {
 async function applyDoubleSpaceComma(event) {
   // Never gate on other corrections' busy flags — that drops the first Space arm
   // while hyphen/hotstring edits finish and makes comma "randomly" stop working.
-  if (!event || event.contentChanges.length !== 1) {
-    return false;
-  }
   if (isTypingCorrectionFlagActive("doubleSpaceComma")) {
     return false;
   }
-  if (isUndoChange(event)) {
+  if (!event || event.contentChanges.length !== 1 || event.reason !== undefined) {
     resetDoubleSpaceCommaCandidate();
     return false;
   }
@@ -463,6 +463,10 @@ async function applyDoubleSpaceComma(event) {
     return false;
   }
   const now = typingChangeTime(change);
+  const spaceInput = typingSpaceInput(change);
+  const candidate = doubleSpaceCommaCandidate;
+  const previousCandidate = candidate?.document === document && candidate.generation === spaceInput?.generation
+    ? candidate : null;
   const { line: spaceLine, character: spaceCharacter } = change.range.start;
   const restoredWord = change.text === " " && isRestoredWordAtBoundary(document, change.range.start);
   const rememberedPlan = !restoredWord && change.text === " " && spaceCharacter > 0 &&
@@ -478,7 +482,7 @@ async function applyDoubleSpaceComma(event) {
     const keepPlan = createDoubleSpaceCommaPlan(
       document,
       change,
-      doubleSpaceCommaCandidate,
+      previousCandidate,
       now,
       DOUBLE_SPACE_COMMA_TIMEOUT_MS,
       {
@@ -494,12 +498,13 @@ async function applyDoubleSpaceComma(event) {
   const plan = createDoubleSpaceCommaPlan(
     document,
     change,
-    doubleSpaceCommaCandidate,
+    previousCandidate,
     now,
     DOUBLE_SPACE_COMMA_TIMEOUT_MS,
     {
       hotstringSuggestions: suggestions,
       allowComma: commaEnabled,
+      followingSpacesAtInput: spaceInput?.followingSpaces,
     },
   );
   if (!plan) {
@@ -507,7 +512,7 @@ async function applyDoubleSpaceComma(event) {
     return false;
   }
   if (plan.kind === "arm") {
-    doubleSpaceCommaCandidate = plan.candidate;
+    rememberDoubleSpaceCommaCandidate(document, change, plan.candidate);
     return false;
   }
   if (plan.kind === "keep") {
@@ -529,7 +534,7 @@ async function applyDoubleSpaceComma(event) {
     layoutPlan = createWrongLayoutCorrectionPlan(document, layoutCandidate, previousLayoutCorrectionByDocument.get(document), {
       isCatalogTitleWord: (word) => readEnabledHotstringTitleWords().has(word),
       allowStandaloneUp: isMatchingDoubleSpaceCommaCandidate(
-        document, change.range.start, doubleSpaceCommaCandidate, now, DOUBLE_SPACE_COMMA_TIMEOUT_MS,
+        document, change.range.start, previousCandidate, now, DOUBLE_SPACE_COMMA_TIMEOUT_MS,
       ),
     });
   }
@@ -540,7 +545,8 @@ async function applyDoubleSpaceComma(event) {
     replacement: wordPlan.replacement + document.lineAt(line).text.slice(wordPlan.end.character, character) + plan.replacement,
     cursor: { ...plan.cursor, character: plan.cursor.character + wordPlan.replacement.length - (wordPlan.end.character - wordPlan.start.character) },
   } : plan;
-  resetDoubleSpaceCommaCandidate();
+  // If this collapse races with the next key, the original space run still exists.
+  rememberDoubleSpaceCommaCandidate(document, change, plan.candidate && { ...plan.candidate, character: spaceCharacter + 1 });
   // Stale hanging ghosts / Tab-arm ranges from before the comma replace can yank
   // the caret back to the previous word start on the next keystroke.
   handlersConfig.clearInlineCompletionSignal();
@@ -552,7 +558,7 @@ async function applyDoubleSpaceComma(event) {
     // Fast typing after the second Space must not be yanked back to the ", " landing spot.
     preserveCaretIfAhead: true,
     afterApplied: (editor) => {
-      if (plan.candidate) doubleSpaceCommaCandidate = plan.candidate;
+      if (plan.candidate) rememberDoubleSpaceCommaCandidate(document, change, plan.candidate);
       if (layoutPlan) {
         previousLayoutCorrectionByDocument.set(document, {
           line: layoutCandidate.line, character: layoutCandidate.start, word: layoutCandidate.replacement,
@@ -670,7 +676,7 @@ async function applyHotstringExpansion(event) {
     moveCursor: plan.cursor.line === plan.start.line,
     revealCursor: true,
     afterApplied: (editor) => afterHotstringExpansionApplied(
-      editor, plan, context.change.text === " " ? typingChangeTime(context.change) : undefined,
+      editor, plan, context.change.text === " " ? context.change : undefined,
     ),
   });
 }

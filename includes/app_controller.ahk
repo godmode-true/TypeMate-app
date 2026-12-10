@@ -3238,6 +3238,8 @@ class AppController {
     }
 
     static LaunchVlcMedia(mediaPath, startSecond := -1, subtitlePath := "", startPaused := false) {
+        mediaPath := StrReplace(mediaPath, "/", "\")
+        subtitlePath := StrReplace(subtitlePath, "/", "\")
         installed := VlcSetup.FindInstallation()
         if !installed.found || installed.path = "" || !FileExist(installed.path)
             throw Error("VLC не найден.")

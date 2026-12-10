@@ -42,45 +42,47 @@ function createDoubleSpaceCommaPlan(
   if (lineText[start.character] !== DOUBLE_SPACE_COMMA_SPACE) return null;
 
   const linePrefix = lineText.slice(0, endCharacter);
-  const pair = doubleSpaceCommaTrailingSpaceRunRange(linePrefix, 2);
+  const range = doubleSpaceCommaTrailingSpaceRunRange(linePrefix, 1);
+  if (!range || !/\S$/u.test(range.contextBeforeSpaces)) return null;
+
+  const followingSpaces = lineText.slice(endCharacter).match(/^ +/u)?.[0].length || 0;
+  const end = endCharacter + followingSpaces;
+  const syntheticSpace = isSyntheticTrailingSpaceInRange(document, start.line, range, syntheticTrailingSpace);
   const allowComma = options.allowComma !== false;
-  if (pair && /\S$/u.test(pair.contextBeforeSpaces)) {
-    const followingSpaces = lineText.slice(endCharacter).match(/^ +/u)?.[0].length || 0;
-    const end = endCharacter + followingSpaces;
-    const possiblePair = allowComma && pair.spaceCount === 2 &&
-      !isSyntheticTrailingSpaceInRange(document, start.line, pair, syntheticTrailingSpace);
-    if (possiblePair) {
-      const expanded = createExpandedDoubleSpaceCommaHotstringPlan(
-        document, linePrefix, pair, start.line, endCharacter, previousCandidate, now, timeoutMs,
-      );
-      if (expanded) {
-        expanded.end.character = end;
-        return expanded;
+  const canArm = allowComma && endsWithDoubleSpaceCommaContext(range.contextBeforeSpaces) &&
+    !isBlockedDoubleSpaceCommaContext(range.contextBeforeSpaces);
+
+  if (allowComma && range.spaceCount >= 2 && !syntheticSpace) {
+    const expanded = createExpandedDoubleSpaceCommaHotstringPlan(
+      document, linePrefix, range, start.line, endCharacter, previousCandidate, now, timeoutMs,
+    );
+    if (expanded) {
+      expanded.end.character = end;
+      return expanded;
+    }
+    if (canArm && isMatchingDoubleSpaceCommaCandidate(document, start, previousCandidate, now, timeoutMs) &&
+        isDoubleSpaceCommaCandidateContextMatch(previousCandidate, linePrefix, range)) {
+      if (/^[,.;:!?…]/u.test(lineText.slice(end))) {
+        return createSpaceRunReplacement(start.line, range.startCharacter, end, "");
       }
+      const hotstring = createDoubleSpaceCommaHotstringPlan(linePrefix, range, start.line, end, hotstringSuggestions);
+      return hotstring || createSpaceRunReplacement(start.line, range.startCharacter, end, ", ");
     }
-    if (possiblePair && isMatchingDoubleSpaceCommaCandidate(document, start, previousCandidate, now, timeoutMs) &&
-        isDoubleSpaceCommaCandidateContextMatch(previousCandidate, linePrefix, pair)) {
-      if (endsWithDoubleSpaceCommaContext(pair.contextBeforeSpaces) &&
-          !isBlockedDoubleSpaceCommaContext(pair.contextBeforeSpaces)) {
-        const hotstring = createDoubleSpaceCommaHotstringPlan(linePrefix, pair, start.line, end, hotstringSuggestions);
-        if (hotstring) return hotstring;
-        return createSpaceRunReplacement(start.line, pair.startCharacter, end, ", ");
-      }
-    }
-    const collapsed = createSpaceRunReplacement(start.line, pair.startCharacter, end, " ");
-    if (allowComma && endsWithDoubleSpaceCommaContext(pair.contextBeforeSpaces) &&
-        !isBlockedDoubleSpaceCommaContext(pair.contextBeforeSpaces)) {
-      collapsed.candidate = createDoubleSpaceCandidate(document, start.line, pair, hotstringSuggestions, now);
-    }
-    return collapsed;
   }
 
-  const armRange = allowComma ? doubleSpaceCommaSpaceRange(linePrefix, 1) : null;
-  if (!armRange || armRange.spaceCount !== 1 ||
-      isSyntheticTrailingSpaceInRange(document, start.line, armRange, syntheticTrailingSpace)) {
-    return null;
+  // Keep later Space events at their original offsets until the queue processes them.
+  const laterSpace = followingSpaces > (options.followingSpacesAtInput ?? followingSpaces);
+  if ((laterSpace && canArm) || end === range.startCharacter + 1) {
+    if (!canArm || syntheticSpace) return null;
+    const candidate = createDoubleSpaceCandidate(document, start.line, range, hotstringSuggestions, now);
+    return { kind: "arm", candidate: { ...candidate, character: endCharacter } };
   }
-  return { kind: "arm", candidate: createDoubleSpaceCandidate(document, start.line, armRange, hotstringSuggestions, now) };
+
+  const collapsed = createSpaceRunReplacement(start.line, range.startCharacter, end, " ");
+  if (canArm) {
+    collapsed.candidate = createDoubleSpaceCandidate(document, start.line, range, hotstringSuggestions, now);
+  }
+  return collapsed;
 }
 
 function createDoubleSpaceCandidate(document, line, range, suggestions, now) {
@@ -274,6 +276,7 @@ function createExpandedDoubleSpaceCommaHotstringPlan(
     isDoubleSpaceCommaCandidateContextMatch(candidate, linePrefix, spaceRange);
   const source = candidate.contextBeforeSpace || "";
   const expandsArmedWord = Number.isInteger(candidate.hotstringStartCharacter) &&
+    candidate.character + expandedText.length - candidate.hotstringTyped.length === endCharacter - 1 &&
     source === source.slice(0, candidate.hotstringStartCharacter) + candidate.hotstringTyped &&
     beforeSpaces === source.slice(0, candidate.hotstringStartCharacter) + expandedText;
   if (!matchesCurrent && !expandsArmedWord) return null;
@@ -421,7 +424,7 @@ function isDoubleSpaceCommaCandidateContextMatch(candidate, linePrefix, spaceRan
   if (typeof candidate.contextBeforeSpace !== "string") {
     return true;
   }
-  return String(linePrefix || "").slice(0, spaceRange.startCharacter) === candidate.contextBeforeSpace;
+  return String(linePrefix || "").slice(0, spaceRange.startCharacter).toLowerCase() === candidate.contextBeforeSpace.toLowerCase();
 }
 
 function shouldApplyExactDoubleSpaceCommaHotstringPlan(document, start, previousCandidate, now, timeoutMs) {

@@ -8,6 +8,7 @@ const { buildEllipsisNormalizationTextEdits } = require("./ellipsis-correction")
 const { persistProblemReviewProgress } = require("./problem-review-state");
 const { isSingleTypingChange } = require("./text-char-utils");
 const { getTypeMateDataDir } = require("./typemate-paths");
+const { interruptTypingSpaceSequence } = require("./typing-corrections");
 
 const TYPING_SELECTION_DEDUP_MS = 100;
 const VLC_EDITOR_OVERLAY_CACHE_MS = 180;
@@ -420,6 +421,7 @@ function handleConfigurationChange(event) {
 }
 
 function handleWindowStateChange(event) {
+  interruptTypingSpaceSequence();
   if (typeof event?.focused === "boolean") {
     if (event.focused === lastWindowFocus) {
       return;
@@ -450,6 +452,7 @@ function registerEditorEventHandlers(context) {
   if (activeEditor) editorSelectionVersions.set(activeEditor, activeEditor.document.version);
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor) => {
+      interruptTypingSpaceSequence();
       if (editor) editorSelectionVersions.set(editor, editor.document.version);
       handlersConfig.clearVisibleInlineCompletion();
       handlersConfig.clearInlineSubtitleContext();
@@ -485,6 +488,10 @@ function registerEditorEventHandlers(context) {
       }
       if (isSaveNormalizationSelection(event)) {
         return;
+      }
+      if (textEditor === vscode.window.activeTextEditor && (event.kind === vscode.TextEditorSelectionChangeKind.Mouse ||
+          (event.kind === vscode.TextEditorSelectionChangeKind.Keyboard && previousVersion === textEditor.document.version))) {
+        interruptTypingSpaceSequence();
       }
       if (event.kind === vscode.TextEditorSelectionChangeKind.Keyboard &&
           previousVersion === textEditor.document.version &&

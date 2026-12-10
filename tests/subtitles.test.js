@@ -159,7 +159,7 @@ test("cached SRT preparation adds safe commas inside and across cues without joi
 test("prepared subtitles restore clear commas before чтобы inside and between nearby cues", () => {
   const cues = ["Мы изменили дизайн чтобы было удобнее.", "Я добавил картинку", "чтобы её показать.",
     "Сделай так чтобы было удобно.", "Не то чтобы я согласился.", "Вместо того чтобы уйти он стал спорить.",
-    "Я пришёл не чтобы спорить, а чтобы договориться."];
+    "Я пришёл не чтобы спорить, а чтобы договориться.", "Нас позвали чтобы помочь."];
   const srt = cues.map((text, i) =>
     String(i + 1) + "\n00:00:" + String(i * 2).padStart(2, "0") + ",000 --> 00:00:" +
     String(i * 2 + 2).padStart(2, "0") + ",000\n" + text).join("\n\n");
@@ -170,6 +170,7 @@ test("prepared subtitles restore clear commas before чтобы inside and betwe
   assert.equal(blocks[4].words.find((word) => word.norm === "то").after, " ");
   assert.equal(blocks[5].words.find((word) => word.norm === "того").after, " ");
   assert.equal(blocks[6].words.find((word) => word.norm === "не").after, " ");
+  assert.equal(blocks[7].words.find((word) => word.norm === "позвали").after, ", ");
   const disabled = prepareSubtitleCommasForTyping(api.parseSrt(srt), new Set(["comma_before_чтобы_subordinate_clause"]));
   assert.equal(disabled[1].words.at(-1).after, "");
 });

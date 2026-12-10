@@ -31,6 +31,8 @@ test("the Windows sender preserves rapid requests and still speaks to a legacy e
     'FileAppend(\'{"pid":\' A_Args[1] \',"requestQueue":true}\', A_ScriptDir "\\vscode-extension-active.json", "UTF-8-RAW")',
     'if !VscodeIpc.RequestTimecodeInsert("(00:54:49)", &first) || !VscodeIpc.RequestTimecodeInsert("(00:54:50)", &second)',
     '    ExitApp(2)',
+    'if !VscodeIpc.RequestQuickFix(" ") || !VscodeIpc.RequestEditorCommand("typemate.rearmInlineCompletion")',
+    '    ExitApp(3)',
     'ExitApp(0)',
   ].join("\r\n"), "utf8");
   const run = spawnSync(autoHotkey, ["/ErrorStdOut", script, String(process.pid)], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 10000 });
@@ -42,6 +44,62 @@ test("the Windows sender preserves rapid requests and still speaks to a legacy e
   const take = () => takeNextRequest(mailbox, (file) => fs.readFileSync(file, "utf8").split("|")[1]);
   assert.deepEqual([take(), take(), take(), take()], ["00:54:48", "00:54:49", "00:54:50", null]);
   assert.equal(fs.existsSync(foreign), true);
+  for (const [mailboxName, field, value] of [
+    ["vscode-quick-fix-request.json", "action", "openMenu"],
+    ["vscode-editor-command-request.json", "command", "typemate.rearmInlineCompletion"],
+  ]) {
+    const queuePath = path.join(dir, mailboxName);
+    const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/u, ""));
+    const request = takeNextRequest(queuePath, readJson);
+    assert.equal(request.version, 1);
+    assert.equal(request[field], value);
+    assert.equal(Number(request.id.slice(0, 13)), request.requestedAt);
+    assert.equal(takeNextRequest(queuePath, readJson), null);
+  }
+});
+
+test("VLC launch uses native Windows paths for the recording and its explicit subtitles", {
+  skip: process.platform !== "win32" || !fs.existsSync(autoHotkey),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-vlc-launch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const media = path.join(dir, "Запись №3 # проверка %.mp4");
+  const subtitle = path.join(dir, "Запись №3 # проверка %.srt");
+  const script = path.join(dir, "capture-launch.ahk");
+  fs.writeFileSync(media, "media fixture");
+  fs.writeFileSync(subtitle, "subtitle fixture");
+  const controller = fs.readFileSync(path.join(root, "includes/app_controller.ahk"), "utf8");
+  const start = controller.indexOf("    static LaunchVlcMedia(");
+  const end = controller.indexOf("    static VlcSubtitlePathForMedia(", start);
+  assert.ok(start >= 0 && end > start);
+  const launch = controller.slice(start, end).replace("        Run(command)", '        FileAppend(command, "*", "UTF-8")');
+  assert.ok(launch.includes("FileAppend"));
+  fs.writeFileSync(script, "\uFEFF" + [
+    "#Requires AutoHotkey v2.0",
+    "#NoTrayIcon",
+    "#Warn VarUnset, Off",
+    "class VlcController {",
+    "    static FormatNumber(value) => String(value)",
+    "}",
+    "class VlcSetup {",
+    "    static FindInstallation() => { found: true, path: A_AhkPath }",
+    "    static ApplyConfig() => true",
+    "}",
+    "class PlaybackFixture {",
+    "    static SuppressPlaybackChoiceForPath(*) => true",
+    "    static ShouldRestoreVlcPlaybackSecond(*) => false",
+    launch,
+    "}",
+    "ExitApp(!PlaybackFixture.LaunchVlcMedia(A_Args[1], -1, A_Args[2], true))",
+  ].join("\r\n"), "utf8");
+  const mixedPath = (file) => file.replace("\\", "/");
+  const result = spawnSync(autoHotkey, ["/ErrorStdOut", script, mixedPath(media), mixedPath(subtitle)], {
+    cwd: dir, encoding: "utf8", windowsHide: true, timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes('"' + media + '" :no-sub-autodetect-file'), result.stdout);
+  assert.ok(result.stdout.includes('--sub-file="' + subtitle + '"'), result.stdout);
+  assert.ok(result.stdout.includes('":sub-file=' + subtitle + '" :start-paused'), result.stdout);
 });
 
 test("VLC rewind remains backward after a delay and overlapping hotkeys are rejected", {
@@ -227,12 +285,13 @@ test("sentence spacing appears in the regular problem list with concrete fixes",
     "Я хочу чтобы вы услышали.",
     "Не то чтобы я согласился.",
     "Я пришёл не чтобы спорить, а чтобы договориться.",
-    "Мы пришли просто чтобы поговорить."
+    "Мы пришли просто чтобы поговорить.",
+    "Нас позвали чтобы помочь."
   ];
   const document = { languageId: "plaintext", lineCount: testLines.length, lineAt: (line) => ({ text: testLines[line] }) };
   const issues = collectDocumentProblems(document).filter((problem) => problem.source === "Пунктуация TypeMate");
   assert.deepEqual(issues.map(({ start, suggestions }) => [start.line, suggestions[0].replacement]), [
-    [0, ". "], [1, ","], [2, " "], [6, ", "],
+    [0, ". "], [1, ","], [2, " "], [6, ", "], [10, ", "],
   ]);
 });
 

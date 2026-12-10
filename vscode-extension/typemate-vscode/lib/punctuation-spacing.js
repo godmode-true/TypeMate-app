@@ -1,3 +1,6 @@
+const fs = require("node:fs");
+const path = require("node:path");
+
 const PUNCTUATION_SPACING_MARKS = new Set(["?", ".", ",", "!", ":", ";"]);
 const CYRILLIC_LETTER = /^\p{Script=Cyrillic}$/u;
 const PROSE_MARK = /^(?:[,;…]|\.{3}|[?!]+(?:\.\.)?)$/u;
@@ -10,19 +13,26 @@ const SENTENCE_SPACE_ABBREVIATIONS = new Set(
 );
 const CYRILLIC_DOMAIN_ENDINGS = new Set(["рф", "рус", "москва", "онлайн", "сайт", "орг", "ком", "укр", "бел"]);
 
-const PURPOSE_GOVERNOR = /(?:^|[^а-яё])(?:(?:хоч(?:у|ешь|ет|ется)|хот(?:им|ите|ят|ел[аи]?)|надо|нужно|необходимо|важно|попросил[аи]?|просил[аи]?|прошу|попросите|попроси|сделай(?:те)?\s+так)$|(?:сделал[аи]?|сделай(?:те)?|изменил[аи]?|поменял[аи]?|добавил[аи]?|добавь(?:те)?|подготовил[аи]?|показал[аи]?|приш[её]л|пришл[аи]|позвонил[аи]?|позвали|переехал[аи]?)(?:\s+(?!(?:чтобы|что|как|и|а|но|или|лишь|только)(?![а-яё]))[а-яё-]+){0,5}$)/iu;
-const PURPOSE_COMPOUND_END = /(?:^|[^а-яё])(?:не\s+то|(?:вместо|для|ради|без)\s+того|с\s+тем|лишь|только|исключительно|ровно|просто|нет|не|затем)$/iu;
-const PURPOSE_INFINITIVE = /^(?:(?:не|его|е[её]|их|это|сразу|лучше|потом)\s+){0,3}[а-яё]{2,}(?:ть|ти|чь)(?:ся|сь)?(?![а-яё])/iu;
-const PURPOSE_PREDICATE = /(?:^|[^а-яё])(?:был[аои]?|буд(?:ет|ут|ем|ете)|стал[аио]?|мог(?:ли|ла|ло)?|смог(?:ли|ла|ло)?|можно|удобно|понятно|поня(?:л[аи]?|ть)|увидел[аи]?|услышал[аи]?|получил[аи]?|ответил[аи]?|объяснил[аи]?|приш[её]л|пришл[аи]|выбрал[аи]?|согласил(?:ся|ась|ись)|сделал[аи]?|попробовал[аи]?|проверил[аи]?|зна(?:л[аи]?|ю|ют))(?![а-яё])/iu;
+// These patterns are also bundled into TypeMate.exe for subtitle preparation.
+const PURPOSE_RULES = Object.fromEntries(fs.readFileSync(
+  path.join(__dirname, "../dictionaries/purpose-clause-rules.txt"), "utf8",
+).trimEnd().split(/\r?\n/u).map((line) => {
+  const [name, pattern] = line.split("\t", 2);
+  return [name, new RegExp(pattern, "iu")];
+}));
 
-function isClearPurposeClause(before, after) {
+function isClearPurposeClause(before, after, { allowFragment = false } = {}) {
   const main = before.split(/[.!?…;:\r\n]/u).at(-1).trim();
   const clause = after.split(/[.!?…;:\r\n]/u, 1)[0].trim();
-  return /^[а-яё]/iu.test(clause) &&
-    !/[«»"“”„]/u.test(main + clause) &&
-    !PURPOSE_COMPOUND_END.test(main) &&
-    PURPOSE_GOVERNOR.test(main) &&
-    (PURPOSE_INFINITIVE.test(clause) || PURPOSE_PREDICATE.test(clause));
+  if (!/^[а-яё]/iu.test(clause) || /[«»"“”„]/u.test(main + clause) || PURPOSE_RULES.excluded.test(main)) {
+    return false;
+  }
+  if (allowFragment && (PURPOSE_RULES.explicitTak.test(main) || PURPOSE_RULES.partialAction.test(main) ||
+      PURPOSE_RULES.cuePartial.test(main))) {
+    return true;
+  }
+  return (PURPOSE_RULES.intent.test(main) || PURPOSE_RULES.action.test(main) || PURPOSE_RULES.explicitTak.test(main)) &&
+    (PURPOSE_RULES.infinitive.test(clause) || PURPOSE_RULES.predicate.test(clause));
 }
 
 function findPurposeCommaIssues(text) {
