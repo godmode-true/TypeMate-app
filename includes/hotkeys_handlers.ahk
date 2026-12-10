@@ -429,7 +429,6 @@ RewindVlc(triggerKey := "CapsLock", holdModifier := "") {
         return
 
     VlcController.transportGesture := "rewind"
-    resumeForHearing := false
     Thread "NoTimers", true
     try {
         BeginVlcUserControl()
@@ -446,6 +445,7 @@ RewindVlc(triggerKey := "CapsLock", holdModifier := "") {
         startTick := A_TickCount
         lastSeekTick := startTick
         lastRefreshTick := startTick
+        needsResume := snapshot.playbackState = "paused"
         first := true
         while (first || (triggerKey != "" && ShouldContinueHotkeyHold(triggerKey, holdModifier))) {
             tick := A_TickCount
@@ -457,7 +457,7 @@ RewindVlc(triggerKey := "CapsLock", holdModifier := "") {
             if snapshot.canSeekByPosition {
                 stepSeconds := ScrubStepSeconds(startTick, tick,
                     VlcController.rewindBaseStepSeconds, VlcController.rewindMaxStepSeconds)
-                heardUntil := (first && snapshot.playbackState = "paused") ? tick : lastSeekTick
+                heardUntil := needsResume ? tick : lastSeekTick
                 target := AdvanceScrubPosition(position, snapshot.length, heardUntil, tick, -stepSeconds)
                 if !VlcController.SeekScrubPosition(target)
                     break
@@ -466,23 +466,22 @@ RewindVlc(triggerKey := "CapsLock", holdModifier := "") {
                 break
             }
 
+            if needsResume && VlcController.ForceResumeScrub() {
+                VlcController.RememberPlaybackState("playing")
+                needsResume := false
+            }
             lastSeekTick := A_TickCount
             first := false
             if (triggerKey = "" || !ShouldContinueHotkeyHold(triggerKey, holdModifier))
                 break
-            if (snapshot.playbackState = "paused" && !resumeForHearing) {
-                resumeForHearing := VlcController.ForceResumeScrub()
-                if resumeForHearing
-                    VlcController.RememberPlaybackState("playing")
-            }
             if (position <= 0 && snapshot.canSeekByPosition) || !SleepScrubPlayWindow(triggerKey, holdModifier, VlcController.rewindPlayWindowMs)
                 break
         }
         if first
             VlcController.NotifyUnavailable("Не удалось перемотать запись назад.")
+        else if needsResume && VlcController.SendControlCommand("pl_forceresume", 75)
+            VlcController.RememberPlaybackState("playing")
     } finally {
-        if resumeForHearing && VlcController.SendScrubCommand("pl_forcepause", 40)
-            VlcController.RememberPlaybackState("paused")
         VlcController.EndScrubSession()
         Thread "NoTimers", false
         try {

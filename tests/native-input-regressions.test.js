@@ -80,6 +80,34 @@ test("VLC rewind remains backward after a delay and overlapping hotkeys are reje
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
+test("the replacement waits for the previous Windows process to exit", {
+  skip: process.platform !== "win32" || !fs.existsSync(autoHotkey),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-restart-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const predecessor = path.join(dir, "predecessor.ahk");
+  const replacement = path.join(dir, "replacement.ahk");
+  fs.writeFileSync(predecessor, "#Requires AutoHotkey v2.0\n#NoTrayIcon\n#SingleInstance Off\nSleep 600\nExitApp(0)\n", "utf8");
+  fs.writeFileSync(replacement, "\uFEFF" + [
+    "#Requires AutoHotkey v2.0",
+    "#NoTrayIcon",
+    "#SingleInstance Off",
+    "#Warn VarUnset, Off",
+    "#Include " + path.join(root, "includes", "app_launch.ahk"),
+    "Run('\"' A_AhkPath '\" /ErrorStdOut \"' A_Args[1] '\"', A_ScriptDir, \"Hide\", &previousPid)",
+    'A_Args[1] := "--restart-after=" previousPid',
+    'if !ProcessExist(previousPid)',
+    '    throw Error("The test requires a live predecessor")',
+    'if !AppLaunch.WaitForRestartParent() || ProcessExist(previousPid)',
+    '    throw Error("The replacement must wait for the predecessor to exit")',
+    'ExitApp(0)',
+  ].join("\r\n"), "utf8");
+  const run = spawnSync(autoHotkey, ["/ErrorStdOut", replacement, predecessor], {
+    cwd: dir, encoding: "utf8", windowsHide: true, timeout: 10000,
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
 test("the layout reader follows a live desktop publisher and rejects an old snapshot", (t) => {
   const { readPublishedKeyboardLayout, buildRussianKeyboardLayoutScript } = require(lib + "keyboard-layout");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-layout-"));

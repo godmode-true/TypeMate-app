@@ -417,7 +417,6 @@ class SageSetup {
             if !FileExist(scriptPath)
                 throw Error("Не найден install-sage-deps.ps1")
 
-            try FileDelete(this.ReadyMarkerPath())
             this.WriteProgress("running", 0, "Подготавливаю Sage для проверки текста.", "bootstrap", "sage_bootstrap")
             logPath := this.SetupLogPath()
             try FileDelete(logPath)
@@ -468,17 +467,7 @@ class SageSetup {
 
     static FinalizeSetup(*) {
         progress := this.ReadProgress()
-        if this.ReadyMarkerExists() || progress.status = "complete" {
-            pythonPath := this.EnsureReadyMarkerPython()
-            this.WriteReadyMarker(pythonPath)
-            this.WriteProgress("complete", 100, "Sage готов к работе.", "complete", "sage_complete")
-            this.NotifyProgressChanged()
-            return
-        }
-
-        if this.IsFullyReady() {
-            this.WriteReadyMarker()
-            this.WriteProgress("complete", 100, "Sage готов к работе.", "complete", "sage_complete")
+        if (progress.status = "complete" && this.ReadyMarkerExists()) {
             this.NotifyProgressChanged()
             return
         }
@@ -527,17 +516,6 @@ class SageSetup {
     }
 
     static ProgressSummary() {
-        if this.IsFullyReady() || (this.IsMarkedComplete() && this.FindPython() != "" && this.CliScriptPath() != "") {
-            return {
-                visible: false,
-                title: "",
-                text: "",
-                mode: "idle",
-                percent: 0,
-                targetPanel: "dependenciesPanel"
-            }
-        }
-
         if this.setupPid && ProcessExist(this.setupPid) {
             progress := this.ReadProgress()
             text := progress.message != ""
@@ -554,17 +532,6 @@ class SageSetup {
         }
 
         progress := this.ReadProgress()
-        if (progress.status = "complete") {
-            return {
-                visible: false,
-                title: "",
-                text: "",
-                mode: "idle",
-                percent: 0,
-                targetPanel: "dependenciesPanel"
-            }
-        }
-
         if (progress.status = "failed") {
             return {
                 visible: true,
@@ -662,13 +629,13 @@ class SageSetup {
             case "sage_bootstrap":
                 return "Подготавливаю Sage для проверки текста…"
             case "sage_python_winget":
-                return "Подготавливаю Python 3.12…"
+                return "Подготавливаю Python…"
             case "sage_python_download":
-                return "Скачиваю Python 3.12 с python.org…"
+                return "Скачиваю Python для Sage…"
             case "sage_python_install":
-                return "Устанавливаю Python 3.12…"
+                return "Распаковываю Python для Sage…"
             case "sage_python_found":
-                return "Python 3 найден."
+                return "Python для Sage готов."
             case "sage_install_package":
                 return "Устанавливаю " this.LocalizePackageName(param) "…"
             case "sage_package_done":
@@ -712,7 +679,9 @@ class SageSetup {
             case "error_python_installer_failed":
                 return "Установщик Python завершился с ошибкой. Повторите установку из раздела «Компоненты»."
             case "error_python_not_visible":
-                return "Python 3 установлен, но TypeMate пока не видит python.exe. Перезапустите TypeMate."
+                return "Не удалось запустить Python для Sage. Повторите установку из раздела «Компоненты»."
+            case "error_python_archive_hash":
+                return "Архив Python не прошёл проверку. Повторите установку из раздела «Компоненты»."
             case "error_python_command_failed":
                 return "Команда Python завершилась с ошибкой."
             case "error_model_script_missing":

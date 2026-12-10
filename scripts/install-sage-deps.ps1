@@ -11,6 +11,10 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+$PythonVersion = "3.14.11"
+# PythonCore x64 archive from the official Windows release manifest.
+$PythonArchiveHash = "3CC72B5A42E613A1927F9FCF8C595760164FB488EC86DB37BDA4D6C6F0E75D6E"
+
 function Write-TypeMateProgress {
     param(
         [string]$Status,
@@ -62,94 +66,56 @@ function Test-PythonCommand {
     try {
         $python = Get-PythonInvocation $Command
         $prefix = $python.Arguments
-        & $python.Exe @prefix -c "import struct, sys; sys.exit(0 if sys.version_info[:2] == (3, 12) and struct.calcsize('P') == 8 else 1)" 2>$null
+        & $python.Exe @prefix -c "import sys, sysconfig; sys.exit(0 if sys.version_info[:2] == (3, 14) and sys.version_info[:3] >= tuple(map(int, sys.argv[1].split('.'))) and sysconfig.get_platform() == 'win-amd64' else 1)" $PythonVersion 2>$null
         return $LASTEXITCODE -eq 0
     } catch {
         return $false
     }
 }
 
-function Resolve-PythonCommand {
-    $candidates = @()
-    if ($env:TYPEMATE_PYTHON) {
-        $candidates += $env:TYPEMATE_PYTHON
+function Install-PythonRuntime {
+    param([string]$SetupRoot)
+    $runtime = Join-Path $SetupRoot "python-$PythonVersion"
+    $executable = Join-Path $runtime "python.exe"
+    if ((Test-Path -LiteralPath $executable -PathType Leaf) -and (Test-PythonCommand $executable)) {
+        return $executable
     }
-    $candidates += @("py -3.12", "python3", "python")
-    $localRoot = Join-Path $env:LOCALAPPDATA "Programs\Python"
-    if (Test-Path -LiteralPath $localRoot) {
-        Get-ChildItem -LiteralPath $localRoot -Directory -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending |
-            ForEach-Object {
-                $candidates += (Join-Path $_.FullName "python.exe")
-            }
-    }
-    $storeRoot = Join-Path $env:LOCALAPPDATA "Python"
-    if (Test-Path -LiteralPath $storeRoot) {
-        Get-ChildItem -LiteralPath $storeRoot -Directory -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending |
-            ForEach-Object {
-                $candidates += (Join-Path $_.FullName "python.exe")
-            }
-    }
-    foreach ($candidate in $candidates) {
-        if ($candidate -in @("python", "python3")) {
-            $application = Get-Command $candidate -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $application -or $application.Source -match '\\Microsoft\\WindowsApps\\python3?\.exe$') { continue }
-        }
-        if (Test-PythonCommand $candidate) {
-            return $candidate
-        }
-    }
-    return ""
-}
 
-function Install-PythonWithWinget {
-    Write-TypeMateProgress "running" 4 "sage_python_winget" "python"
-    $winget = (Get-Command winget -ErrorAction SilentlyContinue).Source
-    if (-not $winget) {
-        throw "error_python_winget_unavailable"
-    }
-    & $winget install --id Python.Python.3.12 -e --source winget `
-        --scope user --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "error_python_winget_failed"
-    }
-    Start-Sleep -Seconds 4
-    $resolved = Resolve-PythonCommand
-    if (-not $resolved) {
-        throw "error_python_not_visible"
-    }
-    return $resolved
-}
-
-function Install-Python {
+    $name = "python-$PythonVersion-amd64.zip"
+    $id = [Guid]::NewGuid().ToString("N")
+    $archive = Join-Path $SetupRoot "python-$id.zip"
+    $incoming = Join-Path $SetupRoot "python-$id.incoming"
+    Write-TypeMateProgress "running" 4 "sage_python_download" "python" $PythonVersion
     try {
-        return Install-PythonWithWinget
-    } catch {
-        $reason = $_.Exception.Message
-        Write-LogLine "WinGet Python setup: $reason"
-    }
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -OutFile $archive -Uri "https://www.python.org/ftp/python/$PythonVersion/$name"
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $PythonArchiveHash) {
+            throw "error_python_archive_hash"
+        }
+        Write-TypeMateProgress "running" 6 "sage_python_install" "python" $PythonVersion
+        Expand-Archive -LiteralPath $archive -DestinationPath $incoming
+        if (-not (Test-PythonCommand (Join-Path $incoming "python.exe"))) {
+            throw "error_python_not_visible"
+        }
 
-    Write-TypeMateProgress "running" 4 "sage_python_download" "python"
-    $installer = Join-Path ([IO.Path]::GetTempPath()) ("TypeMate-Python-" + [guid]::NewGuid().ToString("N") + ".exe")
-    try {
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -OutFile $installer -Uri "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
-        $signature = Get-AuthenticodeSignature -LiteralPath $installer
-        if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch '(^|, )CN=Python Software Foundation(,|$)') {
-            throw "error_python_installer_signature"
+        # A damaged older directory can still belong to a running environment.
+        # Give the replacement its own path and leave that environment intact.
+        if (Test-Path -LiteralPath $runtime) {
+            if (Test-PythonCommand $executable) { return $executable }
+            $runtime = Join-Path $SetupRoot "python-$PythonVersion-$id"
+            $executable = Join-Path $runtime "python.exe"
         }
-        Write-TypeMateProgress "running" 6 "sage_python_install" "python"
-        $installerArgs = @("/quiet", "InstallAllUsers=0", "Include_launcher=0", "AssociateFiles=0", "Shortcuts=0",
-            "PrependPath=0", "Include_pip=1", "Include_test=0")
-        $process = Start-Process -FilePath $installer -ArgumentList $installerArgs -PassThru -WindowStyle Hidden
-        if (-not $process.WaitForExit(900000) -or $process.ExitCode -notin @(0, 3010)) {
-            throw "error_python_installer_failed"
+        try {
+            [IO.Directory]::Move($incoming, $runtime)
+        } catch [IO.IOException] {
+            if (-not (Test-PythonCommand $executable)) { throw }
         }
-        $resolved = Resolve-PythonCommand
-        if (-not $resolved) { throw "error_python_not_visible" }
-        return $resolved
+        return $executable
     } finally {
-        if (Test-Path -LiteralPath $installer) { [IO.File]::Delete($installer) }
+        [IO.File]::Delete($archive)
+        if (([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($incoming)) -eq $SetupRoot) -and
+            (Test-Path -LiteralPath $incoming -PathType Container)) {
+            Remove-Item -LiteralPath $incoming -Recurse -Force
+        }
     }
 }
 
@@ -167,28 +133,6 @@ function Invoke-Python {
     }
 }
 
-function Resolve-PythonExecutablePath {
-    param([string]$PythonCommand)
-    if ([string]::IsNullOrWhiteSpace($PythonCommand)) {
-        return ""
-    }
-    if (Test-Path -LiteralPath $PythonCommand) {
-        return (Resolve-Path -LiteralPath $PythonCommand).Path
-    }
-    $python = Get-PythonInvocation $PythonCommand
-    $exe = $python.Exe
-    $prefixArgs = $python.Arguments
-    try {
-        $resolved = & $exe @prefixArgs -c "import sys; print(sys.executable)" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $resolved) {
-            return $resolved.Trim()
-        }
-    } catch {
-        return ""
-    }
-    return ""
-}
-
 function Install-PipPackage {
     param(
         [string]$PythonCommand,
@@ -199,7 +143,7 @@ function Install-PipPackage {
         [string]$Phase = "pip"
     )
     Write-TypeMateProgress "running" $StartPercent "sage_install_package" $Phase $Label
-    $args = @("-m", "pip", "install", "--upgrade") + $PipArguments
+    $args = @("-m", "pip", "install", "--disable-pip-version-check", "--only-binary=:all:") + $PipArguments
     Invoke-Python -PythonCommand $PythonCommand -Arguments $args
     Write-TypeMateProgress "running" $EndPercent "sage_package_done" $Phase $Label
 }
@@ -251,14 +195,14 @@ function Download-SageModel {
 
 try {
     Write-TypeMateProgress "running" 0 "sage_bootstrap" "bootstrap"
-    $python = Resolve-PythonCommand
-    if (-not $python) {
-        $python = Install-Python
-    } else {
-        Write-TypeMateProgress "running" 8 "sage_python_found" "python"
+    $setupRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ProgressPath))
+    $python = $env:TYPEMATE_PYTHON
+    if (-not (Test-PythonCommand $python)) {
+        $python = Install-PythonRuntime $setupRoot
     }
+    Write-TypeMateProgress "running" 8 "sage_python_found" "python" $PythonVersion
 
-    $venv = Join-Path (Split-Path -Parent $ProgressPath) "venv"
+    $venv = Join-Path $setupRoot "venv-$PythonVersion"
     $venvPython = Join-Path $venv "Scripts\python.exe"
     if (-not (Test-PythonCommand $venvPython)) {
         Invoke-Python -PythonCommand $python -Arguments @("-m", "venv", $venv)
@@ -268,15 +212,14 @@ try {
     }
     $python = $venvPython
 
-    Install-PipPackage -PythonCommand $python -Label "pip" -PipArguments @("pip") -StartPercent 10 -EndPercent 12
     Install-PipPackage -PythonCommand $python -Label "PyMorphy3" -PipArguments @(
-        "pymorphy3", "pymorphy3-dicts-ru"
+        "pymorphy3==2.0.6", "pymorphy3-dicts-ru==2.4.417150.4580142"
     ) -StartPercent 12 -EndPercent 16
     Install-PipPackage -PythonCommand $python -Label "PyTorch" -PipArguments @(
-        "torch", "--index-url", "https://download.pytorch.org/whl/cpu"
+        "torch==2.14.1", "--index-url", "https://download.pytorch.org/whl/cpu"
     ) -StartPercent 16 -EndPercent 42 -Phase "torch"
-    Install-PipPackage -PythonCommand $python -Label "Transformers" -PipArguments @("transformers>=4.49,<5") -StartPercent 42 -EndPercent 58
-    Install-PipPackage -PythonCommand $python -Label "SentencePiece" -PipArguments @("sentencepiece") -StartPercent 58 -EndPercent 64
+    Install-PipPackage -PythonCommand $python -Label "Transformers" -PipArguments @("transformers==4.57.6") -StartPercent 42 -EndPercent 58
+    Install-PipPackage -PythonCommand $python -Label "SentencePiece" -PipArguments @("sentencepiece==0.2.3") -StartPercent 58 -EndPercent 64
 
     Write-TypeMateProgress "running" 66 "sage_verify" "verify"
     Invoke-Python -PythonCommand $python -Arguments @(
@@ -291,12 +234,17 @@ try {
     } else {
         Download-SageModel -PythonCommand $python -Model $ModelId -DownloadScriptPath $DownloadScriptPath -StartPercent 68 -EndPercent 98
     }
-    $readyPath = Join-Path (Split-Path -Parent $ProgressPath) "sage.ready"
-    $pythonExe = Resolve-PythonExecutablePath $python
-    if (-not $pythonExe) { $pythonExe = $python }
-    $readyText = "python=$pythonExe`nmodel=$ModelId`nreadyAt=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
+    $readyPath = Join-Path $setupRoot "sage.ready"
+    $readyTemp = "$readyPath.$([Guid]::NewGuid().ToString('N')).tmp"
+    $readyText = "python=$venvPython`nmodel=$ModelId`nreadyAt=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
     $utf8 = New-Object System.Text.UTF8Encoding $true
-    [System.IO.File]::WriteAllText($readyPath, $readyText, $utf8)
+    try {
+        [IO.File]::WriteAllText($readyTemp, $readyText, $utf8)
+        if (Test-Path -LiteralPath $readyPath) { [IO.File]::Replace($readyTemp, $readyPath, [NullString]::Value) }
+        else { [IO.File]::Move($readyTemp, $readyPath) }
+    } finally {
+        [IO.File]::Delete($readyTemp)
+    }
     Write-TypeMateProgress "complete" 100 "sage_complete" "complete"
     exit 0
 } catch {

@@ -70,7 +70,7 @@ class HotkeySettings {
         add({ id: "vlcJumpForward", group: "Видео", title: "Короткая перемотка вперёд", description: "Перематывает VLC на его самый короткий шаг вперёд, сохраняя фокус в редакторе.", context: "typingWithVlc", contextName: "Редактор + VLC", defaultBinding: "!Right", handler: ObjBindMethod(this, "VlcJumpVeryShortAction", true) })
         add({ id: "vlcPlayPause", group: "Видео", title: "Пауза / перемотка вперед", description: "Короткое нажатие ставит VLC на паузу или продолжает воспроизведение. Удержание плавно перематывает вперед с ускорением.", context: "vlcControl", contextName: "В любом окне при VLC", defaultBinding: "CapsLock", handler: ObjBindMethod(this, "VlcPlayPauseAction") })
         add({ id: "vlcJumpFromEnd", group: "Видео", title: "Перейти за несколько минут до конца записи", description: "Открывает поле, где можно указать, сколько минут должно остаться до конца записи.", context: "vlcOpen", contextName: "При открытом VLC", defaultBinding: "^!J", handler: ObjBindMethod(this, "VlcJumpFromEndAction") })
-        add({ id: "vlcEndAliasPlayPause", group: "Видео", title: "Перемотать VLC назад", description: "Короткое нажатие отматывает на один шаг. Удержание ускоряет перемотку и даёт услышать фрагменты речи.", context: "vlcControl", contextName: "В любом окне при VLC", defaultBinding: "+CapsLock", handler: ObjBindMethod(this, "VlcRewindAction") })
+        add({ id: "vlcEndAliasPlayPause", group: "Видео", title: "Перемотать VLC назад", description: "Короткое нажатие отматывает на один шаг. Удержание ускоряет перемотку и даёт услышать фрагменты речи. После перемотки запись играет дальше.", context: "vlcControl", contextName: "В любом окне при VLC", defaultBinding: "+CapsLock", handler: ObjBindMethod(this, "VlcRewindAction") })
 
         plainNameDefaults := ["!1", "!2", "!3", "!4", "!5", "!6", "!7", "!8", "!9", "!0", "!-", "!="]
         changeNameDefaults := ["^1", "^2", "^3", "^4", "^5", "^6", "^7", "^8", "^9", "^0", "^-", "^="]
@@ -789,21 +789,18 @@ class HotkeySettings {
         this.ReleaseStuckInputState()
         EnvSet("TYPEMATE_RELEASE_MODIFIERS_ON_START", "1")
         EnvSet("TYPEMATE_LAUNCH_MODE", Dashboard.IsOpen() ? "open" : "background")
-        ; #SingleInstance Off makes Reload() unreliable (can leave a half-dead instance).
-        ; Start a clean process, then exit this one after releasing the instance mutex.
+        ; The replacement waits for this process to exit before registering hotkeys.
         SetTimer(() => HotkeySettings.RestartProcessClean(), -30)
     }
 
     static RestartProcessClean(*) {
         this.ReleaseStuckInputState()
-        ; Drop our tray icon before the replacement process adds its own.
-        try AppController.HideTrayIcon()
-        try AppLaunch.ReleaseMutex()
+        restartArgument := " --restart-after=" DllCall("GetCurrentProcessId", "UInt")
         try {
             if A_IsCompiled
-                Run('"' A_ScriptFullPath '"', A_ScriptDir)
+                Run('"' A_ScriptFullPath '"' restartArgument, A_ScriptDir, "Hide")
             else
-                Run(Format('"{1}" "{2}"', A_AhkPath, A_ScriptFullPath), A_ScriptDir)
+                Run(Format('"{1}" "{2}"', A_AhkPath, A_ScriptFullPath) restartArgument, A_ScriptDir, "Hide")
         } catch as err {
             try AppErrorHandler.Report("HotkeySettings.RestartProcessClean", err)
             return

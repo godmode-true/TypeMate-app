@@ -181,13 +181,23 @@ class AppLaunch {
     static ReleaseMutex(*) {
         global TYPEMATE_INSTANCE_MUTEX
 
-        if TYPEMATE_INSTANCE_MUTEX {
-            try DllCall("CloseHandle", "Ptr", TYPEMATE_INSTANCE_MUTEX)
-            TYPEMATE_INSTANCE_MUTEX := 0
-        } else if AppLaunch.mutex {
-            try DllCall("CloseHandle", "Ptr", AppLaunch.mutex)
-            AppLaunch.mutex := 0
-        }
+        handle := TYPEMATE_INSTANCE_MUTEX
+        TYPEMATE_INSTANCE_MUTEX := 0
+        this.mutex := 0
+        if handle
+            try DllCall("CloseHandle", "Ptr", handle)
+    }
+
+    static WaitForRestartParent() {
+        if (A_Args.Length != 1 || !RegExMatch(A_Args[1], "^--restart-after=(\d+)$", &parent))
+            return true
+
+        ; SYNCHRONIZE only. The old process must finish releasing its hooks.
+        process := DllCall("OpenProcess", "UInt", 0x00100000, "Int", 0, "UInt", parent[1], "Ptr")
+        if !process
+            return A_LastError = 87 ; The predecessor has already exited.
+        try return DllCall("WaitForSingleObject", "Ptr", process, "UInt", 15000, "UInt") = 0
+        finally DllCall("CloseHandle", "Ptr", process)
     }
 
     static CreateReceiver() {

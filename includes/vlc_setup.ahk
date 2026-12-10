@@ -46,21 +46,15 @@ class VlcSetup {
         if (programFilesX86 != "")
             this.AddCandidate(candidates, programFilesX86 "\VideoLAN\VLC\vlc.exe")
 
+        installed := { found: false, path: "", version: "" }
         for path in candidates {
-            if FileExist(path) {
-                return {
-                    found: true,
-                    path: path,
-                    version: this.GetFileVersion(path)
-                }
-            }
+            if !FileExist(path)
+                continue
+            version := this.GetFileVersion(path)
+            if !installed.found || (version != "" && (installed.version = "" || VerCompare(version, installed.version) > 0))
+                installed := { found: true, path: path, version: version }
         }
-
-        return {
-            found: false,
-            path: "",
-            version: ""
-        }
+        return installed
     }
 
     static ApplyConfig(allowWhileRunning := false) {

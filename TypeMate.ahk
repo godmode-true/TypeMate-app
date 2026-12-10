@@ -192,6 +192,9 @@ if (A_Args.Length = 2 && (A_Args[1] = "--open-or-create-text" || A_Args[1] = "--
     ExitApp(ShellContextMenu.CreateCompanionText(A_Args[2], A_Args[1] = "--open-or-create-text-interview", true))
 }
 
+if !AppLaunch.WaitForRestartParent()
+    ExitApp(1)
+
 ; КОНФИГ СКРИПТА
 try ProcessSetPriority("High")
 TYPEMATE_EXIT_CLEANUP_DONE := false

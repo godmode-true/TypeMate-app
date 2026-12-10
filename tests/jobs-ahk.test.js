@@ -395,7 +395,8 @@ test("dashboard Show wiring keeps delegates, shell host, and progress summary", 
   assert.match(sageSetupSource, /command := installed\.python " " this\.QuoteArg\(clientPath\)/u);
   assert.doesNotMatch(sageSetupSource, /cmd\.exe \/c .*--output/u);
   assert.match(sageSetupSource, /static StopServer/u);
-  assert.match(installSageScriptSource, /python=\$pythonExe/u);
+  assert.match(installSageScriptSource, /python=\$venvPython/u);
+  assert.match(installSageScriptSource, /\[IO\.File\]::Replace\(\$readyTemp, \$readyPath/u);
 });
 
 test("dashboard CSS modules compose the WebView stylesheet in section order", () => {
@@ -715,7 +716,8 @@ test("TypeMate single-instance startup is owned by a named mutex without AHK rep
     appLaunchSource,
     /static AcquireInstanceOrExit\(\)[\s\S]*?this\.mutex := this\.AcquireMutex\(\)[\s\S]*?OnExit\(ObjBindMethod\(this, "ReleaseMutex"\), 1\)[\s\S]*?SignalExistingInstance\(0, "transcribe", this\.transcribePath\)[\s\S]*?SignalExistingInstance\(0, "media", this\.mediaPath, "", this\.mediaStartSecond\)[\s\S]*?SignalExistingInstance\(0, "dashboard"\)/u,
   );
-  assert.match(appLaunchSource, /static ReleaseMutex\(\*\)[\s\S]*?CloseHandle[\s\S]*?TYPEMATE_INSTANCE_MUTEX := 0/u);
+  assert.match(appLaunchSource, /static ReleaseMutex\(\*\)[\s\S]*?TYPEMATE_INSTANCE_MUTEX := 0[\s\S]*?this\.mutex := 0[\s\S]*?CloseHandle/u);
+  assert.match(appSource, /if !AppLaunch\.WaitForRestartParent\(\)[\s\S]*?OnExit\(TypeMateCleanupOnExit/u);
 });
 
 test("dashboard hotkey stays guarded without dropping held modifiers", () => {
@@ -780,7 +782,7 @@ test("keyboard state is guarded without releasing physically held hotkey modifie
   );
   assert.match(
     hotkeysSource,
-    /static RestartProcessClean\(\*\)[\s\S]*?AppController\.HideTrayIcon\(\)[\s\S]*?AppLaunch\.ReleaseMutex\(\)[\s\S]*?ExitApp\(\)/u,
+    /static RestartProcessClean\(\*\)[\s\S]*?" --restart-after=" DllCall\("GetCurrentProcessId", "UInt"\)[\s\S]*?ExitApp\(\)/u,
   );
   assert.doesNotMatch(hotkeysSource, /SetTimer\(\(\) => Reload\(\), -30\)/u);
 

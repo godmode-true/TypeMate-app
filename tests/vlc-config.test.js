@@ -1695,8 +1695,8 @@ test("VLC user playback hotkeys cancel every delayed timeline restore generation
       rewindBody,
       /ScrubStepSeconds\(startTick, tick,\s*VlcController\.rewindBaseStepSeconds, VlcController\.rewindMaxStepSeconds\)[\s\S]*?AdvanceScrubPosition\([\s\S]*?-stepSeconds/u,
     );
-    assert.match(rewindBody, /lastSeekTick := A_TickCount[\s\S]*?if .*ShouldContinueHotkeyHold[\s\S]*?break[\s\S]*?ForceResumeScrub\(\)/u);
-    assert.match(rewindBody, /if resumeForHearing && VlcController\.SendScrubCommand\("pl_forcepause"/u);
+    assert.match(rewindBody, /if needsResume && VlcController\.ForceResumeScrub\(\)[\s\S]*?first := false[\s\S]*?if .*ShouldContinueHotkeyHold/u);
+    assert.doesNotMatch(rewindBody, /pl_forcepause|pl_pause/u);
     assert.match(rewindBody, /KeyWait\(triggerKey\)[\s\S]*?transportGesture := ""/u);
   }
 });
