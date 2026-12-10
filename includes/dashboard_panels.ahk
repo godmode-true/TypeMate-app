@@ -132,7 +132,7 @@ class DashboardPanels {
                                         <div class='respondent-field'>
                                             <span class='respondent-hotkey' title='Вставляет имя участника __INDEX__ в редакторе'><kbd>__KEY__</kbd></span>
                                             <span class='inline-completion-field'>
-                                                <input class='respondent-input' data-inline-source='names' type='text' maxlength='80' autocomplete='off' spellcheck='false' data-index='__INDEX__' value='__NAME__' placeholder='__DEFAULT_NAME__' aria-label='Имя участника __INDEX__'>
+                                                <input class='respondent-input' data-inline-source='participantName' type='text' maxlength='80' autocomplete='off' spellcheck='false' data-index='__INDEX__' value='__NAME__' placeholder='__DEFAULT_NAME__' aria-label='Имя участника __INDEX__'>
                                             </span>
                                             <button class='secondary-button danger-button respondent-reset' type='button' data-index='__INDEX__'__RESET_DISABLED__>Сбросить</button>
                                         </div>
@@ -458,10 +458,10 @@ class DashboardPanels {
             (
                             <div class='settings-row settings-row--control settings-row--stacked vscode-ignore-row'>
                                 <span class='setting-body'>
-                                    <span class='setting-title'>Исключения повторов</span>
-                                    <span class='setting-folder-value'>Слова или пары, которые не надо подсвечивать как повтор. Одна строка — одно исключение: например, «да» отключит «да да».</span>
+                                    <label class='setting-title' for='vscode-setting-repeatedWordIgnorePairs'>Исключения повторов</label>
+                                    <span class='setting-folder-value' id='vscode-setting-repeatedWordIgnorePairs-description'>Слова или пары, которые не надо подсвечивать как повтор. Одна строка — одно исключение: например, «да» отключит «да да».</span>
                                 </span>
-                                <textarea class='vscode-setting-textarea' id='vscode-setting-repeatedWordIgnorePairs' data-id='repeatedWordIgnorePairs' data-default='' rows='5' spellcheck='false' placeholder='да&#10;ха ха&#10;Duran Duran'>__VALUE__</textarea>
+                                <textarea class='vscode-setting-textarea' id='vscode-setting-repeatedWordIgnorePairs' aria-describedby='vscode-setting-repeatedWordIgnorePairs-description' data-id='repeatedWordIgnorePairs' data-default='' rows='5' spellcheck='false' placeholder='да&#10;ха ха&#10;Duran Duran'>__VALUE__</textarea>
                             </div>
             )"
 
@@ -474,10 +474,10 @@ class DashboardPanels {
             (
                             <div class='settings-row settings-row--control settings-row--stacked vscode-ignore-row'>
                                 <span class='setting-body'>
-                                    <span class='setting-title'>Исключения Sage</span>
-                                    <span class='setting-folder-value'>Слова и фразы, которые ручная проверка Sage не должна подчеркивать. Словарь имен и сокращения TypeMate учитываются автоматически; сюда добавляйте только ложные срабатывания модели.</span>
+                                    <label class='setting-title' for='vscode-setting-sageCorrectionIgnoreWords'>Исключения Sage</label>
+                                    <span class='setting-folder-value' id='vscode-setting-sageCorrectionIgnoreWords-description'>Слова и фразы, которые ручная проверка Sage не должна подчеркивать. Словарь имен и сокращения TypeMate учитываются автоматически; сюда добавляйте только ложные срабатывания модели.</span>
                                 </span>
-                                <textarea class='vscode-setting-textarea' id='vscode-setting-sageCorrectionIgnoreWords' data-id='sageCorrectionIgnoreWords' data-default='' rows='5' spellcheck='false' placeholder='Русиля&#10;отъедать&#10;RRP'>__VALUE__</textarea>
+                                <textarea class='vscode-setting-textarea' id='vscode-setting-sageCorrectionIgnoreWords' aria-describedby='vscode-setting-sageCorrectionIgnoreWords-description' data-id='sageCorrectionIgnoreWords' data-default='' rows='5' spellcheck='false' placeholder='Русиля&#10;отъедать&#10;RRP'>__VALUE__</textarea>
                             </div>
             )"
 
@@ -531,10 +531,10 @@ class DashboardPanels {
             (
                             <div class='settings-row settings-row--control settings-row--stacked vscode-ignore-row'>
                                 <span class='setting-body'>
-                                    <span class='setting-title'>Исключения капитализации</span>
-                                    <span class='setting-folder-value'>Слова с особым регистром вроде iPhone и iOS. TypeMate подставит правильное написание вместо Iphone или Ios после реплики респондента и в других безопасных местах. Встроенный список уже включен; здесь можно добавить свои, по одному на строку.</span>
+                                    <label class='setting-title' for='vscode-setting-capitalizationExceptions'>Исключения капитализации</label>
+                                    <span class='setting-folder-value' id='vscode-setting-capitalizationExceptions-description'>Слова с особым регистром вроде iPhone и iOS. TypeMate подставит правильное написание вместо Iphone или Ios после реплики респондента и в других безопасных местах. Встроенный список уже включен; здесь можно добавить свои, по одному на строку.</span>
                                 </span>
-                                <textarea class='vscode-setting-textarea' id='vscode-setting-capitalizationExceptions' data-id='capitalizationExceptions' data-default='' rows='5' spellcheck='false' placeholder='ChatGPT&#10;Ozon&#10;Wildberries'>__VALUE__</textarea>
+                                <textarea class='vscode-setting-textarea' id='vscode-setting-capitalizationExceptions' aria-describedby='vscode-setting-capitalizationExceptions-description' data-id='capitalizationExceptions' data-default='' rows='5' spellcheck='false' placeholder='ChatGPT&#10;Ozon&#10;Wildberries'>__VALUE__</textarea>
                             </div>
             )"
 

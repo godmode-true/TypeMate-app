@@ -172,6 +172,12 @@ class DashboardAppCssModals {
                     box-shadow: var(--focus-ring);
                 }
 
+                .name-collection-suggestions:not([hidden]) {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: var(--space-2);
+                }
+
                 .hotstring-add-modal.name-collection-add-modal .name-collection-add-actions {
                     display: flex;
                     width: 100%;

@@ -272,8 +272,6 @@
                 reviewGroups.Push({ title: "Sage: предложения модели (не применены)", rows: sageSuggestChanges })
         }
 
-        if applyGrammar && IsObject(job)
-            this.ClearPolishCheckpoint(job)
         return this.SubtitleRecordsToSrt(records)
     }
 
@@ -1764,9 +1762,11 @@
                 index += 1
             }
         }
-        this.WriteTextAtomic(correctionsPath, lines)
+        if !this.WriteTextAtomic(correctionsPath, lines)
+            return false
 
         reviewLines := ""
+        reviewCount := 0
         if IsObject(reviewRows) {
             for row in reviewRows {
                 if !IsObject(row)
@@ -1777,14 +1777,14 @@
                 if (before = "" || after = "")
                     continue
                 reviewLines .= '"' this.JsonEscape(before) '","' this.JsonEscape(after) '","' this.JsonEscape(kind) '"`n'
+                reviewCount += 1
             }
         }
-        this.WriteTextAtomic(reviewsPath, reviewLines)
+        if !this.WriteTextAtomic(reviewsPath, reviewLines)
+            return false
 
-        IniWrite(sourceRevision, metaPath, "Checkpoint", "sourceRevision")
-        IniWrite(done, metaPath, "Checkpoint", "done")
-        IniWrite(total, metaPath, "Checkpoint", "total")
-        return true
+        metadata := "[Checkpoint]`nsourceRevision=" sourceRevision "`ndone=" done "`ntotal=" total "`nreviewCount=" reviewCount "`n"
+        return this.WriteTextAtomic(metaPath, metadata)
     }
 
     static LoadPolishCheckpoint(job) {
@@ -1812,9 +1812,12 @@
             if RegExMatch(line, '^"((?:\\.|[^"\\])*)"\s*$', &match)
                 corrected.Push(this.JsonUnescape(match[1]))
         }
+        if (corrected.Length < done)
+            return ""
         while (corrected.Length > done)
             corrected.Pop()
 
+        reviewCount := Integer(IniRead(metaPath, "Checkpoint", "reviewCount", "-1"))
         reviewRows := []
         try reviewRaw := FileRead(reviewsPath, "UTF-8")
         catch
@@ -1832,6 +1835,11 @@
                     kind: this.JsonUnescape(match[3])
                 })
             }
+        }
+
+        if (reviewCount >= 0) {
+            while (reviewRows.Length > reviewCount)
+                reviewRows.Pop()
         }
 
         return {

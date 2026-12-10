@@ -46,9 +46,11 @@
                     continue
                 }
 
-                this.SetJobResumePartial(job.id, this.LastSonaEndSecond(this.SonaRawPath(job)) > 0)
-                this.SetJobStatus(job.id, "queued",
-                    "TypeMate был перезапущен или процесс распознавания пропал. Запускаю файл заново.")
+                resumeSecond := this.TranscriptionResumeSecond(job)
+                this.SetJobResumePartial(job.id, resumeSecond > 0)
+                this.SetJobStatus(job.id, "queued", resumeSecond > 0
+                    ? "TypeMate продолжит распознавание с сохранённого фрагмента."
+                    : "Процесс распознавания прервался. Запускаю файл заново.")
                 recovered := true
                 continue
             }
@@ -61,9 +63,9 @@
 
             if (job.status = "failed" && this.IsTransientTranscriptionFailure(job)) {
                 this.SetJobTranscriptionPid(job.id, 0)
-                this.SetJobResumePartial(job.id, this.LastSonaEndSecond(this.SonaRawPath(job)) > 0)
+                this.SetJobResumePartial(job.id, this.TranscriptionResumeSecond(job) > 0)
                 this.SetJobStatus(job.id, "queued",
-                    "Предыдущий сбой был связан с временной блокировкой progress.json. Запускаю файл заново.")
+                    "Предыдущий сбой был связан с временной блокировкой progress.json. Возобновляю работу.")
                 recovered := true
             }
         }
@@ -148,7 +150,7 @@
             return false
 
         resume := IniRead(this.JobInfoPath(job.id), "Job", "resumePartialTranscription", "0")
-        return resume = "1" && this.LastSonaEndSecond(this.SonaRawPath(job)) > 0
+        return resume = "1" && this.TranscriptionResumeSecond(job) > 0
     }
 
     static JobTranscriptionPid(jobId) {

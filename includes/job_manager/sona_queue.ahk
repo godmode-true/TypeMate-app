@@ -148,9 +148,11 @@
         }
 
         if (job.status = "transcribing" && !this.IsJobRunning(job.id)) {
-            this.SetJobResumePartial(job.id, this.LastSonaEndSecond(this.SonaRawPath(job)) > 0)
-            this.SetJobStatus(job.id, "queued",
-                "Предыдущий запуск распознавания прервался. TypeMate запускает файл заново.")
+            resumeSecond := this.TranscriptionResumeSecond(job)
+            this.SetJobResumePartial(job.id, resumeSecond > 0)
+            this.SetJobStatus(job.id, "queued", resumeSecond > 0
+                ? "Продолжаю распознавание с сохранённого фрагмента."
+                : "Предыдущий запуск распознавания прервался. Запускаю файл заново.")
         } else if (job.status = "transcribing") {
             SetTimer(this.retryCallback, 0)
             return

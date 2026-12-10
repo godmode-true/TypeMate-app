@@ -19,6 +19,11 @@ class AppPaths {
         return this.PersistentUserDataDir() "\names.txt"
     }
 
+    static GivenNamesPath() {
+        file := "vscode-extension\typemate-vscode\dictionaries\given-names.txt"
+        return A_IsCompiled ? this.RuntimeFile(file) : A_ScriptDir "\" file
+    }
+
     static NamesLegacyFile() {
         return A_IsCompiled
             ? A_ScriptDir "\..\data\names.txt"

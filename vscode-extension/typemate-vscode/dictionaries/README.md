@@ -3,6 +3,37 @@
 TypeMate checks Russian spelling locally. It uses RusSpell, CSpell, a curated
 interview vocabulary, and Russian names from publicly available sources.
 
+## Participant given names
+
+The given-names.txt file supplies the same offline reference list to the name
+fields and the transcript's speaker-label check. It contains first names and
+published spelling variants. The local participant dictionary has priority in
+suggestions.
+
+- Kazakhstan Bureau of National Statistics, 2021 census. Sheets 1.1, 3.1, 3.2
+  and 5.1 supply Kazakh, Russian and Uzbek given names. The selection keeps
+  names with at least 30 carriers for the first two groups and 15 for the Uzbek
+  list. [Tables](https://stat.gov.kz/ru/national/2021/) · [Use of data](https://stat.gov.kz/ru/description/)
+- The Kyrgyz Republic's civil registry adds popular 2024 names. Its source
+  files are attributed to the state institution Kyzmat (CC BY).
+  [Girls](https://data.gov.kg/dataset/tott-10-nonyjirphbix-nmeh-debohek) · [Boys](https://data.gov.kg/dataset/tott-10-nonyjirphbix-nmeh-majibhnkob)
+- The Uzbek Ministry of Justice's 2023 statistics and the State Statistical
+  Committee of Azerbaijan's 2025 yearbook add the published top given names in
+  their original spellings. [Uzbek registry statistics](https://kun.uz/90976304) · [Azerbaijan yearbook](https://stat.gov.az/menu/6/statistical_yearbooks/source/WM_2026.pdf#page=24)
+- US Social Security Administration national counts add names with at least
+  250 total registrations across the 1985, 1995, 2005, 2015 and 2024 tables.
+  [SSA data](https://www.ssa.gov/oact/babynames/limits.html)
+- Wikidata adds native name statements (P1705) from items classified as given
+  names (P31) with a sitelink, plus their Russian labels when present. The
+  selection covers neighbouring countries and foreign names.
+  [CC0 data](https://www.wikidata.org/wiki/Wikidata:Licensing)
+
+Sources were retrieved on 11 December 2026. The pipeline normalizes Unicode
+and hyphens, filters metadata and mixed-script entries, collapses case and
+е/ё duplicates, and orders the result by the strongest available frequency
+signal. The reference file ships with TypeMate and contains public given
+names and spelling variants.
+
 ## English keyboard correction vocabulary
 
 `en-layout-wordfreq.txt` is a subset of the English large word list in

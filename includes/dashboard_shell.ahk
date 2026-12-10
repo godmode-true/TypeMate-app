@@ -427,6 +427,7 @@ class DashboardShell {
                                     <span class='visually-hidden'>Имена</span>
                                     <textarea id='nameCollectionAddInput' rows='6' spellcheck='false' placeholder='Малика&#10;Екатерина&#10;Алексей, Жулдыз'></textarea>
                                 </label>
+                                <div class='name-collection-suggestions' id='nameCollectionSuggestions' role='group' aria-label='Варианты имён' hidden></div>
                                 <div class='name-collection-add-actions hotstring-global-actions'>
                                     <button class='primary-button' id='nameCollectionAddSave' type='submit'>Добавить</button>
                                     <button class='secondary-button' id='nameCollectionAddCancel' type='button'>Отменить</button>

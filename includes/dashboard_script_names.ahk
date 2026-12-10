@@ -93,7 +93,7 @@ class DashboardScriptNames {
                     var seen = Object.create(null);
                     var result = [];
                     String(value || '').split(/[\n,;]+/).forEach(function (raw) {
-                        var name = normalizeNameText(raw);
+                        var name = normalizeNameText(participantNameInputValue(raw));
                         var key = nameKey(name);
                         if (!name || seen[key]) {
                             return;
@@ -130,7 +130,7 @@ class DashboardScriptNames {
                     return String(name || '').toLocaleLowerCase('ru-RU').indexOf(query) !== -1;
                 }
 
-                function allDictionarySearchNames() {
+                function allDictionarySearchNames(editedInput) {
                     var seen = Object.create(null);
                     var result = [];
 
@@ -146,7 +146,7 @@ class DashboardScriptNames {
 
                     respondentInputs.forEach(function (input) {
                         var row = input.closest('.respondent-row');
-                        var value = respondentResolvedName(input);
+                        var value = input === editedInput ? respondentSavedName(input) : respondentResolvedName(input);
                         var defaultName = row ? String(row.dataset.default || '') : '';
                         if (value && value !== defaultName) {
                             pushName(value);
@@ -246,6 +246,7 @@ class DashboardScriptNames {
                     row.classList.add('is-editing');
                     var input = abbr.querySelector('.name-result-edit-input');
                     if (input) {
+                        filterParticipantNameInput(input);
                         setTimeout(function () {
                             input.focus();
                             input.select();
@@ -543,7 +544,7 @@ class DashboardScriptNames {
                     }
 
                     oldName = normalizeNameText(oldName);
-                    newName = normalizeNameText(newName);
+                    newName = normalizeNameText(participantNameInputValue(newName));
                     if (!newName) {
                         setNamesMessage('Имя не может быть пустым.', true);
                         return;
@@ -588,6 +589,7 @@ class DashboardScriptNames {
 
                     if (nameCollectionAddInput) {
                         nameCollectionAddInput.value = '';
+                        renderNameCollectionSuggestions();
                     }
                     if (nameCollectionAddModalMessage) {
                         nameCollectionAddModalMessage.textContent = '';
@@ -706,7 +708,7 @@ class DashboardScriptNames {
                 }
 
                 function respondentEnteredName(input) {
-                    return input ? input.value.trim() : '';
+                    return input ? participantNameInputValue(input.value) : '';
                 }
 
                 function respondentResolvedName(input) {
@@ -895,6 +897,7 @@ class DashboardScriptNames {
 
                     respondentInputs.forEach(function (input) {
                         input.dataset.saved = respondentResolvedName(input);
+                        filterParticipantNameInput(input);
                         syncRespondentRow(input);
                         input.addEventListener('input', function () {
                             syncRespondentRow(input);
@@ -960,6 +963,32 @@ class DashboardScriptNames {
                     }, 0);
                 }
 
+                function renderNameCollectionSuggestions() {
+                    const list = document.getElementById('nameCollectionSuggestions');
+                    const input = nameCollectionAddInput;
+                    const value = input.value;
+                    const start = Math.max(value.lastIndexOf('\n'), value.lastIndexOf(','), value.lastIndexOf(';')) + 1;
+                    const fragment = value.slice(start);
+                    const typed = fragment.trimStart();
+                    const matches = typed && value.length === input.selectionStart && input.selectionStart === input.selectionEnd
+                        ? participantNameCompletions(typed, allDictionarySearchNames(), referenceNameIndex, 5) : [];
+                    list.replaceChildren();
+                    list.hidden = !matches.length;
+                    for (const name of matches) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'secondary-button';
+                        button.textContent = name;
+                        button.addEventListener('click', function () {
+                            input.value = value.slice(0, value.length - typed.length) + name + '\n';
+                            input.focus();
+                            input.setSelectionRange(input.value.length, input.value.length);
+                            input.dispatchEvent(new Event('input', { bubbles: true }));
+                        });
+                        list.appendChild(button);
+                    }
+                }
+
                 function bindNameCollectionControls() {
                     if (nameCollectionAddToggle) {
                         nameCollectionAddToggle.addEventListener('click', openNameCollectionAddModal);
@@ -989,7 +1018,10 @@ class DashboardScriptNames {
                         });
                     }
                     if (nameCollectionAddInput) {
+                        filterParticipantNameInput(nameCollectionAddInput, true);
                         nameCollectionAddInput.addEventListener('input', updateNameCollectionDuplicateWarningFromInput);
+                        nameCollectionAddInput.addEventListener('input', renderNameCollectionSuggestions);
+                        nameCollectionAddInput.addEventListener('click', renderNameCollectionSuggestions);
                     }
                     if (nameCollectionModalClose) {
                         nameCollectionModalClose.addEventListener('click', closeNameCollectionModal);

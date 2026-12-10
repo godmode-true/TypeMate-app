@@ -4,6 +4,7 @@ class DashboardScript {
         return UiWebView.DragScrollScript()
             . UiWebView.PaintToggleScript()
             . UiWebView.InlineCompletionScript()
+            . NameInputDialog.InputScript()
             . HotstringBrandSuggestions.Script()
             . DashboardScriptBootstrap.Part()
             . DashboardScriptSelect.Part()

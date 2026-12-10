@@ -245,6 +245,9 @@ class DashboardScriptSearchInputs {
 
                 function dashboardFieldCompletion(input) {
                     var source = input.dataset.inlineSource || input.id;
+                    if (source === 'participantName') {
+                        return participantNameCompletions(input.value, allDictionarySearchNames(input), referenceNameIndex)[0] || '';
+                    }
                     var key = source === 'names' ? 'nameCollectionSearch'
                         : source === 'shortcutReplacement' ? 'hotstringGlobalReplacement' : source;
                     var choices = searchInputSuggestionCache[key];

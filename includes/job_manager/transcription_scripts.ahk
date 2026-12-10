@@ -786,6 +786,64 @@ function Get-RawLastEndSecond([string]$Path) {
     return $last
 }
 
+function Save-SonaCheckpoint([double]$Offset) {
+    $raw = [IO.File]::Open($rawPath, 'Open', 'ReadWrite', 'Read')
+    try {
+        $raw.Flush($true)
+        $value = (Format-Invariant $Offset) + '|' + $raw.Length
+    } finally {
+        $raw.Dispose()
+    }
+
+    $path = $rawPath + '.checkpoint'
+    $tempPath = $path + '.tmp'
+    try {
+        $temp = [IO.File]::Open($tempPath, 'Create', 'Write', 'None')
+        try {
+            $bytes = $utf8.GetBytes($value)
+            $temp.Write($bytes, 0, $bytes.Length)
+            $temp.Flush($true)
+        } finally {
+            $temp.Dispose()
+        }
+        if ([IO.File]::Exists($path)) {
+            [IO.File]::Replace($tempPath, $path, [NullString]::Value)
+        } else {
+            [IO.File]::Move($tempPath, $path)
+        }
+    } finally {
+        [IO.File]::Delete($tempPath)
+    }
+}
+
+function Restore-SonaCheckpoint {
+    $path = $rawPath + '.checkpoint'
+    if (-not [IO.File]::Exists($path)) {
+        return Get-RawLastEndSecond $rawPath
+    }
+
+    $value = [IO.File]::ReadAllText($path, $utf8)
+    if ($value -notmatch '^([0-9]{1,9}(?:\.[0-9]{1,6})?)\|([0-9]{1,15})\z' -or -not [IO.File]::Exists($rawPath)) {
+        return 0
+    }
+
+    $offset = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
+    $length = [long]$Matches[2]
+    $raw = [IO.File]::Open($rawPath, 'Open', 'ReadWrite', 'Read')
+    try {
+        if ($raw.Length -lt $length) {
+            return 0
+        }
+        if ($raw.Length -gt $length) {
+            $raw.SetLength($length)
+            $raw.Flush($true)
+        }
+        return $offset
+    } finally {
+        $raw.Dispose()
+    }
+}
+
 function Clean-SonaText([string]$Text) {
     $Text = $Text -replace '\[_BEG_\]', ''
     $Text = $Text -replace '\[_TT_[^\]]*\]', ''
@@ -1094,7 +1152,7 @@ if ($prepareOnly) {
     exit 0
 }
 $knownDuration = $durationSeconds -gt 0
-$resumeOffset = if ($resumePartial) { Get-RawLastEndSecond $rawPath } else { [double]0 }
+$resumeOffset = if ($resumePartial) { Restore-SonaCheckpoint } else { [double]0 }
 if ($knownDuration -and $resumeOffset -gt $durationSeconds) {
     $resumeOffset = $durationSeconds
 }
@@ -1109,6 +1167,7 @@ if ($resumeOffset -gt 0) {
     Write-Log 'Chunked transcription started.'
 }
 
+Save-SonaCheckpoint $resumeOffset
 $transcriptionMedia = if ($skipPreparation) { Select-TranscriptionMedia } else { Prepare-EnhancedMedia }
 if ($transcriptionMedia -ne $media) {
     Write-Log ('Transcription will use enhanced media: ' + $transcriptionMedia)
@@ -1188,12 +1247,13 @@ while (($knownDuration -and $offset -lt ($durationSeconds - 0.05)) -or (-not $kn
     }
     Write-Log ('chunk ' + $index + ' converted=' + $result.converted + ' skipped=' + $result.skipped + ' rescued=' + $result.rescued + ' badWindows=' + $result.bad)
 
-    Remove-Item -LiteralPath $chunkWav, $ffmpegOut, $ffmpegErr, $sonaOut, $sonaErr -Force -ErrorAction SilentlyContinue
     $offset += $currentChunkSeconds
+    Save-SonaCheckpoint $offset
+    Remove-Item -LiteralPath $chunkWav, $ffmpegOut, $ffmpegErr, $sonaOut, $sonaErr -Force -ErrorAction SilentlyContinue
     $index += 1
 
     $donePercent = if ($knownDuration) { [Math]::Min($transcriptionProgressCap, [Math]::Floor(($offset * 100) / $durationSeconds)) } else { -1 }
-    Write-ProgressState $donePercent ('Фрагмент ' + $index + ' распознан.')
+    Write-ProgressState $donePercent ('Фрагмент ' + ($index - 1) + ' распознан.')
 }
 
 Write-ProgressState 100 'Расшифровка завершена.'

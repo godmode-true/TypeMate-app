@@ -3,6 +3,7 @@ class VlcSetup {
     static requiredVersion := "3.0.24"
     static httpPassword := "0000"
     static installPromptShownThisRun := false
+    static installing := false
     static installerPathEnvVar := "TYPEMATE_VLC_INSTALLER"
     static installerNames := Map(
         "x64", "vlc-3.0.24-win64.exe",
@@ -308,38 +309,45 @@ class VlcSetup {
     }
 
     static Install() {
-        installerPath := this.FindInstaller()
-        if (installerPath = "")
-            installerPath := this.DownloadInstaller()
-
-        if (installerPath = "")
+        if this.installing
             return false
-
+        this.installing := true
         try {
-            exitCode := HiddenProcess.RunWait('"' installerPath '" /S', "", 900000)
-        } catch as err {
-            ThemedDialog.Alert("VLC", "Не удалось запустить установщик VLC.`n`n" err.Message)
+            installerPath := this.FindInstaller()
+            if (installerPath = "")
+                installerPath := this.DownloadInstaller()
+
+            if (installerPath = "")
+                return false
+
+            try {
+                exitCode := HiddenProcess.RunWait('"' installerPath '" /S', "", 900000)
+            } catch as err {
+                ThemedDialog.Alert("VLC", "Не удалось запустить установщик VLC.`n`n" err.Message)
+                return false
+            }
+
+            if (exitCode != 0) {
+                ThemedDialog.Alert("VLC", "Установщик VLC завершился с кодом " exitCode ".")
+                return false
+            }
+
+            deadline := A_TickCount + 30000
+            while (A_TickCount < deadline) {
+                if this.FindInstallation().found
+                    return true
+                Sleep(250)
+            }
+
+            ThemedDialog.Alert(
+                "VLC",
+                "Установщик VLC завершился, но TypeMate пока не нашел vlc.exe.`n"
+                . "Если установка все еще идет, перезапусти TypeMate после завершения."
+            )
             return false
+        } finally {
+            this.installing := false
         }
-
-        if (exitCode != 0) {
-            ThemedDialog.Alert("VLC", "Установщик VLC завершился с кодом " exitCode ".")
-            return false
-        }
-
-        deadline := A_TickCount + 30000
-        while (A_TickCount < deadline) {
-            if this.FindInstallation().found
-                return true
-            Sleep(250)
-        }
-
-        ThemedDialog.Alert(
-            "VLC",
-            "Установщик VLC завершился, но TypeMate пока не нашел vlc.exe.`n"
-            . "Если установка все еще идет, перезапусти TypeMate после завершения."
-        )
-        return false
     }
 
     static FindInstaller() {

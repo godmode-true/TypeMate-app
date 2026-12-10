@@ -441,11 +441,12 @@ function restoreParticipantNamesIfUnchanged(restoredNames, expectedNames, expect
 }
 
 function normalizeParticipantDictionaryName(value) {
-  return String(value || "")
-    .trim()
-    .replace(/:+$/u, "")
-    .trim()
-    .replace(/\s+/gu, " ");
+  const name = String(value || "").normalize("NFC")
+    .replace(/[\p{Pd}−]/gu, "-")
+    .replace(/\s+/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{Nd} -]/gu, "")
+    .trim();
+  return /[\p{L}\p{Nd}]/u.test(name) ? name : "";
 }
 
 function addParticipantNames(names) {

@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const { normalizeWord } = require("./text-normalize");
 const { isLowercaseLetter } = require("./text-char-utils");
 const {
@@ -19,14 +21,17 @@ const SPEAKER_LABEL_PREFIX_PATTERN = /^(\s*)([^:\n]{1,80}?)(\s*):/u;
 const WORD_TOKEN_PATTERN = /[\p{L}]+/gu;
 const SINGLE_LETTER_AFTER_BOUNDARY_PATTERN = /^[\s,!?:;]$/u;
 const CYRILLIC_LETTER_PATTERN = /\p{Script=Cyrillic}/u;
-const LATIN_OR_NUMBER_LABEL_PATTERN = /^[A-Za-z0-9_.\-\s]+$/u;
 const COMMON_DOTTED_SINGLE_LETTER_ABBREVIATIONS = new Set(["г", "р", "ч"]);
 const BUILTIN_ROLE_LABEL_BASE_KEYS = new Set(
-  ["модератор", "интервьюер", "респондент", "участник", "участница", "ведущий", "ведущая"].map(normalizeWord),
+  [
+    "модератор", "интервьюер", "респондент", "участник", "участница", "ведущий", "ведущая",
+    "moderator", "interviewer", "interviewee", "respondent", "participant", "speaker", "host", "guest",
+  ].map(normalizeWord),
 );
 const NON_NAME_LABELS = new Set([
   "вопрос", "ответ", "тема", "примечание", "ремарка", "запись", "вывод", "выводы",
   "пример", "вступление", "заключение", "все", "хор", "спикер", "диктор",
+  "note", "notes", "topic", "question", "answer", "intro", "summary", "zoom",
   "модератор", "интервьюер", "респондент", "участник", "участница", "ведущий", "ведущая",
 ]);
 const PERSONAL_NAME_LABEL_PATTERN = /^\p{Lu}[\p{L}\p{M}]+(?:[-‐‑’'][\p{L}\p{M}]+)*(?:\s+[\p{L}\p{M}]+(?:[-‐‑’'][\p{L}\p{M}]+)*){0,3}$/u;
@@ -108,7 +113,7 @@ function collectNewParticipantNames(document, names, exceptionKeys) {
 
 function firstNaturalSpeakerNameWord(value) {
   const candidate = speakerNameCandidateFromLabel(value);
-  const match = candidate.match(/^[\p{L}]+(?:[’'`-][\p{L}]+)*/u);
+  const match = candidate.match(/^[\p{L}\p{M}]+(?:[-‐‑’'][\p{L}\p{M}]+)*/u);
   return match ? match[0] : "";
 }
 
@@ -290,10 +295,7 @@ function isBuiltInTechnicalSpeakerLabel(labelName, exceptionKeys) {
   if (exceptionKeys.has(key) || exceptionKeys.has(baseKey)) {
     return true;
   }
-  if (LATIN_OR_NUMBER_LABEL_PATTERN.test(normalized)) {
-    return true;
-  }
-  if (BUILTIN_ROLE_LABEL_BASE_KEYS.has(baseKey)) {
+  if (BUILTIN_ROLE_LABEL_BASE_KEYS.has(baseKey) || NON_NAME_LABELS.has(baseKey)) {
     return true;
   }
   if (isOneLetterLabel(normalized)) {
@@ -302,11 +304,32 @@ function isBuiltInTechnicalSpeakerLabel(labelName, exceptionKeys) {
   return false;
 }
 
-function isKnownSpeakerName(labelName, knownNameKeys) {
+let referenceSpeakerNameKeys;
+
+function readReferenceSpeakerNameKeys() {
+  if (!referenceSpeakerNameKeys) {
+    let content = "";
+    try {
+      content = fs.readFileSync(path.join(__dirname, "../dictionaries/given-names.txt"), "utf8");
+    } catch {
+      // Older or incomplete installations still use configured participants.
+    }
+    referenceSpeakerNameKeys = new Set(content.split(/\r?\n/u).filter(Boolean).map(referenceNameKey));
+  }
+  return referenceSpeakerNameKeys;
+}
+
+function referenceNameKey(name) {
+  return normalizeWord(name.normalize("NFC").replace(/[\p{Pd}−]/gu, "-").replace(/[’']/gu, "ʼ"));
+}
+
+function isKnownSpeakerName(labelName, knownNameKeys, referenceKeys) {
   const candidate = speakerNameCandidateFromLabel(labelName);
-  const fullKey = normalizeWord(candidate);
-  const firstWordKey = normalizeWord(firstNaturalSpeakerNameWord(candidate));
-  return (fullKey && knownNameKeys.has(fullKey)) || (firstWordKey && knownNameKeys.has(firstWordKey));
+  const firstWord = firstNaturalSpeakerNameWord(candidate);
+  return knownNameKeys.has(normalizeWord(candidate))
+    || knownNameKeys.has(normalizeWord(firstWord))
+    || referenceKeys.has(referenceNameKey(candidate))
+    || referenceKeys.has(referenceNameKey(firstWord));
 }
 
 function findUnknownSpeakerNameRanges(document, options = {}) {
@@ -325,22 +348,24 @@ function findUnknownSpeakerNameRanges(document, options = {}) {
     options.speakerLabelExceptionKeys instanceof Set
       ? options.speakerLabelExceptionKeys
       : collectSpeakerLabelExceptionKeys(options.speakerLabelExceptions || []);
+  const referenceKeys = readReferenceSpeakerNameKeys();
   const result = [];
 
   for (let line = 0; line < document.lineCount; line += 1) {
     const lineText = documentLineText(document, line);
     const parsed = parseSpeakerLabelCandidateInLine(lineText);
-    if (!parsed || !labelHasCyrillicLetter(parsed.labelName)) {
+    if (!parsed) {
       continue;
     }
     if (isBuiltInTechnicalSpeakerLabel(parsed.labelName, exceptionKeys)) {
       continue;
     }
-    if (isKnownSpeakerName(parsed.labelName, knownNameKeys)) {
+    const candidate = speakerNameCandidateFromLabel(parsed.labelName);
+    if ((!labelHasCyrillicLetter(candidate) && (!PERSONAL_NAME_LABEL_PATTERN.test(candidate) || !/\p{Ll}/u.test(candidate)))
+      || isKnownSpeakerName(parsed.labelName, knownNameKeys, referenceKeys)) {
       continue;
     }
 
-    const candidate = speakerNameCandidateFromLabel(parsed.labelName);
     const highlightLength = Math.max(1, candidate.length);
     result.push({
       start: { line, character: parsed.start },
@@ -475,7 +500,7 @@ function createSingleLetterWordFixPlan(document, problem) {
 
 function createUnknownSpeakerNameHoverDetails(match) {
   const name = String((match && (match.nameCandidate || match.labelName)) || "").trim();
-  return `Имени «${name}» нет в словаре имен TypeMate. Проверьте опечатку или добавьте имя/исключение через quick fix.`;
+  return `Имени «${name}» нет в справочнике и личном словаре TypeMate. Проверьте написание или добавьте имя через быстрые исправления.`;
 }
 
 function createSingleLetterWordHoverDetails(match) {

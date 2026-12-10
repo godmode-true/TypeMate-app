@@ -2,6 +2,7 @@ class WebView2Runtime {
     static clientGuid := "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
     static bootstrapperUrl := "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
     static installPromptShown := false
+    static installing := false
 
     static EnsureInstalled() {
         if this.IsInstalled()
@@ -39,34 +40,41 @@ class WebView2Runtime {
     }
 
     static Install() {
-        installerPath := A_Temp "\TypeMate-WebView2Setup.exe"
-
+        if this.installing
+            return false
+        this.installing := true
         try {
-            if FileExist(installerPath)
-                FileDelete(installerPath)
+            installerPath := A_Temp "\TypeMate-WebView2Setup.exe"
 
-            Download(this.bootstrapperUrl, installerPath)
-            HiddenProcess.RunWait('"' installerPath '" /silent /install', "", 900000)
-        } catch as err {
+            try {
+                if FileExist(installerPath)
+                    FileDelete(installerPath)
+
+                Download(this.bootstrapperUrl, installerPath)
+                HiddenProcess.RunWait('"' installerPath '" /silent /install', "", 900000)
+            } catch as err {
+                ThemedDialog.Alert(
+                    "WebView2 Runtime",
+                    "Не удалось автоматически установить WebView2 Runtime.`n`n"
+                    . "Можно установить вручную с сайта Microsoft:`n"
+                    . "https://developer.microsoft.com/microsoft-edge/webview2/`n`n"
+                    . err.Message
+                )
+                return false
+            }
+
+            if this.IsInstalled()
+                return true
+
             ThemedDialog.Alert(
                 "WebView2 Runtime",
-                "Не удалось автоматически установить WebView2 Runtime.`n`n"
-                . "Можно установить вручную с сайта Microsoft:`n"
-                . "https://developer.microsoft.com/microsoft-edge/webview2/`n`n"
-                . err.Message
+                "Установщик WebView2 завершился, но Runtime пока не найден.`n"
+                . "Попробуй перезапустить TypeMate или установить WebView2 Runtime вручную."
             )
             return false
+        } finally {
+            this.installing := false
         }
-
-        if this.IsInstalled()
-            return true
-
-        ThemedDialog.Alert(
-            "WebView2 Runtime",
-            "Установщик WebView2 завершился, но Runtime пока не найден.`n"
-            . "Попробуй перезапустить TypeMate или установить WebView2 Runtime вручную."
-        )
-        return false
     }
 
     static RegistryKeys() {

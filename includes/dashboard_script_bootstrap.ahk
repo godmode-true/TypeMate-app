@@ -78,6 +78,7 @@ class DashboardScriptBootstrap {
                 } catch (bootstrapError) {
                     namesBootstrapData = { collection: [] };
                 }
+                var referenceNameIndex = indexReferenceNames(namesBootstrapData.referenceNames);
                 var nameCollectionNames = Array.isArray(namesBootstrapData.collection)
                     ? namesBootstrapData.collection.map(function (entry) {
                         return String(entry && entry.name || entry || '').trim();

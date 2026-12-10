@@ -74,7 +74,7 @@ class NameInputDialog {
 
     static FallbackPrompt(index, currentName) {
         result := InputBox("Введите имя участника.", "Изменение имени участника №" index, "w360 h125", currentName)
-        return result.Result = "OK" ? result.Value : ""
+        return result.Result = "OK" ? NamesManager.CleanNameInput(result.Value) : ""
     }
 
     static OnMessage(state, message) {
@@ -82,7 +82,7 @@ class NameInputDialog {
         action := parts.Length >= 1 ? parts[1] : ""
         switch action {
             case "save":
-                state.value := parts.Length >= 2 ? this.UrlDecode(parts[2]) : ""
+                state.value := parts.Length >= 2 ? NamesManager.CleanNameInput(this.UrlDecode(parts[2])) : ""
                 state.result := "save"
             case "cancel":
                 state.result := "cancel"
@@ -142,39 +142,95 @@ class NameInputDialog {
         return StrReplace(html, "__CURRENT_NAME__", this.HtmlEscape(currentName))
     }
 
+    static InputScript() {
+        return "
+        (
+        function cleanParticipantNameInput(value, batch = false) {
+            return value.normalize('NFC').replace(/[\p{Pd}−]/gu, '-')
+                .replace(/\t/gu, batch ? '\n' : ' ')
+                .replace(/\p{Zs}/gu, ' ')
+                .replace(batch ? /[^\p{L}\p{M}\p{Nd} ,;\n-]/gu : /[^\p{L}\p{M}\p{Nd} -]/gu, '');
+        }
+
+        function filterParticipantNameInput(input, batch = false) {
+            function clean() {
+                const value = input.value;
+                const cleaned = cleanParticipantNameInput(value, batch);
+                if (value === cleaned) return false;
+                const start = cleanParticipantNameInput(value.slice(0, input.selectionStart), batch).length;
+                const end = cleanParticipantNameInput(value.slice(0, input.selectionEnd), batch).length;
+                input.value = cleaned;
+                input.setSelectionRange(start, end);
+                return true;
+            }
+            input.addEventListener('input', function (event) {
+                if (!event.isComposing) clean();
+            });
+            input.addEventListener('compositionend', function () {
+                if (clean()) input.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        }
+
+        function participantNameInputValue(value) {
+            const clean = cleanParticipantNameInput(value).trim().replace(/ +/g, ' ');
+            return /[\p{L}\p{Nd}]/u.test(clean) ? clean : '';
+        }
+
+        function indexReferenceNames(text) {
+            const index = new Map();
+            for (const name of String(text || '').split(/\r?\n/u)) {
+                if (!name) continue;
+                const key = inlineCompletionKey(name);
+                if (!index.has(key[0])) index.set(key[0], []);
+                index.get(key[0]).push({ name, key });
+            }
+            return index;
+        }
+
+        function participantNameCompletions(value, localNames, referenceIndex, limit = 1) {
+            const key = inlineCompletionKey(value);
+            if (!key || value !== value.trim()) return [];
+            const local = localNames.map(participantNameInputValue).filter(Boolean)
+                .map(name => ({ name, key: inlineCompletionKey(name) }));
+            const reference = referenceIndex.get(key[0]) || [];
+            if (limit === 1 && (local.some(entry => entry.key === key) || reference.some(entry => entry.key === key))) return [];
+            const result = new Map();
+            for (const entries of [local, reference]) {
+                for (const entry of entries) {
+                    if (entry.key.startsWith(key) && !result.has(entry.key)) result.set(entry.key, entry.name);
+                    if (result.size >= limit) return Array.from(result.values());
+                }
+            }
+            return Array.from(result.values());
+        }
+
+        )"
+    }
+
     static Script(suggestionsJson) {
         script := "
         (
         const suggestions = __SUGGESTIONS__;
+        const referenceIndex = indexReferenceNames(__GIVEN_NAMES__);
         const input = document.getElementById('nameInput');
         const form = document.getElementById('form');
         const saveButton = document.getElementById('saveButton');
         const inlineHint = document.getElementById('inlineHint');
 
-        function key(value) {
-            return String(value || '').trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
-        }
-
-        function findInlineSuggestion(raw) {
-            const typed = key(raw);
-            if (!typed || raw !== raw.trim()) {
-                return '';
-            }
-            return suggestions.find((name) => {
-                const candidate = key(name);
-                return candidate.startsWith(typed) && candidate.length > typed.length;
-            }) || '';
-        }
-
         function syncSaveButton() {
-            saveButton.disabled = !input.value.trim();
+            saveButton.disabled = !participantNameInputValue(input.value);
         }
 
+        function findInlineSuggestion(value) {
+            return participantNameCompletions(value, suggestions, referenceIndex)[0] || '';
+        }
+
+        filterParticipantNameInput(input);
         attachInlineInputCompletion(input, findInlineSuggestion, { hint: inlineHint, arrowRight: true });
         input.addEventListener('input', syncSaveButton);
         form.addEventListener('submit', function (event) {
             event.preventDefault();
-            const value = input.value.trim();
+            const value = participantNameInputValue(input.value);
             if (!value) {
                 syncSaveButton();
                 input.focus();
@@ -205,7 +261,8 @@ class NameInputDialog {
             requestAnimationFrame(function () { chrome.webview.postMessage('ready'); });
         });
         )"
-        return UiWebView.InlineCompletionScript() . StrReplace(script, "__SUGGESTIONS__", suggestionsJson)
+        script := StrReplace(script, "__GIVEN_NAMES__", NamesManager.GivenNamesJson())
+        return UiWebView.InlineCompletionScript() . this.InputScript() . StrReplace(script, "__SUGGESTIONS__", suggestionsJson)
     }
 
     static SuggestionsJson(values) {

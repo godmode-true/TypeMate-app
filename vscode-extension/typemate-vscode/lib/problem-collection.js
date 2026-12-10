@@ -351,7 +351,7 @@ function createUnknownSpeakerNameProblem(match, document) {
   return {
     ...match,
     kind: PROBLEM_KIND_UNKNOWN_SPEAKER_NAME,
-    title: "Неизвестное имя респондента",
+    title: "Проверьте имя участника",
     details: createUnknownSpeakerNameHoverDetails(match),
     fragment: name,
     documentId: documentProblemDocumentId(document),

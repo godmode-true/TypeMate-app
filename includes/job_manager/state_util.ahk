@@ -85,8 +85,12 @@
             progress["deepfilter"] := DeepFilterSetup.ProgressSummary()
         if SageSetup.setupPid
             progress["sage"] := SageSetup.ProgressSummary()
-        if IsObject(AppUpdate.progress) && AppUpdate.workerPid && ProcessExist(AppUpdate.workerPid)
-            progress["update"] := AppUpdate.progress
+        if IsObject(AppUpdate.progress) {
+            if AppUpdate.operation = "Wait"
+                progress["update-wait"] := AppUpdate.progress
+            else if AppUpdate.workerPid && ProcessExist(AppUpdate.workerPid)
+                progress["update"] := AppUpdate.progress
+        }
 
         json := ""
         for id, task in progress {
@@ -94,6 +98,7 @@
                 continue
             json .= (json = "" ? "" : ",") '{"id":"' id '",'
                 . (id = "update" ? '"workerPid":' AppUpdate.workerPid "," : "")
+                . (id = "update-wait" ? '"queued":true,' : "")
                 . '"title":"' this.JsonEscape(task.title) '",'
                 . '"text":"' this.JsonEscape(AppUtil.ObjectField(task, "detail", task.text)) '",'
                 . '"percent":' task.percent "}"

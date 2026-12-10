@@ -144,6 +144,7 @@
             ? ["progress.json", "cancel.flag", "transcript.sona.done", "transcribe.sona.ps1", "duration.ffmpeg.log",
                 "duration.ffmpeg.out"]
                 : ["progress.json", "cancel.flag", "transcript.sona.txt", "transcript.sona.log", "transcript.sona.done",
+                    "transcript.sona.txt.checkpoint", "transcript.sona.txt.checkpoint.tmp",
                     "transcribe.sona.ps1", "duration.ffmpeg.log", "duration.ffmpeg.out"]
         for name in names {
             try FileDelete(job.dir "\" name)
@@ -222,7 +223,7 @@
         if (duration <= 0)
             return ""
 
-        lastSecond := this.LastSonaEndSecond(this.SonaRawPath(job))
+        lastSecond := this.TranscriptionResumeSecond(job)
         if (lastSecond <= 0)
             return ""
 
@@ -246,6 +247,20 @@
             return false
         ; Allow catch-up from transcript.sona.txt when the worker stalls or lags.
         return progress.phase = "" || progress.phase = "transcription"
+    }
+
+    static TranscriptionResumeSecond(job) {
+        rawPath := this.SonaRawPath(job)
+        checkpointPath := rawPath ".checkpoint"
+        if !FileExist(checkpointPath)
+            return this.LastSonaEndSecond(rawPath)
+        try {
+            checkpoint := FileRead(checkpointPath, "UTF-8 m128")
+            if RegExMatch(checkpoint, "^([0-9]{1,9}(?:\.[0-9]{1,6})?)\|([0-9]{1,15})\z", &value)
+                && FileGetSize(rawPath) >= Integer(value[2])
+                return Float(value[1])
+        }
+        return 0
     }
 
     static LastSonaEndSecond(path) {

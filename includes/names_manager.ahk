@@ -357,6 +357,17 @@ class NamesManager {
         return (DateDiff(A_NowUTC, "19700101000000", "Seconds") * 1000) + A_MSec
     }
 
+    static GivenNamesJson() {
+        static json := ""
+        if (json != "")
+            return json
+        path := AppPaths.GivenNamesPath()
+        if !FileExist(path)
+            return '""'
+        try json := '"' AppUtil.JsonEscape(Trim(FileRead(path, "UTF-8"))) '"'
+        return json != "" ? json : '""'
+    }
+
     static SuggestionNames() {
         this.EnsureLoaded()
         result := []
@@ -497,7 +508,10 @@ class NamesManager {
         while this.names.Length < defaultNames.Length
             this.names.Push(defaultNames[this.names.Length + 1])
 
-        name := this.PrepareName(name, defaultNames[index])
+        cleaned := this.CleanNameInput(name)
+        if (cleaned = "" && Trim(name) != "")
+            return this.Snapshot(false, "Введите имя участника.")
+        name := this.PrepareName(cleaned, defaultNames[index])
         duplicate := (name != defaultNames[index]) && this.NameExistsElsewhere(name, index)
         this.names[index] := name
         if (name != defaultNames[index])
@@ -524,7 +538,7 @@ class NamesManager {
         for raw in StrSplit(StrReplace(text, "`r`n", "`n"), "`n", "`r") {
             normalized := StrReplace(StrReplace(Trim(raw), ";", ","), "`t", ",")
             for part in StrSplit(normalized, ",") {
-                name := this.PrepareName(part, "")
+                name := this.PrepareName(this.CleanNameInput(part), "")
                 if (name = "")
                     continue
 
@@ -582,7 +596,7 @@ class NamesManager {
     static RenameCollectionName(oldName, newName) {
         this.EnsureLoaded()
         oldName := this.PrepareName(oldName, "")
-        newName := this.PrepareName(newName, "")
+        newName := this.PrepareName(this.CleanNameInput(newName), "")
         if (newName = "")
             return this.Snapshot(false, "Имя не может быть пустым.")
 
@@ -779,7 +793,7 @@ class NamesManager {
             json .= (first ? "" : ",") '{"name":"' AppUtil.JsonEscape(entry.name) '"}'
             first := false
         }
-        json .= '],"collectionCount":' this.CollectionCount() '}'
+        json .= '],"collectionCount":' this.CollectionCount() ',"referenceNames":' this.GivenNamesJson() '}'
         return json
     }
 
@@ -966,8 +980,15 @@ class NamesManager {
         }
     }
 
+    static CleanNameInput(value) {
+        value := RegExReplace(value, "[\p{Pd}−]", "-")
+        value := RegExReplace(value, "[\s\p{Zs}]+", " ")
+        value := Trim(RegExReplace(value, "[^\p{L}\p{M}\p{Nd} -]"))
+        return RegExMatch(value, "[\p{L}\p{Nd}]") ? value : ""
+    }
+
     static PrepareName(value, defaultName) {
-        name := Trim(value)
+        name := Trim(RegExReplace(Trim(value), "[:：]+$"))
         if (name = "")
             return defaultName
 

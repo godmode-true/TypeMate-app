@@ -1182,7 +1182,7 @@ test("repeated word hover explains what to check", () => {
 
 test("unknown speaker name check uses participant names and skips technical labels", () => {
   const document = textDocument([
-    "Аймгуль: Я думаю, что это правильно.",
+    "Аыймгуль: Я думаю, что это правильно.",
     "Жулдыыз: Да.",
     "Айымгуль: Я думаю, что это правильно.",
     "Жулдыз: Да.",
@@ -1199,11 +1199,11 @@ test("unknown speaker name check uses participant names and skips technical labe
   });
 
   assert.equal(matches.length, 2);
-  assert.equal(matches[0].labelName, "Аймгуль");
-  assert.equal(matches[0].nameCandidate, "Аймгуль");
+  assert.equal(matches[0].labelName, "Аыймгуль");
+  assert.equal(matches[0].nameCandidate, "Аыймгуль");
   assert.deepEqual(matches[0].nameSuggestions, ["Айымгуль"]);
   assert.deepEqual(matches[0].start, { line: 0, character: 0 });
-  assert.deepEqual(matches[0].end, { line: 0, character: "Аймгуль".length });
+  assert.deepEqual(matches[0].end, { line: 0, character: "Аыймгуль".length });
   assert.equal(matches[1].labelName, "Жулдыыз");
   assert.deepEqual(matches[1].nameSuggestions, ["Жулдыз"]);
 
@@ -1231,9 +1231,35 @@ test("unknown speaker name check uses participant names and skips technical labe
   });
   assert.equal(problems.length, 2);
   assert.equal(problems[0].kind, "unknownSpeakerName");
-  assert.equal(problems[0].title, "Неизвестное имя респондента");
-  assert.equal(problems[0].fragment, "Аймгуль");
+  assert.equal(problems[0].title, "Проверьте имя участника");
+  assert.equal(problems[0].fragment, "Аыймгуль");
   assert.deepEqual(problems[1].nameSuggestions, ["Жулдыз"]);
+});
+
+test("reference names recognise native spellings and leave unfamiliar labels for review", () => {
+  const document = textDocument([
+    "Аружан: Да.",
+    "Нилуфар: Да.",
+    "Аруузат: Да.",
+    "Улуғбек: Да.",
+    "Александр Петров: Да.",
+    "Նարեկ: Այո։",
+    "Hüseyn: Bəli.",
+    "Siobhan: Yes.",
+    "Сиобханй: Да.",
+    "Изобретаонн: Да.",
+    "Qwjxna: Yes.",
+    "Speaker 2: Yes.",
+    "URL: https://example.org",
+    "R1: Yes.",
+    "Тема: Обсуждение.",
+    "00:01:02 --> 00:01:04",
+  ]);
+  const names = api.findUnknownSpeakerNameRanges(document).map((match) => match.nameCandidate);
+  assert.deepEqual(names, ["Сиобханй", "Изобретаонн", "Qwjxna"]);
+  assert.deepEqual(api.findUnknownSpeakerNameRanges(document, {
+    participantNames: ["Сиобханй", "Изобретаонн", "Qwjxna"],
+  }), []);
 });
 
 test("quick fix menu resolves unknown speaker name left of the caret without selection", () => {

@@ -468,6 +468,7 @@ class DashboardScriptRuntime {
                 var updateProgressLabels = {
                     Check: 'Проверяем…',
                     Prepare: 'Скачиваем…',
+                    Wait: 'Обновление в очереди',
                     Apply: 'Устанавливаем…'
                 };
                 typeMateUpdateButton.addEventListener('click', function () {

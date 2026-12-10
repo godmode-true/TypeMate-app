@@ -9,7 +9,7 @@ class DashboardAppCssResponsive {
                     }
                 }
 
-                @media (max-width: 860px) {
+                @media (max-width: 1040px) {
                     #namesPanel {
                         --names-columns: 2;
                     }

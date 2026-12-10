@@ -6,6 +6,8 @@ class AppUpdate {
     static manualCheck := false
     static announced := ""
     static offeredVersion := ""
+    static acceptedVersion := ""
+    static applyBlockedByWork := false
     static downloadSize := 0
     static workerStartedAt := ""
     static progress := ""
@@ -92,39 +94,65 @@ class AppUpdate {
     }
 
     static Check(manual := false) {
-        if this.workerPid
+        if this.workerPid || this.acceptedVersion != ""
             return
         this.manualCheck := manual
         this.BeginWorker("Check")
     }
 
-    static OnAction() {
-        if this.workerPid
+    static OnAction(expectedVersion := "") {
+        if (expectedVersion != "" && expectedVersion != this.offeredVersion)
             return
         if this.offeredVersion = "" {
             this.Check(true)
             return
         }
+        if this.acceptedVersion != "" || (this.workerPid && this.operation != "Check")
+            return
+        this.acceptedVersion := this.offeredVersion
+        if !this.workerPid
+            this.ContinueAcceptedUpdate()
+    }
+
+    static ContinueAcceptedUpdate() {
         if this.HasActiveWork() {
-            this.Notify("Обновление TypeMate", "Завершите обработку или сохраните изменения в TypeMate. Затем нажмите «Обновить» ещё раз.")
+            if this.operation != "Wait" {
+                this.operation := "Wait"
+                title := "Обновление в очереди"
+                text := "Версия " this.acceptedVersion " установится после завершения текущих задач."
+                this.progress := { visible: true, title: title, text: text, mode: "running", percent: -1 }
+                NotificationCenter.ShowProgress(title, text, 0)
+                this.StartPolling()
+                try JobManager.PublishState()
+                this.PostState()
+            }
             return
         }
-        if !ThemedDialog.Confirm("Обновление TypeMate",
-            "Установить версию " this.offeredVersion "? TypeMate перезапустится. VS Code и VLC останутся открыты.",
-            "Обновить", "Позже", , true)
-            return
+
+        if this.operation = "Wait" {
+            SetTimer(this.workerPoll, 0)
+            this.operation := ""
+        }
         state := this.ReadStatus()
-        if (state.name = "ready" && state.version = this.offeredVersion)
-            this.BeginWorker("Apply", DllCall("GetCurrentProcessId", "UInt"))
-        else
-            this.BeginWorker("Prepare")
+        ready := state.name = "ready" && state.version = this.acceptedVersion
+        if !this.BeginWorker(ready ? "Apply" : "Prepare", ready ? ProcessExist() : 0) {
+            this.acceptedVersion := ""
+            this.progress := ""
+            NotificationCenter.FinishProgress()
+            try JobManager.PublishState()
+            this.PostState()
+        }
     }
 
     static HasActiveWork() {
-        return IsObject(JobManager.RunningJob()) || JobManager.mediaPreparationPid
+        for pid in [VibeSetup.installPid, VibeSetup.modelDownloadPid, DeepFilterSetup.downloadPid, SageSetup.setupPid] {
+            if pid && ProcessExist(pid)
+                return true
+        }
+        return WebView2Runtime.installing || VlcSetup.installing
+            || IsObject(JobManager.RunningJob()) || JobManager.mediaPreparationPid
             || JobManager.transcriptionPid || JobManager.polishRunningJobId != ""
-            || MediaActions.IsActive() || (VibeSetup.modelDownloadPid && ProcessExist(VibeSetup.modelDownloadPid))
-            || Dashboard.HasUnsavedNames() || Dashboard.nativeDialogActive
+            || MediaActions.IsActive() || Dashboard.HasUnsavedNames() || Dashboard.nativeDialogActive
             || DashboardBridge.userConfigBusy || ShellContextMenu.win11Registering || IsObject(ThemedDialog.activeState)
     }
 
@@ -134,14 +162,14 @@ class AppUpdate {
             this.LaunchWorker(mode, parentPid, &pid)
             this.workerPid := pid
             this.operation := mode
+            this.applyBlockedByWork := false
             if mode != "Check" {
                 this.workerStartedAt := A_Now
                 this.downloadSize := mode = "Prepare" ? this.OfferedPackageSize() : 0
                 this.ShowProgress(mode)
                 try JobManager.PublishState()
             }
-            this.workerPoll := ObjBindMethod(this, "Poll")
-            SetTimer(this.workerPoll, 300)
+            this.StartPolling()
             this.PostState()
             return true
         } catch as err {
@@ -150,6 +178,12 @@ class AppUpdate {
                 this.Notify("Обновление TypeMate", "Не удалось запустить проверку или установку.", "error")
             return false
         }
+    }
+
+    static StartPolling() {
+        if !IsObject(this.workerPoll)
+            this.workerPoll := ObjBindMethod(this, "Poll")
+        SetTimer(this.workerPoll, 300)
     }
 
     static LaunchWorker(mode, parentPid, &pid) {
@@ -165,12 +199,19 @@ class AppUpdate {
     }
 
     static Poll(*) {
+        if this.operation = "Wait" {
+            this.ContinueAcceptedUpdate()
+            return
+        }
         state := this.ReadStatus()
         if ProcessExist(this.workerPid) {
             if (this.operation = "Prepare" && this.ShowProgress("Prepare"))
                 try JobManager.PublishState()
-            if (this.operation = "Apply" && state.name = "applying" && !this.HasActiveWork())
-                AppLaunch.RequestShutdown()
+            if (this.operation = "Apply" && state.name = "applying") {
+                this.applyBlockedByWork := this.HasActiveWork()
+                if !this.applyBlockedByWork
+                    AppLaunch.RequestShutdown()
+            }
             return
         }
 
@@ -183,15 +224,25 @@ class AppUpdate {
             try JobManager.PublishState()
             NotificationCenter.FinishProgress()
         }
-        this.PostState()
-        if (state.name = "ready" && mode = "Prepare" && state.version = this.offeredVersion) {
-            if !this.HasActiveWork()
-                this.BeginWorker("Apply", DllCall("GetCurrentProcessId", "UInt"))
-            else
-                this.Notify("Обновление скачано", "Завершите обработку и нажмите «Обновить», чтобы установить новую версию.")
-        } else if (mode = "Check" && state.name = "available") {
+        if (mode = "Check" && (state.name = "available" || state.name = "ready")) {
+            if this.acceptedVersion != state.version
+                this.acceptedVersion := ""
             this.Offer(state.version, this.manualCheck)
-        } else if (mode = "Check" && state.name = "current") {
+            if this.acceptedVersion != ""
+                this.ContinueAcceptedUpdate()
+            return
+        }
+        prepared := mode = "Prepare" && state.name = "ready" && state.version = this.acceptedVersion
+        ; Apply cannot replace the executable until this process exits. If work
+        ; delayed shutdown past the worker's timeout, keep the accepted request.
+        applyTimedOut := mode = "Apply" && this.applyBlockedByWork && state.name = "error"
+        if this.acceptedVersion != "" && (prepared || applyTimedOut) {
+            this.ContinueAcceptedUpdate()
+            return
+        }
+        this.acceptedVersion := ""
+        this.PostState()
+        if (mode = "Check" && state.name = "current") {
             this.SetTray("")
             if this.manualCheck
                 this.Notify("TypeMate обновлён", "Установлена актуальная версия " this.Version() ".")
@@ -267,10 +318,10 @@ class AppUpdate {
         if !RegExMatch(version, "^\d+\.\d+\.\d+$") || VerCompare(version, this.Version()) <= 0
             return
         this.SetTray(version)
-        if (version != this.announced || manual) {
+        if this.acceptedVersion != version && (version != this.announced || manual) {
             this.announced := version
             NotificationCenter.Show("Доступен TypeMate " version, "TypeMate перезапустится после установки.", "info",
-                12000, , { label: "Обновить", callback: ObjBindMethod(this, "OnAction") })
+                12000, , { label: "Обновить", callback: ObjBindMethod(this, "OnAction", version) })
         }
     }
 
@@ -289,7 +340,7 @@ class AppUpdate {
             return
         installedVersion := A_IsCompiled ? this.Version() : ""
         json := '{"type":"typeMateUpdate","managed":' (this.IsManaged() ? "true" : "false")
-            . ',"busy":' (this.workerPid ? "true" : "false") ',"version":"' this.offeredVersion '"'
+            . ',"busy":' (this.workerPid || this.acceptedVersion != "" ? "true" : "false") ',"version":"' this.offeredVersion '"'
             . ',"operation":"' this.operation '","installedVersion":"' Dashboard.JsonEscape(installedVersion) '"}'
         try Dashboard.window.PostWebMessageAsJson(json)
     }

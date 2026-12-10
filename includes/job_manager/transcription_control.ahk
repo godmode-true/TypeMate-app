@@ -303,7 +303,7 @@
             this.SetJobStatus(job.id, "failed", message)
             jobAfterFailure := this.JobById(job.id)
             if IsObject(jobAfterFailure) && this.IsTransientTranscriptionFailure(jobAfterFailure) {
-                this.SetJobResumePartial(job.id, this.LastSonaEndSecond(this.SonaRawPath(job)) > 0)
+                this.SetJobResumePartial(job.id, this.TranscriptionResumeSecond(job) > 0)
                 this.SetJobStatus(job.id, "queued",
                     "Сбой был связан с временной блокировкой progress.json. TypeMate продолжит распознавание автоматически."
                 )
@@ -331,7 +331,7 @@
         mediaPreparationWasRunning := this.IsMediaPreparationRunning(job.id)
         mediaPreparationStopped :=         this.StopJobMediaPreparation(job)
         this.StopJobTranscription(job)
-        partialSecond := this.LastSonaEndSecond(this.SonaRawPath(job))
+        partialSecond := this.TranscriptionResumeSecond(job)
         if (partialSecond > 0)
             this.SetJobResumePartial(job.id, true)
         this.SetJobStatus(job.id, "cancelled", (mediaPreparationWasRunning || mediaPreparationStopped) ?
@@ -379,9 +379,7 @@
             return false
         if this.SubtitlePathForJob(job) != ""
             return false
-        if this.ShouldResumePartialTranscription(job)
-            return true
-        return this.LastSonaEndSecond(this.SonaRawPath(job)) > 0
+        return job.status = "cancelled" || this.TranscriptionResumeSecond(job) > 0
     }
 
     static ResumeJob(jobId) {
@@ -393,8 +391,11 @@
 
         this.StopJobMediaPreparation(job)
         this.StopJobTranscription(job)
-        this.SetJobResumePartial(job.id, true)
-        this.SetJobStatus(job.id, "queued", "Продолжаю распознавание с сохранённого места.")
+        resumeSecond := this.TranscriptionResumeSecond(job)
+        this.SetJobResumePartial(job.id, resumeSecond > 0)
+        this.SetJobStatus(job.id, "queued", resumeSecond > 0
+            ? "Продолжаю распознавание с сохранённого фрагмента."
+            : "Возобновляю подготовку и распознавание.")
         started := this.StartTranscription(job.id)
         TypeMateDashboardPostJobSummary()
         jobAfter := this.JobById(job.id)
@@ -545,6 +546,7 @@
                 TypeMateDashboardPostJobSummary()
                 if (reviewCount > 0) {
                     this.SavePolishReview(job, reviewGroups)
+                    this.ClearPolishCheckpoint(job)
                     message := "ИИ-проверка завершена: предложений модели " reviewCount " (в SRT не записаны)."
                     result := { ok: true, message: message, refreshJobs: true }
                     if (source != "auto") {
@@ -558,6 +560,7 @@
                     }
                     return result
                 }
+                this.ClearPolishCheckpoint(job)
                 if (source = "auto")
                     TypeMateNotificationShow("ИИ-проверка", "Правок не найдено — текст без изменений.", "success", 3200)
                 return { ok: true, message: "ИИ-проверка завершена: правок не найдено.", refreshJobs: true }
@@ -578,6 +581,7 @@
             this.WriteProgress(job, "ready", 100, "Текст улучшен.", "complete")
             this.SetJobStatus(job.id, "ready", "")
             this.PublishState()
+            this.ClearPolishCheckpoint(job)
             TypeMateDashboardPostJobSummary()
 
             message := changedBlocks > 0 ? "ИИ-проверка: изменено реплик " changedBlocks :

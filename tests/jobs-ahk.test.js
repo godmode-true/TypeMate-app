@@ -23,6 +23,48 @@ const {
 const { readJobManagerSource, jobManagerPartNames } = require("./lib/job-manager-source");
 const { readAppControllerSource, appControllerPartNames } = require("./lib/app-controller-source");
 
+test("transcription resumes after the last committed chunk including silence", (t) => {
+  if (process.platform !== "win32") return t.skip("Windows PowerShell is required");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-sona-checkpoint-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "checkpoint.ps1");
+  const source = fs.readFileSync(path.join(__dirname, "../includes/job_manager/transcription_scripts.ahk"), "utf8");
+  const script = source.slice(source.indexOf("$ErrorActionPreference = 'Stop'"), source.indexOf('\n)"'));
+  const scriptPath = path.join(dir, "transcription.ps1");
+  fs.writeFileSync(scriptPath, "\uFEFF" + script, "utf8");
+  const body = [
+    "$ErrorActionPreference = 'Stop'",
+    "$utf8 = [Text.UTF8Encoding]::new($false)",
+    "$rawPath = Join-Path $PSScriptRoot 'transcript.sona.txt'",
+    "$tokens = $null; $errors = $null",
+    "$parsed = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$tokens, [ref]$errors)",
+    "$required = @('Format-Invariant', 'Parse-SonaTime', 'Get-RawLastEndSecond', 'Save-SonaCheckpoint', 'Restore-SonaCheckpoint')",
+    "$scripts = $parsed.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $required }, $false)",
+    "if ($scripts.Count -ne $required.Length -or $errors.Count -ne 0) { throw 'Invalid production worker script' }",
+    "foreach ($entry in $scripts) { . ([scriptblock]::Create($entry.Extent.Text)) }",
+    "[IO.File]::WriteAllText($rawPath, '', $utf8)",
+    "Save-SonaCheckpoint 0",
+    "Save-SonaCheckpoint 30",
+    "if ((Restore-SonaCheckpoint) -ne 30) { throw 'Silent chunk was lost' }",
+    "$line = '[00:00:30.000 --> 00:00:35.500] Текст'",
+    "[IO.File]::AppendAllText($rawPath, $line, $utf8)",
+    "Save-SonaCheckpoint 60",
+    "[IO.File]::AppendAllText($rawPath, '[00:01:00.000 --> 00:01:03.000] Незавершённый фрагмент', $utf8)",
+    "if ((Restore-SonaCheckpoint) -ne 60) { throw 'Chunk offset was lost' }",
+    "if ([IO.File]::ReadAllText($rawPath, $utf8) -cne $line) { throw 'Uncommitted bytes were kept' }",
+    "[IO.File]::WriteAllText($rawPath, '', $utf8)",
+    "if ((Restore-SonaCheckpoint) -ne 0) { throw 'A short raw file was accepted' }",
+    "[IO.File]::Delete($rawPath + '.checkpoint')",
+    "[IO.File]::WriteAllText($rawPath, $line, $utf8)",
+    "if ((Restore-SonaCheckpoint) -ne 35.5) { throw 'Legacy resume was lost' }",
+  ].join("\r\n");
+  fs.writeFileSync(file, "\uFEFF" + body, "utf8");
+  const run = childProcess.spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file, scriptPath,
+  ], { windowsHide: true, timeout: 10000, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
 test("re-setup keeps the old recording when the replacement cannot copy its subtitles", (t) => {
   const ahk = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
   if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
