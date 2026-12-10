@@ -108,6 +108,97 @@ test("the replacement waits for the previous Windows process to exit", {
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
+test("TypeMate registers Explorer commands with native Windows separators", {
+  skip: process.platform !== "win32" || !fs.existsSync(autoHotkey),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-association-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "associations.ahk");
+  fs.writeFileSync(script, "\uFEFF" + [
+    "#Requires AutoHotkey v2.0",
+    "#NoTrayIcon",
+    "#SingleInstance Off",
+    "#Warn VarUnset, Off",
+    "#Include " + path.join(root, "includes", "app_util.ahk"),
+    "#Include " + path.join(root, "includes", "shell_context_menu.ahk"),
+    "class VSCodeExtensionSetup {",
+    "    static FindStableVSCode() => { found: true, path: StrReplace(A_AhkPath, \"\\\", \"/\") }",
+    "}",
+    "class VlcSetup {",
+    "    static FindInstallation() => VSCodeExtensionSetup.FindStableVSCode()",
+    "}",
+    "class IsolatedShellContextMenu extends ShellContextMenu {",
+    "    static RefreshExplorer() => true",
+    "}",
+    "root := \"Software\\TypeMateAssociation-\" A_Args[1]",
+    "currentUser := -2147483647",
+    "handle := 0",
+    "result := 0",
+    "if DllCall(\"Advapi32\\RegCreateKeyExW\", \"Ptr\", currentUser, \"Str\", root, \"UInt\", 0, \"Ptr\", 0, \"UInt\", 0, \"UInt\", 0xF003F, \"Ptr\", 0, \"Ptr*\", &handle, \"Ptr\", 0)",
+    "    throw Error(\"Could not create the temporary registry key\")",
+    "try {",
+    "    if DllCall(\"Advapi32\\RegOverridePredefKey\", \"Ptr\", currentUser, \"Ptr\", handle)",
+    "        throw Error(\"Could not isolate registry writes\")",
+    "    exe := AppUtil.QuoteArg(StrReplace(A_AhkPath, \"/\", \"\\\"))",
+    "    registered := 0",
+    "    for media, expected in Map(false, exe ' --profile \"Transcriber\" --locale ru --new-window \"%1\"', true, exe ' -- \"%1\"') {",
+    "        id := IsolatedShellContextMenu.RegisterFileHandler(media)",
+    "        if RegRead(\"HKCU\\Software\\Classes\\\" id \"\\shell\\open\\command\") != expected",
+    "            throw Error(\"The Explorer command must use the native Windows executable path\")",
+    "        if RegRead(\"HKCU\\Software\\TypeMate\\FileAssociations\\\" id, \"ApplicationIcon\") != (exe \",0\")",
+    "            throw Error(\"The Explorer icon must use the same native path\")",
+    "        registered += 1",
+    "    }",
+    "    if (registered != 2)",
+    "        throw Error(\"Both handler registrations must be tested\")",
+    "} catch as err {",
+    "    FileAppend(err.Message, \"**\")",
+    "    result := 1",
+    "} finally {",
+    "    DllCall(\"Advapi32\\RegOverridePredefKey\", \"Ptr\", currentUser, \"Ptr\", 0)",
+    "    DllCall(\"Advapi32\\RegCloseKey\", \"Ptr\", handle)",
+    "    try RegDeleteKey(\"HKCU\\\" root)",
+    "}",
+    "ExitApp(result)",
+  ].join("\r\n"), "utf8");
+  const run = spawnSync(autoHotkey, ["/ErrorStdOut", script, path.basename(dir)], {
+    cwd: dir, encoding: "utf8", windowsHide: true, timeout: 15000,
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("window events can handle close after an unrelated event", {
+  skip: process.platform !== "win32" || !fs.existsSync(autoHotkey),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-window-events-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "events.ahk");
+  fs.writeFileSync(script, "\uFEFF" + [
+    "#Requires AutoHotkey v2.0",
+    "#NoTrayIcon",
+    "#SingleInstance Off",
+    "#Include " + path.join(root, "lib", "WinEvent.ahk"),
+    'try {',
+    '    WinEvent.__HandleWinEvent(0, WinEvent.EVENT_OBJECT_LOCATIONCHANGE, 1, 0, 0, 0, A_TickCount)',
+    '    WinEvent.__HandleWinEvent(0, WinEvent.EVENT_OBJECT_DESTROY, 1, 0, 0, 0, A_TickCount)',
+    '    window := Gui("+ToolWindow -Caption")',
+    '    window.Show("Hide")',
+    '    hwnd := window.Hwnd',
+    '    WinEvent.__HandleWinEvent(0, WinEvent.EVENT_OBJECT_CREATE, hwnd, 0, 0, 0, A_TickCount)',
+    '    window.Destroy()',
+    '    WinEvent.__HandleWinEvent(0, WinEvent.EVENT_OBJECT_HIDE, hwnd, 0, 0, 0, A_TickCount)',
+    '} catch as err {',
+    '    FileAppend(err.Message, "**")',
+    '    ExitApp(1)',
+    '}',
+    'ExitApp(0)',
+  ].join("\r\n"), "utf8");
+  const run = spawnSync(autoHotkey, ["/ErrorStdOut", script], {
+    cwd: dir, encoding: "utf8", windowsHide: true, timeout: 12000,
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
 test("the layout reader follows a live desktop publisher and rejects an old snapshot", (t) => {
   const { readPublishedKeyboardLayout, buildRussianKeyboardLayoutScript } = require(lib + "keyboard-layout");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-layout-"));

@@ -354,6 +354,7 @@ class WinEvent {
 
     ; Internal variables: keep track of registered events (the match criteria) and registered window hooks
     static __RegisteredEvents := Map(), __Hooks := Map(), __EventQueue := [], IsPaused := 0
+    static __CloseEventNames := ["Close", "NotExist"], __ChangeEventNames := ["Close", "NotExist", "Restore"]
 
     static __New() {
         this.Prototype.__WinEvent := this
@@ -473,8 +474,7 @@ class WinEvent {
         local HookObj, MatchCriteria
 
         if (event = EVENT_OBJECT_DESTROY || event = EVENT_OBJECT_CLOAKED || event = EVENT_OBJECT_HIDE) {
-            static WinCloseEventNames := ["Close", "NotExist"]
-            for EventName in WinCloseEventNames
+            for EventName in this.__CloseEventNames
                 for MatchCriteria, HookObj in this.__RegisteredEvents[EventName] {
                     if !HookObj.IsPaused && HookObj.MatchingWinList.Has(hWnd) && !WinExist(HookObj.DetectHiddenWindows ? hWnd : "ahk_id" hWnd)
                         this.__AddCallbackToQueue(hWnd, HookObj, dwmsEventTime, HookObj.MatchingWinList[hWnd])
@@ -492,8 +492,7 @@ class WinEvent {
                         this.__AddCallbackToQueue(hWnd, HookObj, dwmsEventTime, HookObj.MatchingWinList[hWnd])
                 }
             }
-            static WindowChangeEventNames := ["Close", "NotExist", "Restore"]
-            for EventName in WindowChangeEventNames {
+            for EventName in this.__ChangeEventNames {
                 for MatchCriteria, HookObj in this.__RegisteredEvents[EventName]
                     HookObj.__UpdateMatchingWinList(hWnd)
             }

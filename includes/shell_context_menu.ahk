@@ -268,12 +268,13 @@ class ShellContextMenu {
         args := media ? ' -- "%1"' : ' --profile "Transcriber" --locale ru --new-window "%1"'
         capabilities := "Software\TypeMate\FileAssociations\" id
         classes := "HKCU\Software\Classes\" id
-        appIcon := AppUtil.QuoteArg(app.path) ",0"
+        executable := AppUtil.QuoteArg(StrReplace(app.path, "/", "\"))
+        appIcon := executable ",0"
         fileIcon := media ? appIcon : RegRead("HKCR\VSCode.txt\DefaultIcon", , A_WinDir "\System32\imageres.dll,-102")
         values := [
             [classes, "", title],
             [classes "\DefaultIcon", "", fileIcon],
-            [classes "\shell\open\command", "", AppUtil.QuoteArg(app.path) args],
+            [classes "\shell\open\command", "", executable args],
             ["HKCU\" capabilities, "ApplicationName", title],
             ["HKCU\" capabilities, "ApplicationDescription", description],
             ["HKCU\" capabilities, "ApplicationIcon", appIcon]
