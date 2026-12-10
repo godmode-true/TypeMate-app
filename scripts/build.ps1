@@ -1,6 +1,7 @@
 param(
     [switch] $DesktopShortcut,
     [switch] $RestartRunningExe,
+    [switch] $BackgroundRestart,
     [switch] $SkipSelfTest,
     [switch] $PackageOnly
 )
@@ -256,7 +257,7 @@ if ($runningOutputProcesses.Count -gt 0) {
 
     $wasRunning = $true
     Write-Host "Stopping running TypeMate.exe..."
-    Release-KeyboardModifiers
+    if (-not $BackgroundRestart) { Release-KeyboardModifiers }
     Request-TypeMateGracefulShutdown
     try {
         Wait-RunningOutputProcessExit -TimeoutMilliseconds 5000
@@ -267,9 +268,11 @@ if ($runningOutputProcesses.Count -gt 0) {
             Wait-RunningOutputProcessExit
         }
     }
-    Refresh-OrphanTrayIcons
-    Release-KeyboardModifiers
-    Remove-LegacyRuntimeSounds
+    if (-not $BackgroundRestart) {
+        Refresh-OrphanTrayIcons
+        Release-KeyboardModifiers
+        Remove-LegacyRuntimeSounds
+    }
 }
 
 if (Test-Path -LiteralPath $output) {
@@ -511,9 +514,13 @@ if (-not $PackageOnly) {
 
 if ($RestartRunningExe) {
     Write-Host "Starting TypeMate.exe..."
-    Refresh-OrphanTrayIcons
-    Start-Process -FilePath $output -WorkingDirectory $distDir | Out-Null
-    Release-KeyboardModifiers
+    if ($BackgroundRestart) {
+        Start-Process -FilePath $output -ArgumentList "--background" -WorkingDirectory $distDir -WindowStyle Hidden | Out-Null
+    } else {
+        Refresh-OrphanTrayIcons
+        Start-Process -FilePath $output -WorkingDirectory $distDir | Out-Null
+        Release-KeyboardModifiers
+    }
 }
 
 Write-Host "Built $output"

@@ -8,6 +8,7 @@ class AppUpdate {
     static offeredVersion := ""
     static downloadSize := 0
     static workerStartedAt := ""
+    static progress := ""
     static completedUpdate := false
     static trayLabel := "Проверить обновления TypeMate"
 
@@ -137,6 +138,7 @@ class AppUpdate {
                 this.workerStartedAt := A_Now
                 this.downloadSize := mode = "Prepare" ? this.OfferedPackageSize() : 0
                 this.ShowProgress(mode)
+                try JobManager.PublishState()
             }
             this.workerPoll := ObjBindMethod(this, "Poll")
             SetTimer(this.workerPoll, 300)
@@ -165,8 +167,8 @@ class AppUpdate {
     static Poll(*) {
         state := this.ReadStatus()
         if ProcessExist(this.workerPid) {
-            if (this.operation = "Prepare")
-                this.ShowProgress("Prepare")
+            if (this.operation = "Prepare" && this.ShowProgress("Prepare"))
+                try JobManager.PublishState()
             if (this.operation = "Apply" && state.name = "applying" && !this.HasActiveWork())
                 AppLaunch.RequestShutdown()
             return
@@ -176,8 +178,11 @@ class AppUpdate {
         SetTimer(this.workerPoll, 0)
         this.workerPid := 0
         this.operation := ""
-        if mode != "Check"
+        if mode != "Check" {
+            this.progress := ""
+            try JobManager.PublishState()
             NotificationCenter.FinishProgress()
+        }
         this.PostState()
         if (state.name = "ready" && mode = "Prepare" && state.version = this.offeredVersion) {
             if !this.HasActiveWork()
@@ -213,26 +218,43 @@ class AppUpdate {
     static ShowProgress(mode) {
         title := "Обновление TypeMate " this.offeredVersion
         if mode = "Apply" {
-            NotificationCenter.ShowProgress(title, "Шаг 2 из 2 · Установка и перезапуск TypeMate", 50)
-            return
+            message := "Шаг 2 из 2 · Установка и перезапуск TypeMate"
+            this.progress := { visible: true, title: "Установка обновления", text: title, mode: "running", percent: -1 }
+            NotificationCenter.ShowProgress(title, message, 50)
+            return true
         }
         message := "Шаг 1 из 2 · Загрузка обновления"
         progress := 0
+        downloadPercent := -1
         if this.downloadSize {
             loaded := 0
             loop files this.StatePath("download-*.exe"), "F" {
                 if (A_LoopFileTimeCreated >= this.workerStartedAt)
                     loaded := Max(loaded, A_LoopFileSize)
             }
-            if loaded >= this.downloadSize || FileExist(this.StatePath("TypeMate-App-win64.exe")) {
+            package := this.StatePath("TypeMate-App-win64.exe")
+            staged := false
+            try staged := FileGetTime(package, "M") >= this.workerStartedAt && FileGetSize(package) = this.downloadSize
+            if loaded >= this.downloadSize || staged {
                 message := "Шаг 1 из 2 · Проверка скачанных файлов"
                 progress := 49
-            } else if loaded {
+                downloadPercent := 100
+            } else {
+                downloadPercent := Floor(100 * loaded / this.downloadSize)
+            }
+            if (loaded > 0 && downloadPercent < 100) {
                 message := "Шаг 1 из 2 · " Format("{:.1f} из {:.1f} МБ", loaded / 1048576, this.downloadSize / 1048576)
                 progress := Floor(49 * loaded / this.downloadSize)
             }
         }
         NotificationCenter.ShowProgress(title, message, progress)
+        phase := downloadPercent = 100 ? "Проверка обновления" : "Загрузка обновления"
+        text := title " · " message
+        percent := downloadPercent = 100 ? -1 : downloadPercent
+        if IsObject(this.progress) && this.progress.text = text && this.progress.percent = percent
+            return false
+        this.progress := { visible: true, title: phase, text: text, mode: "running", percent: percent }
+        return true
     }
 
     static ReadStatus() {

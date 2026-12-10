@@ -15,6 +15,8 @@
             . '"version":2,'
             . '"updatedAt":"' this.JsonEscape(FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")) '",'
             . '"executablePath":"' this.JsonEscape(A_IsCompiled ? A_ScriptFullPath : "") '",'
+            . '"processId":' DllCall("GetCurrentProcessId", "UInt") ","
+            . '"backgroundTasks":' this.BackgroundTasksJson() ","
 
         if !IsObject(job) {
             json := stateHeader
@@ -71,6 +73,32 @@
             . "}"
 
         return this.WriteStateJson(json)
+    }
+
+    static BackgroundTasksJson() {
+        progress := Map()
+        if MediaActions.activePid
+            progress["media"] := MediaActions.ProgressSummary()
+        if VibeSetup.installPid || VibeSetup.modelDownloadPid
+            progress["recognition"] := VibeSetup.ProgressSummary()
+        if DeepFilterSetup.downloadPid
+            progress["deepfilter"] := DeepFilterSetup.ProgressSummary()
+        if SageSetup.setupPid
+            progress["sage"] := SageSetup.ProgressSummary()
+        if IsObject(AppUpdate.progress) && AppUpdate.workerPid && ProcessExist(AppUpdate.workerPid)
+            progress["update"] := AppUpdate.progress
+
+        json := ""
+        for id, task in progress {
+            if !task.visible || task.mode != "running"
+                continue
+            json .= (json = "" ? "" : ",") '{"id":"' id '",'
+                . (id = "update" ? '"workerPid":' AppUpdate.workerPid "," : "")
+                . '"title":"' this.JsonEscape(task.title) '",'
+                . '"text":"' this.JsonEscape(AppUtil.ObjectField(task, "detail", task.text)) '",'
+                . '"percent":' task.percent "}"
+        }
+        return "[" json "]"
     }
 
     static WriteStateJson(json) {

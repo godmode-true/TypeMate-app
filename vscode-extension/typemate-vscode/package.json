@@ -2,7 +2,7 @@
   "name": "typemate-vscode",
   "displayName": "TypeMate",
   "description": "Инструменты TypeMate для расшифровки и проверки текста в VS Code.",
-  "version": "0.3.109",
+  "version": "0.3.110",
   "publisher": "typemate",
   "icon": "icon.png",
   "engines": {

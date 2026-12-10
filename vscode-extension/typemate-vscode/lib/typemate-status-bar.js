@@ -3,6 +3,7 @@ const path = require("path");
 const childProcess = require("child_process");
 const vscode = require("vscode");
 const { contributes } = require("../package.json");
+const { registerBackgroundTasksStatusBar, updateBackgroundTasksStatusBar } = require("./background-tasks");
 const {
   describeVlcMedia,
   getStateJobs,
@@ -130,6 +131,7 @@ function registerTypeMateStatusBar(context) {
     }),
     vscode.commands.registerCommand("typemate.openTranscriptMediaInVlc", openTranscriptMediaInVlc),
   );
+  registerBackgroundTasksStatusBar(context);
   statusBarConfig.registerProblemStatusBars(context);
   updateWorkbenchNavStatusBar();
   updateTypeMateStatusBar();
@@ -419,13 +421,14 @@ async function updateTypeMateStatusBarAsync() {
     return;
   }
   const appRunning = await statusBarConfig.isTypeMateAppRunning();
+  const state = statusBarConfig.readTypeMateState();
+  const backgroundJobs = updateBackgroundTasksStatusBar(state, appRunning);
   showTypeMateAppStatus(appRunning);
   if (!appRunning) {
     lastStatusBarJob = null;
     return;
   }
   const config = vscode.workspace.getConfiguration("typemate");
-  const state = statusBarConfig.readTypeMateState();
   const vlcStatus = await statusBarConfig.readVlcStatus(config);
   const job =
     typeof statusBarConfig.resolveStatusBarDisplayJob === "function"
@@ -455,6 +458,9 @@ async function updateTypeMateStatusBarAsync() {
   }
   typeMateStatusBar.tooltip = statusBarConfig.statusBarTooltip(job, { hasSubtitle, autocompleteReady });
   typeMateStatusBar.backgroundColor = undefined;
+  if (backgroundJobs.has(job.id)) {
+    return;
+  }
   // Optional Sage polish may still run after hints are already available.
   if (polishPaused) {
     typeMateStatusBar.text = statusBarConfig.statusBarProgressText(job);

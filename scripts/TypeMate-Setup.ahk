@@ -16,20 +16,33 @@
 scratch := ""
 exitCode := 1
 progressTimer := ""
+sharedProgressPath := ""
 try {
     scratch := CreateSetupDirectory()
     progressPath := scratch "\setup-progress.ini"
+    try {
+        progressDir := AppPaths.UserDataFile("installer-progress")
+        DirCreate(progressDir)
+        progressFile := progressDir "\setup-" DllCall("GetCurrentProcessId", "UInt") ".ini"
+        FileAppend("[Setup]`r`nStep=1`r`n", progressFile, "UTF-16")
+        sharedProgressPath := progressFile
+        progressPath := progressFile
+    }
     UpdateSetupProgress(progressPath)
     FileInstall("setup-payload.zip", scratch "\setup-payload.zip")
     FileInstall("extract-release.ps1", scratch "\extract-release.ps1")
     powershell := A_WinDir "\System32\WindowsPowerShell\v1.0\powershell.exe"
     command := '"' powershell '" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' scratch
         . '\extract-release.ps1" -ArchiveSha256 __KIT_SHA256__'
+    if sharedProgressPath != ""
+        command .= ' -ProgressPath "' sharedProgressPath '"'
     progressTimer := UpdateSetupProgress.Bind(progressPath)
     SetTimer(progressTimer, 250)
     exitCode := HiddenProcess.RunWait(command, scratch)
     SetTimer(progressTimer, 0)
     NotificationCenter.FinishProgress()
+    if sharedProgressPath != ""
+        try FileDelete(sharedProgressPath)
     if exitCode {
         report := scratch "\setup-error.txt"
         message := FileExist(report) ? FileRead(report, "UTF-8") : "Установка завершилась с ошибкой (код " exitCode ")."
@@ -44,6 +57,8 @@ try {
 } finally {
     if IsObject(progressTimer)
         SetTimer(progressTimer, 0)
+    if sharedProgressPath != ""
+        try FileDelete(sharedProgressPath)
     try {
         if scratch && DirExist(scratch) && !InStr(FileGetAttrib(scratch), "L")
             DirDelete(scratch, true)

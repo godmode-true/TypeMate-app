@@ -39,6 +39,7 @@ const EXTENSION_LIB_MODULE_IDS = [
   "capitalization-plan-builders",
   "capitalization-correction",
   "typemate-status",
+  "background-tasks",
   "editor-status-bar",
   "transcript-rewards",
   "russian-word-forms",

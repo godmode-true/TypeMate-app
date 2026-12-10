@@ -1,5 +1,6 @@
 ﻿param(
-    [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-fA-F]{64}\z')] [string] $ArchiveSha256
+    [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-fA-F]{64}\z')] [string] $ArchiveSha256,
+    [string] $ProgressPath = (Join-Path $PSScriptRoot "setup-progress.ini")
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,7 +43,7 @@ try {
             }
         } finally { $zip.Dispose() }
     } finally { $archive.Dispose() }
-    & (Join-Path $destination "install-release.ps1") -ProgressPath (Join-Path $PSScriptRoot "setup-progress.ini")
+    & (Join-Path $destination "install-release.ps1") -ProgressPath $ProgressPath
 } catch {
     try {
         [IO.File]::WriteAllText((Join-Path $PSScriptRoot "setup-error.txt"), $_.Exception.Message, [Text.UTF8Encoding]::new($false))

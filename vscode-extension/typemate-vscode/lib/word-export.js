@@ -5,6 +5,7 @@ const path = require("path");
 const { promisify } = require("util");
 const vscode = require("vscode");
 const { findTypeMateWordExportExecutable } = require("./typemate-app-lifecycle");
+const { setEditorBackgroundTask } = require("./background-tasks");
 
 const runFile = promisify(execFile);
 const COMMAND = "typemate.exportWord";
@@ -61,6 +62,7 @@ function registerWordExport(context) {
       return;
     }
     exporting = true;
+    setEditorBackgroundTask("word-export", { title: "Экспорт в Word", text: path.basename(document.uri.fsPath) });
     update();
     try {
       const result = await exportTranscript(document.uri.fsPath, document.getText());
@@ -76,6 +78,7 @@ function registerWordExport(context) {
       void vscode.window.showErrorMessage(error.message);
     } finally {
       exporting = false;
+      setEditorBackgroundTask("word-export");
       update();
     }
   });

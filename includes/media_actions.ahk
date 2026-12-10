@@ -390,6 +390,7 @@ class MediaActions {
         }
 
         if ProcessExist(this.activePid) {
+            try JobManager.PublishState()
             try Dashboard.PostMediaActionSummary()
             try Dashboard.PostJobSummary()
             return
@@ -552,8 +553,9 @@ class MediaActions {
                 : summary.title
             return {
                 visible: true,
-                title: this.activeAction = "telegramMedia" ? "Медиа для Telegram" : "Очистка звука",
+                title: summary.title,
                 text: text,
+                detail: this.FileName(this.activeInputPath) " · " summary.description,
                 mode: summary.progressMode,
                 percent: summary.progressPercent,
                 targetPanel: "mediaPanel"
@@ -898,11 +900,14 @@ class MediaActions {
         if !IsObject(this.monitorCallback)
             this.monitorCallback := (*) => MediaActions.CheckActive()
         SetTimer(this.monitorCallback, 1500)
+        try JobManager.PublishState()
     }
 
     static StopMonitor() {
-        if IsObject(this.monitorCallback)
+        if IsObject(this.monitorCallback) {
             SetTimer(this.monitorCallback, 0)
+            try JobManager.PublishState()
+        }
     }
 
     static ClearActive() {

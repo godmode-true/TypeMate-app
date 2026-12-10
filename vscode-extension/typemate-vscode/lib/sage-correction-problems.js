@@ -41,6 +41,7 @@ const {
   sageCorrectionTextMatchesIgnore,
 } = require("./sage-correction-exceptions");
 const { readAcceptedWords } = require("./accepted-words");
+const { setEditorBackgroundTask } = require("./background-tasks");
 
 const SAGE_PROBLEM_SOURCE = "Sage";
 const SAGE_SCAN_COMPLETE_MESSAGE_MS = 1800;
@@ -1364,6 +1365,17 @@ function sortSageProblems(problems) {
 }
 
 function publishSageStateChanged(document) {
+  const state = getSageDocumentState(document, false);
+  if (state?.active && !state.paused && !document.isClosed) {
+    const percent = state.total > 0 ? Math.floor((state.scanned * 100) / state.total) : undefined;
+    setEditorBackgroundTask(document, {
+      title: "ИИ-проверка",
+      text: document.fileName || document.uri?.fsPath,
+      percent,
+    });
+  } else {
+    setEditorBackgroundTask(document);
+  }
   try {
     const { clearDocumentProblemsCache } = require("./problem-document-problems");
     clearDocumentProblemsCache();
@@ -1383,6 +1395,7 @@ function clearDocumentSageState(document) {
   if (!document) {
     return false;
   }
+  setEditorBackgroundTask(document);
   return sageDocumentStates.delete(document);
 }
 

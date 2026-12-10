@@ -57,7 +57,7 @@ function Copy-DurableFile([string] $Source, [string] $Destination) {
 }
 
 function Write-UpdateStatus([string] $State, [string] $Version = "", [string] $Message = "") {
-    $text = "[Update]`r`nState=$State`r`nVersion=$Version`r`nMessage=$Message`r`n"
+    $text = "[Update]`r`nState=$State`r`nVersion=$Version`r`nMessage=$Message`r`nWorkerPid=$PID`r`n"
     # AutoHotkey's IniRead uses the Windows profile API, which recognizes UTF-16LE BOM.
     $bytes = [Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes($text)
     Write-DurableBytes $statusPath $bytes
@@ -492,6 +492,7 @@ function Invoke-ReleaseWorker {
             $pending = Test-PlainFile $pendingPath
             if ($Mode -eq "Recover") {
                 if ($pending) {
+                    try { Write-UpdateStatus "recovering" } catch {}
                     $parentProcess = Open-UpdateParent
                     try { Wait-ForParent $parentProcess }
                     finally { if ($null -ne $parentProcess) { $parentProcess.Dispose() } }
