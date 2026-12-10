@@ -86,7 +86,7 @@ class DashboardScriptNames {
                 }
 
                 function nameKey(value) {
-                    return String(value || '').trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+                    return inlineCompletionKey(String(value || '').trim());
                 }
 
                 function parseNamesFromText(value) {
@@ -104,30 +104,27 @@ class DashboardScriptNames {
                     return result;
                 }
 
+                const nameDictionaryPageSize = 60;
+                let nameCollectionPage = 0;
+                let nameDictionaryCache;
+
                 function nameCountLabel(count) {
                     count = Number(count) || 0;
+                    const formatted = count.toLocaleString('ru-RU');
                     var mod10 = count % 10;
                     var mod100 = count % 100;
                     if (mod10 === 1 && mod100 !== 11) {
-                        return count + ' имя';
+                        return formatted + ' имя';
                     }
                     if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-                        return count + ' имени';
+                        return formatted + ' имени';
                     }
-                    return count + ' имен';
+                    return formatted + ' имён';
                 }
 
                 function nameCollectionSearchQuery(sourceInput) {
                     var input = sourceInput || nameCollectionSearch;
                     return input ? input.value.trim() : '';
-                }
-
-                function nameCollectionSearchMatch(name, query) {
-                    query = String(query || nameCollectionSearchQuery()).trim().toLocaleLowerCase('ru-RU');
-                    if (!query) {
-                        return true;
-                    }
-                    return String(name || '').toLocaleLowerCase('ru-RU').indexOf(query) !== -1;
                 }
 
                 function allDictionarySearchNames(editedInput) {
@@ -163,10 +160,38 @@ class DashboardScriptNames {
                     return result;
                 }
 
-                function filteredNameCollectionNames(query) {
-                    return allDictionarySearchNames().filter(function (name) {
-                        return nameCollectionSearchMatch(name, query);
-                    });
+                function nameDictionary() {
+                    const personalNames = allDictionarySearchNames();
+                    const personalKey = JSON.stringify(personalNames);
+                    if (nameDictionaryCache?.personalKey === personalKey) return nameDictionaryCache;
+
+                    const personal = personalNames.map(name => ({ name, key: nameKey(name), personal: true }));
+                    const reference = Array.from(referenceNameIndex.values()).flat();
+                    const entries = new Map(reference.map(entry => [entry.key, entry]));
+                    for (const entry of personal) entries.set(entry.key, entry);
+
+                    const collator = new Intl.Collator('ru');
+                    nameDictionaryCache = {
+                        personalKey: personalKey,
+                        names: Array.from(entries.values()).sort((left, right) => collator.compare(left.name, right.name)),
+                        personal: personal,
+                        referenceCount: reference.length
+                    };
+                    return nameDictionaryCache;
+                }
+
+                function findDictionaryNames(names, rawQuery) {
+                    const query = nameKey(rawQuery);
+                    if (!query) return names;
+                    const exact = [];
+                    const prefix = [];
+                    const other = [];
+                    for (const entry of names) {
+                        if (entry.key === query) exact.push(entry);
+                        else if (entry.key.startsWith(query)) prefix.push(entry);
+                        else if (entry.key.includes(query)) other.push(entry);
+                    }
+                    return exact.concat(prefix, other);
                 }
 
                 function nameResultsHeaderHtml() {
@@ -189,14 +214,13 @@ class DashboardScriptNames {
                         + '<button class="hotstring-action danger-button name-result-cancel" type="button">Отмена</button>';
                 }
 
-                function nameResultRowHtml(name) {
-                    var searchText = String(name || '').toLocaleLowerCase('ru-RU');
-                    return ''
-                        + '<article class="hotstring-result-row name-dictionary-result-row ui-card"'
-                        + ' data-name="' + escapeHtml(name) + '"'
-                        + ' data-search="' + escapeHtml(searchText) + '">'
-                        + '<div class="hotstring-result-abbr" data-tooltip="' + escapeHtml(name) + '">' + escapeHtml(name) + '</div>'
-                        + '<div class="hotstring-result-actions">' + nameResultViewActionsHtml() + '</div>'
+                function nameResultRowHtml(entry) {
+                    const name = escapeHtml(entry.name);
+                    const actions = entry.personal ? nameResultViewActionsHtml()
+                        : '<button class="hotstring-action name-result-add" type="button" aria-label="Добавить в личный словарь">В личные</button>';
+                    return '<article class="hotstring-result-row name-dictionary-result-row ui-card" data-name="' + name + '">'
+                        + '<div class="hotstring-result-abbr" data-tooltip="' + name + '">' + name + '</div>'
+                        + '<div class="hotstring-result-actions">' + actions + '</div>'
                         + '</article>';
                 }
 
@@ -210,7 +234,6 @@ class DashboardScriptNames {
                     }
                     name = normalizeNameText(name || row.dataset.name || '');
                     row.dataset.name = name;
-                    row.dataset.search = name.toLocaleLowerCase('ru-RU');
                     var abbr = row.querySelector('.hotstring-result-abbr');
                     var actions = row.querySelector('.hotstring-result-actions');
                     if (abbr) {
@@ -281,91 +304,64 @@ class DashboardScriptNames {
 
                 function renderNameSearchResults() {
                     refreshDashboardSearchPanel('namesPanel');
-                    if (!nameGlobalResults) {
-                        return;
-                    }
+                    if (!nameGlobalResults) return;
 
                     cancelActiveNameResultRowEdit();
-
-                    var query = nameCollectionSearchQuery();
+                    const query = nameCollectionSearchQuery();
                     if (!query) {
                         nameGlobalResults.innerHTML = '';
                         return;
                     }
 
-                    var results = filteredNameCollectionNames(query);
+                    const results = findDictionaryNames(nameDictionary().names, query);
                     if (!results.length) {
                         nameGlobalResults.innerHTML = '<div class="hotstring-empty">Ничего не найдено.</div>';
                         return;
                     }
-
-                    nameGlobalResults.innerHTML = '<div class="hotstring-results-title">Найдено: ' + results.length + '</div>'
-                        + nameResultsHeaderHtml()
-                        + results.map(nameResultRowHtml).join('');
+                    const remainder = results.length > nameDictionaryPageSize
+                        ? '<button class="secondary-button name-results-open" type="button">Все результаты</button>' : '';
+                    nameGlobalResults.innerHTML = '<div class="hotstring-results-title">Найдено ' + nameCountLabel(results.length) + '</div>'
+                        + nameResultsHeaderHtml() + results.slice(0, nameDictionaryPageSize).map(nameResultRowHtml).join('') + remainder;
                     scheduleQuickActionsRefresh();
                 }
 
-                function updateNameCollectionModalMeta() {
-                    var totalNames = allDictionarySearchNames().length;
-                    if (nameCollectionModalCount) {
-                        nameCollectionModalCount.textContent = nameCountLabel(totalNames);
-                    }
-                    if (nameCollectionModalSearch) {
-                        nameCollectionModalSearch.placeholder = totalNames
-                            ? ('Поиск по ' + totalNames + ' именам...')
-                            : 'Поиск по именам';
-                    }
-                }
-
-                function renderNameCollectionModal() {
-                    if (!nameCollectionModalList) {
-                        return;
-                    }
+                function renderNameCollectionModal(resetScroll = false) {
+                    if (!nameCollectionModalList) return;
 
                     cancelActiveNameResultRowEdit();
+                    const dictionary = nameDictionary();
+                    const description = document.getElementById('nameCollectionModalDescription');
+                    description.textContent = nameCountLabel(dictionary.personal.length) + ' в личном списке'
+                        + (dictionary.referenceCount ? ' · ' + nameCountLabel(dictionary.referenceCount) + ' в справочнике' : '');
+                    nameCollectionModalCount.textContent = nameCountLabel(dictionary.names.length);
+                    nameCollectionModalSearch.placeholder = 'Поиск по именам и вариантам написания';
 
-                    updateNameCollectionModalMeta();
-                    var names = allDictionarySearchNames();
+                    const query = nameCollectionSearchQuery(nameCollectionModalSearch);
+                    const personalOnly = document.getElementById('nameCollectionOnlyPersonal').checked;
+                    const matches = findDictionaryNames(personalOnly ? dictionary.personal : dictionary.names, query);
+                    const lastPage = Math.max(0, Math.ceil(matches.length / nameDictionaryPageSize) - 1);
+                    nameCollectionPage = Math.max(0, Math.min(nameCollectionPage, lastPage));
+                    const start = nameCollectionPage * nameDictionaryPageSize;
+                    const end = Math.min(start + nameDictionaryPageSize, matches.length);
+                    nameCollectionModalList.innerHTML = matches.length
+                        ? nameResultsHeaderHtml() + matches.slice(start, end).map(nameResultRowHtml).join('')
+                        : '<div class="hotstring-empty">' + (query ? 'Ничего не найдено.'
+                            : personalOnly ? 'Личный список пока пуст.' : 'Словарь пока пуст.') + '</div>';
+                    if (resetScroll) nameCollectionModalList.scrollTop = 0;
 
-                    if (!names.length) {
-                        nameCollectionModalList.innerHTML = '<div class="hotstring-empty">Словарь пока пуст.</div>';
-                        scheduleQuickActionsRefresh();
-                        return;
+                    const pages = document.getElementById('nameCollectionPages');
+                    const previous = document.getElementById('nameCollectionPrevious');
+                    const next = document.getElementById('nameCollectionNext');
+                    pages.hidden = lastPage === 0;
+                    previous.disabled = nameCollectionPage === 0;
+                    next.disabled = nameCollectionPage === lastPage;
+                    if (!pages.hidden) {
+                        document.getElementById('nameCollectionRange').textContent =
+                            (start + 1).toLocaleString('ru-RU') + '–' + end.toLocaleString('ru-RU') + ' из ' + matches.length.toLocaleString('ru-RU');
+                        if (document.activeElement === next && next.disabled) previous.focus();
+                        if (document.activeElement === previous && previous.disabled) next.focus();
                     }
-
-                    nameCollectionModalList.innerHTML = nameResultsHeaderHtml()
-                        + names.map(nameResultRowHtml).join('');
-                    filterNameCollectionModalRows();
                     scheduleQuickActionsRefresh();
-                }
-
-                function filterNameCollectionModalRows() {
-                    if (!nameCollectionModalList) {
-                        return;
-                    }
-
-                    var query = nameCollectionSearchQuery(nameCollectionModalSearch).toLocaleLowerCase('ru-RU');
-                    var rows = Array.prototype.slice.call(nameCollectionModalList.querySelectorAll('.name-dictionary-result-row'));
-                    var visibleCount = 0;
-                    rows.forEach(function (row) {
-                        var visible = !query || String(row.dataset.search || '').indexOf(query) !== -1;
-                        row.classList.toggle('is-hidden', !visible);
-                        if (visible) {
-                            visibleCount += 1;
-                        }
-                    });
-
-                    var emptyEl = nameCollectionModalList.querySelector('.name-search-empty');
-                    if (query && rows.length && visibleCount === 0) {
-                        if (!emptyEl) {
-                            emptyEl = document.createElement('div');
-                            emptyEl.className = 'hotstring-empty name-search-empty';
-                            nameCollectionModalList.appendChild(emptyEl);
-                        }
-                        emptyEl.textContent = 'Ничего не найдено по запросу «' + nameCollectionSearchQuery(nameCollectionModalSearch) + '».';
-                    } else if (emptyEl) {
-                        emptyEl.remove();
-                    }
                 }
 
                 function syncNameCollectionState(collection) {
@@ -624,7 +620,10 @@ class DashboardScriptNames {
                     if (nameCollectionModalMessage) {
                         nameCollectionModalMessage.textContent = '';
                     }
+                    nameCollectionPage = 0;
+                    document.getElementById('nameCollectionOnlyPersonal').checked = false;
                     renderNameCollectionModal();
+                    nameCollectionModalList.scrollTop = 0;
                     showDashboardModal(nameCollectionModal, nameCollectionModalSearch);
                     var dialog = nameCollectionModal.querySelector('.name-collection-modal');
                     if (dialog) {
@@ -666,6 +665,22 @@ class DashboardScriptNames {
                 }
 
                 function onNamesDashboardClick(event) {
+                    if (event.target.closest('.name-results-open')) {
+                        const query = nameCollectionSearchQuery();
+                        openNameCollectionModal();
+                        if (activeModalBackdrop() === nameCollectionModal) {
+                            nameCollectionModalSearch.value = query;
+                            nameCollectionModalSearch.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                        return;
+                    }
+
+                    const addButton = event.target.closest('.name-result-add');
+                    if (addButton) {
+                        addNamesToCollection(addButton.closest('.name-dictionary-result-row').dataset.name);
+                        return;
+                    }
+
                     var saveButton = event.target.closest ? event.target.closest('.name-result-save') : null;
                     if (saveButton) {
                         var saveRow = saveButton.closest('.name-dictionary-result-row');
@@ -1038,9 +1053,22 @@ class DashboardScriptNames {
                     }
                     if (nameCollectionModalSearch) {
                         nameCollectionModalSearch.addEventListener('input', function () {
-                            filterNameCollectionModalRows();
+                            nameCollectionPage = 0;
+                            renderNameCollectionModal(true);
                         });
                     }
+                    document.getElementById('nameCollectionOnlyPersonal').addEventListener('change', function () {
+                        nameCollectionPage = 0;
+                        renderNameCollectionModal(true);
+                    });
+                    document.getElementById('nameCollectionPrevious').addEventListener('click', function () {
+                        nameCollectionPage -= 1;
+                        renderNameCollectionModal(true);
+                    });
+                    document.getElementById('nameCollectionNext').addEventListener('click', function () {
+                        nameCollectionPage += 1;
+                        renderNameCollectionModal(true);
+                    });
                     if (nameGlobalResults) {
                         nameGlobalResults.addEventListener('click', onNamesDashboardClick);
                         nameGlobalResults.addEventListener('keydown', onNamesResultKeydown);
@@ -1096,10 +1124,6 @@ class DashboardScriptNames {
                     requestNamesHistory();
                     if (!syncOnly) {
                         hideNameCollectionForm();
-                    }
-                    renderNameSearchResults();
-                    if (nameCollectionModal && !nameCollectionModal.classList.contains('is-hidden')) {
-                        renderNameCollectionModal();
                     }
                     if (syncOnly) {
                         return;

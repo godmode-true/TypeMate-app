@@ -871,6 +871,26 @@ class DashboardAppCssModals {
                     display: none;
                 }
 
+                .name-collection-modal .modal-title-stack > .topic-description {
+                    white-space: normal;
+                }
+
+                .name-collection-personal {
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-2);
+                    color: var(--muted);
+                }
+
+                .name-collection-pages:not([hidden]) {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    flex: 0 0 auto;
+                    gap: var(--space-2);
+                    color: var(--muted);
+                }
+
                 .hotstring-modal.name-collection-modal > .hotstring-modal-search-row,
                 .hotstring-modal.name-collection-modal > .name-collection-results {
                     width: 100%;

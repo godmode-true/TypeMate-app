@@ -1,4 +1,5 @@
 const { test } = require("node:test");
+const { runInNewContext } = require("node:vm");
 const {
   api,
   packageJson,
@@ -1110,6 +1111,35 @@ test("dashboard resends the authoritative name dictionary after load and every s
     namesScriptSource,
     /setTimeout\(function \(\) \{\s*chrome\.webview\.postMessage\('names\|sync'\);\s*\}, 0\)/u,
   );
+});
+
+test("the dashboard dictionary searches personal and bundled names without duplicate rows", () => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../includes/dashboard_script_names.ahk"), "utf8");
+  const start = source.indexOf("                function nameDictionary()");
+  const end = source.indexOf("                function nameResultsHeaderHtml()", start);
+  assert.ok(end > start);
+  let personal = ["Алёна", "Аружана"];
+  const referenceNameIndex = new Map([
+    ["а", [{ name: "Алена", key: "алена" }, { name: "Аружан", key: "аружан" }]],
+    ["н", [{ name: "Нилуфар", key: "нилуфар" }]],
+  ]);
+  const view = runInNewContext("let nameDictionaryCache;\n" + source.slice(start, end) + "\n({ nameDictionary, findDictionaryNames })", {
+    referenceNameIndex,
+    nameKey: (name) => name.normalize("NFC").trim().toLowerCase().replace(/ё/gu, "е"),
+    allDictionarySearchNames: () => personal,
+  });
+  const initial = view.nameDictionary();
+  assert.equal(initial.referenceCount, 3);
+  assert.equal(initial.names.length, 4);
+  assert.deepEqual(Array.from(view.findDictionaryNames(initial.names, "алена"), (entry) => entry.name), ["Алёна"]);
+  const suggestions = view.findDictionaryNames(initial.names, " АРУЖАН ");
+  assert.deepEqual(Array.from(suggestions, (entry) => entry.name), ["Аружан", "Аружана"]);
+  assert.equal(suggestions[0].personal, undefined);
+  assert.equal(view.findDictionaryNames(initial.personal, "нилуфар").length, 0);
+  personal = [...personal, "Нилуфар"];
+  const updated = view.nameDictionary();
+  assert.equal(updated.names.length, initial.names.length);
+  assert.equal(view.findDictionaryNames(updated.names, "Нилуфар")[0].personal, true);
 });
 
 test("passive name sync preserves participant drafts while refreshing the dictionary", () => {

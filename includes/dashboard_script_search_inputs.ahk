@@ -104,13 +104,6 @@ class DashboardScriptSearchInputs {
                     return uniqueSortedSuggestions(values);
                 }
 
-                function collectNameCollectionSearchSuggestions() {
-                    if (typeof allDictionarySearchNames !== 'function') {
-                        return [];
-                    }
-                    return uniqueSortedSuggestions(allDictionarySearchNames());
-                }
-
                 function collectHotstringModalSearchSuggestions() {
                     return uniqueSortedSuggestions((Array.isArray(currentHotstringEntries) ? currentHotstringEntries : []).map(function (entry) {
                         return [entry && entry.abbr, entry && entry.replacement];
@@ -213,9 +206,6 @@ class DashboardScriptSearchInputs {
                             return collectHotstringModalReplacementSuggestions();
                         case 'hotstringGlobalSearch':
                             return collectHotstringGlobalSearchSuggestions();
-                        case 'nameCollectionSearch':
-                        case 'nameCollectionModalSearch':
-                            return collectNameCollectionSearchSuggestions();
                         case 'hotstringSearch':
                             return collectHotstringModalSearchSuggestions();
                         case 'hotkeySearch':
@@ -248,12 +238,13 @@ class DashboardScriptSearchInputs {
                     if (source === 'participantName') {
                         return participantNameCompletions(input.value, allDictionarySearchNames(input), referenceNameIndex)[0] || '';
                     }
-                    var key = source === 'names' ? 'nameCollectionSearch'
-                        : source === 'shortcutReplacement' ? 'hotstringGlobalReplacement' : source;
+                    if (source === 'nameCollectionModalSearch' || source === 'nameCollectionSearch') {
+                        return participantNameCompletions(input.value, allDictionarySearchNames(), referenceNameIndex)[0] || '';
+                    }
+                    var key = source === 'shortcutReplacement' ? 'hotstringGlobalReplacement' : source;
                     var choices = searchInputSuggestionCache[key];
                     if (!choices) {
-                        if (source === 'names') choices = collectNameCollectionSearchSuggestions();
-                        else if (source === 'style') {
+                        if (source === 'style') {
                             var list = document.getElementById('transcriptStyleCanonicalOptions');
                             choices = uniqueSortedSuggestions(Array.from(list?.options || [], function (option) { return option.value; }));
                         } else if (source === 'shortcutReplacement') choices = collectHotstringReplacementSuggestions();
@@ -261,7 +252,7 @@ class DashboardScriptSearchInputs {
                         searchInputSuggestionCache[key] = choices;
                     }
                     var typed = normalizeSearchSuggestionKey(input.value);
-                    if ((source === 'names' || source === 'style') && choices.some(function (choice) { return choice.key === typed; }))
+                    if (source === 'style' && choices.some(function (choice) { return choice.key === typed; }))
                         return '';
 
                     var local = findInlineSearchSuggestion(input.value, choices);

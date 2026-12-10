@@ -437,7 +437,7 @@ class DashboardShell {
                     </div>
 
                     <div class='modal-backdrop is-hidden' id='nameCollectionModal' aria-hidden='true'>
-                        <section class='hotstring-modal name-collection-modal' role='dialog' aria-modal='true' aria-labelledby='nameCollectionModalTitle'>
+                        <section class='hotstring-modal name-collection-modal' role='dialog' aria-modal='true' aria-labelledby='nameCollectionModalTitle' aria-describedby='nameCollectionModalDescription'>
                             <header class='modal-header hotstring-modal-header'>
                                 <div class='modal-title-block'>
                                     <div class='modal-title-row'>
@@ -449,7 +449,7 @@ class DashboardShell {
                                                 <span class='section-message settings-message' id='nameCollectionModalMessage' role='status' aria-live='polite'></span>
                                             </span>
                                             </div>
-                                            <p class='topic-description' id='nameCollectionModalDescription'>Поиск, добавление и редактирование имён в словаре.</p>
+                                            <p class='topic-description' id='nameCollectionModalDescription'></p>
                                         </div>
                                     </div>
                                 </div>
@@ -466,7 +466,13 @@ class DashboardShell {
                                 </label>
                             </div>
 
+                            <label class='name-collection-personal'><input id='nameCollectionOnlyPersonal' type='checkbox'>Только личные</label>
                             <div class='hotstring-list hotstring-category-results name-collection-results' id='nameCollectionModalList'></div>
+                            <nav class='name-collection-pages' id='nameCollectionPages' aria-label='Страницы словаря имён' hidden>
+                                <button class='secondary-button' id='nameCollectionPrevious' type='button'>Назад</button>
+                                <span id='nameCollectionRange' role='status'></span>
+                                <button class='secondary-button' id='nameCollectionNext' type='button'>Дальше</button>
+                            </nav>
                         </section>
                     </div>
 
