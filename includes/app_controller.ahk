@@ -4,6 +4,7 @@
 class AppController {
     static vlcRunning := false
     static vlcProcessId := 0
+    static vlcProcessSeenTick := 0
     static vlcMainHwnd := 0
     static vlcUserMinimizedHwnd := 0
     static vlcDashboardMinimizedHwnd := 0
@@ -93,6 +94,7 @@ class AppController {
         DirCreate(AppPaths.JobsDir())
         WatchFolder(AppPaths.JobsDir(), ObjBindMethod(this, "_OnJobsChange"), true, 0x13)
         this.vlcProcessId := ProcessExist("vlc.exe")
+        this.vlcProcessSeenTick := A_TickCount
         this.vlcRunning := this.vlcProcessId != 0
         ; VS Code
         this.WatchTranscriberWindows()
@@ -557,6 +559,7 @@ class AppController {
     static ResetVlcProcessGenerationState(processId := 0) {
         this.vlcRunning := processId != 0
         this.vlcProcessId := processId ? processId + 0 : 0
+        this.vlcProcessSeenTick := A_TickCount
         this.vlcMainHwnd := 0
         this.vlcUserMinimizedHwnd := 0
         this.vlcDashboardMinimizedHwnd := 0
@@ -3201,6 +3204,8 @@ class AppController {
                     if this.IsValidVlcPlaybackSecond(currentSecond)
                         liveStartSecond := currentSecond
                 }
+            } else if !previousSession.status.Count && this.RecoverUnresponsiveBundledVlc() {
+                coldStart := !ProcessExist("vlc.exe")
             }
         }
 
@@ -3280,6 +3285,42 @@ class AppController {
         command .= ' "' mediaPath '" :no-sub-autodetect-file :sub-autodetect-fuzzy=0'
             . itemSubtitleOption itemPlaybackStateOption itemStartOption
         Run(command)
+        return true
+    }
+
+    static RecoverUnresponsiveBundledVlc() {
+        pid := this.vlcProcessId
+        if !pid || A_TickCount - this.vlcProcessSeenTick < 5000 || VlcController.FindMainWindow()
+            return false
+
+        ; The explicit file open would otherwise be sent to the stalled single-instance player.
+        try playerPath := ProcessGetPath(pid)
+        catch
+            return false
+        bundledRoot := StrLower(A_ScriptDir "\player\")
+        if SubStr(StrLower(playerPath), 1, StrLen(bundledRoot)) != bundledRoot
+            return false
+        if VlcController.HasHttpResponse(200) || VlcController.HasHttpResponse(350)
+            return false
+
+        try this.FlushObservedVlcPlaybackOnSwitch()
+        try this.FlushLiveLinkedPlayback()
+        previousCritical := A_IsCritical
+        Critical("On")
+        try {
+            if (this.vlcProcessId != pid || ProcessExist("vlc.exe") != pid
+                || ProcessGetPath(pid) != playerPath || VlcController.FindMainWindow())
+                return false
+            ProcessClose(pid)
+        } catch {
+            return false
+        } finally Critical(previousCritical)
+
+        ProcessWaitClose(pid, 1)
+        if ProcessExist(pid)
+            return false
+        if this.vlcProcessId = pid
+            this.ResetVlcProcessGenerationState()
         return true
     }
 

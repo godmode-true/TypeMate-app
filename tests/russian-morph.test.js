@@ -155,10 +155,12 @@ test("find/replace dialog shows the final table for a single non-morph replaceme
 
 test("find/replace dialog keeps tall word-form tables vertically scrollable", () => {
   const source = fs.readFileSync(dialogPath, "utf8");
+  const sharedStyles = fs.readFileSync(path.join(repoRoot, "includes", "ui_webview.ahk"), "utf8");
 
+  assert.match(source, /ThemedDialog\.WebViewDesignTokensCss\(\)/u);
   assert.match(
-    source,
-    /body \{[\s\S]*?overflow-x:\s*hidden;[\s\S]*?overflow-y:\s*auto;[\s\S]*?overscroll-behavior:\s*contain;/u,
+    sharedStyles,
+    /static DialogShellCss\(\)[\s\S]*?html \{[\s\S]*?overflow-x:\s*hidden;[\s\S]*?overflow-y:\s*auto;[\s\S]*?overscroll-behavior:\s*contain;/u,
   );
   assert.match(
     source,

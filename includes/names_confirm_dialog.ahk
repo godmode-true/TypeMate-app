@@ -4,7 +4,7 @@ class NamesConfirmDialog {
             return this.FallbackPrompt(changesJson, primaryText, secondaryText)
 
         changesJson := this.NormalizeChangesJson(changesJson)
-        state := { result: "", layoutBottom: 0, layoutInner: 0, layoutSeq: 0, revealed: false }
+        state := { result: "", layoutHeight: 0, layoutSeq: 0, revealed: false }
         dialog := ""
         escHotkey := ""
         dialogHwnd := 0
@@ -17,7 +17,7 @@ class NamesConfirmDialog {
                 referenceHwnd := WinExist("A")
 
             WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
-            dialog := WebViewToo(this.Html(changesJson, primaryText, secondaryText), this.HostCss(), this.Script(), false)
+            dialog := WebViewToo(this.Html(changesJson, primaryText, secondaryText), "", this.Script(), false)
             try dialog.DefaultBackgroundColor := "111318"
             dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
             dialog.Gui.Title := "Имена участников"
@@ -29,7 +29,7 @@ class NamesConfirmDialog {
 
             NameInputDialog.ApplyWindowChrome(dialog.Hwnd)
             if !NameInputDialog.ShowPrepared(dialog, 520, this.ContentHeight(changesJson), referenceHwnd, state,
-                () => this.ApplyLayoutFromState(dialog, state, referenceHwnd)) {
+                () => NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result != "")
                     return false
                 return this.FallbackPrompt(changesJson, primaryText, secondaryText)
@@ -40,7 +40,7 @@ class NamesConfirmDialog {
             while (state.result = "" && IsObject(dialog)) {
                 if (state.layoutSeq != lastSeq) {
                     lastSeq := state.layoutSeq
-                    this.ApplyLayoutFromState(dialog, state, referenceHwnd)
+                    NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
                 }
                 Sleep(25)
             }
@@ -84,37 +84,6 @@ class NamesConfirmDialog {
         return 216 + listHeight
     }
 
-    static ApplyLayoutFromState(dialog, state, referenceHwnd := 0) {
-        anchor := IsObject(state) && state.HasOwnProp("revealed") && state.revealed
-            ? "center"
-            : "preserve"
-        return NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd, anchor)
-    }
-
-    static HostCss() {
-        return "
-        (
-        html, body {
-            width: 100%;
-            height: fit-content;
-            min-height: 0;
-            max-height: fit-content;
-            margin: 0;
-            padding: 0;
-            overflow: hidden;
-        }
-        body {
-            display: block;
-        }
-        .main {
-            flex-grow: 0;
-            overflow: visible;
-            height: fit-content;
-            max-height: fit-content;
-        }
-        )"
-    }
-
     static CanUseWebView() {
         try return WebView2Runtime.IsInstalled() && FileExist(AppPaths.WebView2LoaderDll())
         return false
@@ -156,21 +125,8 @@ class NamesConfirmDialog {
         catch
             return
 
-        if InStr(message, "layout|") = 1 {
-            parts := StrSplit(message, "|")
-            if parts.Length >= 3 && IsObject(state) {
-                bottom := 0
-                inner := 0
-                try bottom := Integer(parts[2])
-                try inner := Integer(parts[3])
-                if (bottom > 0 && inner > 0) {
-                    state.layoutBottom := bottom
-                    state.layoutInner := inner
-                    state.layoutSeq += 1
-                }
-            }
+        if NameInputDialog.ReadMeasuredWebViewLayout(state, message)
             return
-        }
 
         switch message {
             case "confirm":
@@ -191,35 +147,6 @@ class NamesConfirmDialog {
         (
         <style>
             __DIALOG_TOKENS__
-            html, body {
-                margin: 0;
-                height: auto;
-                min-height: 0;
-                overflow: hidden;
-            }
-            main {
-                grid-template-rows: auto auto auto;
-                width: 100%;
-                height: fit-content;
-                max-height: fit-content;
-                min-height: 0;
-                align-content: start;
-                box-sizing: border-box;
-            }
-            footer {
-                margin: 0;
-            }
-            header h1 {
-                margin: 0;
-            }
-            .body {
-                min-height: 0;
-                display: grid;
-                align-content: start;
-                gap: var(--space-3);
-                border-top: 1px solid var(--line);
-                padding-top: var(--space-3);
-            }
             .lead {
                 margin: 0;
                 color: var(--text);
@@ -279,6 +206,7 @@ class NamesConfirmDialog {
                 flex-wrap: wrap;
                 gap: 8px;
                 min-width: 0;
+                overflow-wrap: anywhere;
             }
             .name-change-label {
                 color: var(--muted);
@@ -447,25 +375,6 @@ class NamesConfirmDialog {
         }
 
         renderChanges();
-        function reportLayout() {
-            const root = document.querySelector('main');
-            if (!root) {
-                return;
-            }
-            const bottom = Math.ceil(root.getBoundingClientRect().bottom);
-            const inner = Math.max(1, Math.round(window.innerHeight));
-            if (bottom > 0) {
-                chrome.webview.postMessage('layout|' + bottom + '|' + inner);
-            }
-        }
-        function scheduleLayoutReport() {
-            setTimeout(reportLayout, 0);
-        }
-        scheduleLayoutReport();
-        window.addEventListener('resize', scheduleLayoutReport);
-        if (document.fonts && document.fonts.ready) {
-            document.fonts.ready.then(scheduleLayoutReport);
-        }
         confirmButton.addEventListener('click', function () {
             submitChoice('confirm');
         });
@@ -483,9 +392,9 @@ class NamesConfirmDialog {
             }
         }, true);
         requestAnimationFrame(function () {
-            confirmButton.focus();
+            confirmButton.focus({preventScroll: true});
         });
-        )"
+        )" . UiWebView.ObserveDialogHeightScript()
     }
 
     static HtmlEscape(value) {

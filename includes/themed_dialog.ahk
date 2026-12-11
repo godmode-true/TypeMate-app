@@ -109,7 +109,7 @@ class ThemedDialog {
     }
 
     static ShowWebView(title, message, primaryText, secondaryText, details, preferCancel, numberInput := "", referenceHwnd := 0) {
-        state := { result: "", value: "", layoutBottom: 0, layoutInner: 0, layoutSeq: 0, revealed: false }
+        state := { result: "", value: "", layoutHeight: 0, layoutSeq: 0, revealed: false }
         dialog := ""
         escHotkey := ""
         dialogHwnd := 0
@@ -123,7 +123,7 @@ class ThemedDialog {
                 referenceHwnd := WinExist("A")
 
             WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
-            dialog := WebViewToo(this.Html(title, message, primaryText, secondaryText, details, numberInput), this.HostCss(), this.Script(preferCancel), false)
+            dialog := WebViewToo(this.Html(title, message, primaryText, secondaryText, details, numberInput), "", this.Script(preferCancel), false)
             try dialog.DefaultBackgroundColor := "111318"
             dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
             dialog.Gui.Title := title != "" ? title : "TypeMate"
@@ -138,7 +138,7 @@ class ThemedDialog {
 
             NameInputDialog.ApplyWindowChrome(dialog.Hwnd)
             if !NameInputDialog.ShowPrepared(dialog, 560, this.ContentHeight(message, details), referenceHwnd, state,
-                () => this.ApplyLayoutFromState(dialog, state, referenceHwnd)) {
+                () => NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result != "")
                     return state
                 throw Error("Не удалось отобразить диалог WebView.")
@@ -149,7 +149,7 @@ class ThemedDialog {
             while (state.result = "" && IsObject(dialog)) {
                 if (state.layoutSeq != lastSeq) {
                     lastSeq := state.layoutSeq
-                    this.ApplyLayoutFromState(dialog, state, referenceHwnd)
+                    NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
                 }
                 Sleep(25)
             }
@@ -230,34 +230,14 @@ class ThemedDialog {
         return Min(520, Max(240, height))
     }
 
-    static ApplyLayoutFromState(dialog, state, referenceHwnd := 0) {
-        anchor := IsObject(state) && state.HasOwnProp("revealed") && state.revealed
-            ? "center"
-            : "preserve"
-        return NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd, anchor)
-    }
-
     static OnWebMessage(state, dialog, numberInput, sender, args) {
         message := ""
         try message := args.TryGetWebMessageAsString()
         catch
             return
 
-        if InStr(message, "layout|") = 1 {
-            parts := StrSplit(message, "|")
-            if parts.Length >= 3 && IsObject(state) {
-                bottom := 0
-                inner := 0
-                try bottom := Integer(parts[2])
-                try inner := Integer(parts[3])
-                if (bottom > 0 && inner > 0) {
-                    state.layoutBottom := bottom
-                    state.layoutInner := inner
-                    state.layoutSeq += 1
-                }
-            }
+        if NameInputDialog.ReadMeasuredWebViewLayout(state, message)
             return
-        }
 
         if (IsObject(numberInput) && InStr(message, "number-preview|") = 1 && state.result = "") {
             parts := StrSplit(message, "|", , 3)
@@ -328,22 +308,6 @@ class ThemedDialog {
         (
         <style>
             __DIALOG_TOKENS__
-            html, body {
-                margin: 0;
-                height: auto;
-                min-height: 0;
-                overflow-x: hidden;
-                overflow-y: auto;
-            }
-            main {
-                grid-template-rows: auto auto auto;
-                width: 100%;
-                height: fit-content;
-                max-height: fit-content;
-                min-height: 0;
-                align-content: start;
-                box-sizing: border-box;
-            }
             header .brand-line {
                 margin: 6px 0 0;
                 color: var(--muted);
@@ -351,20 +315,13 @@ class ThemedDialog {
                 font-weight: 600;
                 letter-spacing: .02em;
             }
-            .body {
-                min-height: 0;
-                display: grid;
-                align-content: start;
-                gap: var(--space-3);
-                border-top: 1px solid var(--line);
-                padding-top: var(--space-3);
-            }
             .lead {
                 margin: 0;
                 color: var(--text);
                 font-size: 14px;
                 line-height: 1.45;
                 white-space: pre-wrap;
+                overflow-wrap: anywhere;
             }
             #numberInput { width: 100%; box-sizing: border-box; }
             .number-preview { display: grid; gap: 8px; }
@@ -414,14 +371,12 @@ class ThemedDialog {
                 font-weight: 700;
                 line-height: 1.3;
                 white-space: normal;
+                overflow-wrap: anywhere;
             }
             .file-meta {
                 color: var(--muted);
                 font-size: 12px;
                 line-height: 1.35;
-            }
-            footer {
-                margin: 0;
             }
             footer button {
                 min-width: 148px;
@@ -454,30 +409,6 @@ class ThemedDialog {
         return StrReplace(html, "__PRIMARY__", this.HtmlEscape(primaryText != "" ? primaryText : "ОК"))
     }
 
-    static HostCss() {
-        return "
-        (
-        html, body {
-            width: 100%;
-            height: fit-content;
-            min-height: 0;
-            max-height: fit-content;
-            margin: 0;
-            padding: 0;
-            overflow: hidden;
-        }
-        body {
-            display: block;
-        }
-        .main, main {
-            flex-grow: 0;
-            overflow: visible;
-            height: fit-content;
-            max-height: fit-content;
-        }
-        )"
-    }
-
     static Script(preferCancel := false) {
         script := "
         (
@@ -495,21 +426,6 @@ class ThemedDialog {
             resolved = true;
             try {
                 window.chrome.webview.postMessage(action);
-            } catch (error) {
-                // Ignore closed host.
-            }
-        }
-
-        function postLayout() {
-            try {
-                const main = document.querySelector('main');
-                if (!main) {
-                    return;
-                }
-                const rect = main.getBoundingClientRect();
-                const bottom = Math.ceil(rect.bottom);
-                const inner = Math.max(1, Math.round(window.innerHeight));
-                window.chrome.webview.postMessage('layout|' + bottom + '|' + inner);
             } catch (error) {
                 // Ignore closed host.
             }
@@ -534,7 +450,6 @@ class ThemedDialog {
                 } else {
                     numberInput.removeAttribute('aria-invalid');
                 }
-                requestAnimationFrame(postLayout);
             }
 
             window.chrome.webview.addEventListener('message', function (event) {
@@ -582,11 +497,10 @@ class ThemedDialog {
                 }
             }
         });
-        (numberInput || defaultButton).focus();
-        requestAnimationFrame(postLayout);
-        setTimeout(postLayout, 40);
+        (numberInput || defaultButton).focus({preventScroll: true});
         )"
         return StrReplace(script, "__PREFER_CANCEL__", preferCancel ? "true" : "false")
+            . UiWebView.ObserveDialogHeightScript()
     }
 
     static HtmlEscape(value) {

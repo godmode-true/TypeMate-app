@@ -1,8 +1,9 @@
-const { normalizeCompletionText, normalizeWord } = require("./text-normalize");
+const { SUBTITLE_WORD_SOURCE, normalizeCompletionText, normalizeWord } = require("./text-normalize");
 const { isClearPurposeClause } = require("./punctuation-spacing");
 
 const SUBTITLE_GAP_PLACEHOLDER_TEXT = "[TypeMate: нет распознанной речи]";
 const SUBTITLE_END_INDEX = Symbol("typemate.subtitleEndIndex");
+const SUBTITLE_WORDS = new RegExp(SUBTITLE_WORD_SOURCE, "gu");
 
 function removeSubtitleSpeakerBulletDashes(text) {
   return normalizeCompletionText(
@@ -61,8 +62,7 @@ function leadingCompletionPrefixForWord(prefix) {
 
 function extractWords(text) {
   const source = normalizeSubtitleText(text);
-  const wordPattern = /[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*/gu;
-  const matches = Array.from(source.matchAll(wordPattern));
+  const matches = Array.from(source.matchAll(SUBTITLE_WORDS));
   const words = [];
 
   matches.forEach((match, index) => {
@@ -141,7 +141,7 @@ function parseSrt(content) {
       start: parseSrtTime(timeMatch[1]),
       end: parseSrtTime(timeMatch[2]),
       words,
-      ...(/^\s*[-‐‑‒–—]\s+\p{L}/u.test(text) ? { startsWithSpeakerDash: true } : {}),
+      ...(/^\s*[-‐‑‒–—]\s*\p{L}/u.test(text) ? { startsWithSpeakerDash: true } : {}),
     });
   }
 
@@ -160,12 +160,19 @@ function parseSrt(content) {
 const LETTER_LABEL = /^(?:букв\p{L}*|литер\p{L}*|звук\p{L}*|символ\p{L}*|сорт\p{L}*|пункт\p{L}*|план\p{L}*|групп\p{L}*|категори\p{L}*|литр\p{L}*|вариант\p{L}*|класс\p{L}*|витамин\p{L}*|до|от|и|или)$/u;
 const CONTRAST_START = /^(?:не|также|то|потом|теперь|там|тут|здесь|вот|я|ты|он|она|оно|мы|вы|они|мне|тебе|вам|нам|им|у)$/u;
 const CONTRAST_PREDICATE = /^(?:тот|та|то|те|такой|такая|совсем|другой|другая|остал\p{L}*|стан\p{L}*|стал\p{L}*|буд\p{L}*|был\p{L}*|[а-я]{3,}(?:йте|ется|ются|ли|лся|лась))$/u;
+const REPORTING_WORD = /^(?:дума(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|счита(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|понима(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|зна(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|сказал[аи]?|говори(?:т|ли|ла|л)|говорю|надеюсь|кажется|уверен[аы]?)$/u;
+const COMPETING_CHTO_CONSTRUCTION = /^(?:ли|же|бы|за|угодно|попало|ни|то|нибудь|либо)$/u;
+const POLITE_REQUEST_VERB = /^(?:скажите|подскажите|подскажи|уточните|покажите|покажи|объясните|объясни|повторите|повтори|напомните|подождите|подожди|посмотрите|посмотри|извините|простите|проверьте|проверь|поднимите)$/u;
 
 function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
   const purposesEnabled = !disabledRules.has("comma_before_чтобы_subordinate_clause");
   const questionEnabled = !disabledRules.has("comma_before_что_ли_question_tag_clause");
   const contrastEnabled = !disabledRules.has("comma_before_а_coordinate_clause");
-  if (!Array.isArray(blocks) || (!purposesEnabled && !questionEnabled && !contrastEnabled)) {
+  const reportingEnabled = !disabledRules.has("comma_before_что_subordinate_clause");
+  const adversativeEnabled = !disabledRules.has("comma_before_но_coordinate_clause");
+  const reasonEnabled = !disabledRules.has("comma_before_потому_что_subordinate_clause");
+  const politeEnabled = !disabledRules.has("comma_before_пожалуйста_polite_request_clause");
+  if (!Array.isArray(blocks)) {
     return blocks;
   }
 
@@ -174,7 +181,8 @@ function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
     const next = blocks[index + 1];
     for (let offset = 0; offset < cue.words.length; offset += 1) {
       const word = cue.words[offset];
-      if (word.after.trim()) {
+      const mark = word.after.trim();
+      if (mark && mark !== ",") {
         continue;
       }
       const withinCue = offset + 1 < cue.words.length;
@@ -187,30 +195,51 @@ function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
       const purposeConnector = purposesEnabled && connector.norm === "чтобы";
       const questionConnector = questionEnabled && connector.norm === "что";
       const contrastConnector = contrastEnabled && connector.text === "а";
-      if (connector.before || !(purposeConnector || questionConnector || contrastConnector) ||
-          !/^[а-яё]+(?:-[а-яё]+)*$/iu.test(word.text)) {
+      if (connector.before || !/^[а-яё]+(?:-[а-яё]+)*$/iu.test(word.text)) {
+        continue;
+      }
+      const previous = cue.words[offset - 1];
+      if (politeEnabled && mark === "," && (
+        (connector.norm === "пожалуйста" && POLITE_REQUEST_VERB.test(word.norm)) ||
+        (word.norm === "пожалуйста" && previous?.after.trim() === "," && POLITE_REQUEST_VERB.test(previous.norm))
+      )) {
+        word.verifiedCommaAfter = true;
         continue;
       }
       const following = right[first + 1];
       if (!following) {
         continue;
       }
+      let verified = false;
       if (purposeConnector) {
         const before = cue.words.slice(Math.max(0, offset - 8), offset + 1);
         const after = right.slice(first + 1, first + 9);
         const render = (tokens) => tokens.map((token) => (token.before || "") + token.text + (token.after || "")).join("");
         if (!following.before && following.norm !== "то" &&
             isClearPurposeClause(render(before), render(after), { allowFragment: true })) {
-          word.after = ", ";
+          verified = true;
         }
       } else if (questionConnector && following.norm === "ли" && !connector.after.trim() &&
           /^\s*\?[!?…]*[»”')\]]*\s*$/u.test(following.after)) {
-        word.after = ", ";
+        verified = true;
       } else if (contrastConnector && word.norm.length > 1 && !LETTER_LABEL.test(word.norm) && !connector.after.trim() &&
           !following.before && /[а-я]{2}/u.test(following.norm) &&
           (CONTRAST_START.test(following.norm) ||
             (!following.after.trim() && CONTRAST_PREDICATE.test(right[first + 2]?.norm || "")))) {
-        word.after = ", ";
+        verified = true;
+      } else if (mark === "," && !connector.after.trim() && !following.before) {
+        // These cases verify an existing ASR comma. A missing comma stays with the SRT preparation pass.
+        verified = (reportingEnabled && connector.text === "что" && REPORTING_WORD.test(word.norm) &&
+            /^[а-яё]/u.test(following.norm) && !COMPETING_CHTO_CONSTRUCTION.test(following.norm)) ||
+          (adversativeEnabled && connector.text === "но" && /^[а-яё]{2}/u.test(following.norm)) ||
+          (reasonEnabled && connector.text === "потому" && following.norm === "что" && !following.after.trim() &&
+            Boolean(right[first + 2]?.norm));
+      }
+      if (verified) {
+        if (!mark) {
+          word.after = ", ";
+        }
+        word.verifiedCommaAfter = true;
       }
     }
   }

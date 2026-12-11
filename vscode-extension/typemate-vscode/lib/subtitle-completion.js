@@ -11,8 +11,13 @@ const {
   normalizeMinPrefixLength,
 } = require("./subtitle-chain-matching");
 const { withGhostPreview } = require("./subtitle-ghost-preview");
+const { INLINE_COMPLETION_WORD_SOURCE } = require("./text-normalize");
 
 const TYPEMATE_SINGLE_WORD_MAX_CHARS = 48;
+const FIRST_INLINE_WORD = new RegExp(
+  "^(" + /[^\p{L}\p{N}_]*/u.source + "(?:" + INLINE_COMPLETION_WORD_SOURCE + "))" + /([^\p{L}\p{N}_]*)/u.source,
+  "u",
+);
 
 function limitSubtitleCompletionToSingleWord(value) {
   // Collapse newlines first: the old `$`-anchored regex failed open on multi-line
@@ -22,7 +27,7 @@ function limitSubtitleCompletionToSingleWord(value) {
     return "";
   }
 
-  const match = /^([^\p{L}\p{N}_]*[\p{L}\p{N}_]+(?:[’'`-][\p{L}\p{N}_]+)*)([^\p{L}\p{N}_]*)/u.exec(text);
+  const match = FIRST_INLINE_WORD.exec(text);
   if (match) {
     // First lexical word + its trailing separator only (stops before the next word).
     const offer = `${match[1]}${match[2] || ""}`;
@@ -63,6 +68,7 @@ function createSubtitleCompletion(linePrefix, words, config, options = {}) {
             linePrefix: prepared.textPrefix,
             acceptedWord: options.acceptedWord,
             previousLineWords: options.previousLineWords,
+            verifiedCommasOnly: options.verifiedCommasOnly,
           }),
         ),
         prefix: "",
@@ -77,7 +83,9 @@ function createSubtitleCompletion(linePrefix, words, config, options = {}) {
       }
 
       return {
-        insertText: limitSubtitleCompletionToSingleWord(completionForWord(words[startIndex], 0)),
+        insertText: limitSubtitleCompletionToSingleWord(completionForWord(words[startIndex], 0, {
+          verifiedCommasOnly: options.verifiedCommasOnly,
+        })),
         prefix: "",
         completionText: "",
       };
@@ -111,6 +119,7 @@ function createSubtitleCompletion(linePrefix, words, config, options = {}) {
       allowWeakInterruptedPrefix: !!options.allowWeakInterruptedPrefix,
       allowPlayheadPrefixRecovery: options.allowPlayheadPrefixRecovery !== false,
       previousLineWords: options.previousLineWords,
+      verifiedCommasOnly: options.verifiedCommasOnly,
       linePrefix: prepared.textPrefix,
     }),
   );

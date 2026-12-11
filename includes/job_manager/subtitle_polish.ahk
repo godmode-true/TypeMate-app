@@ -15,7 +15,8 @@
 
             if !IsObject(polishContext)
                 polishContext := this.TranscriptPolishContext(job)
-            text := this.CleanSonaText(match[3], polishContext)
+            boundary := ""
+            text := this.CleanSonaText(match[3], polishContext, &boundary)
             if (text = "")
                 continue
             if this.ShouldSkipSonaText(text)
@@ -24,7 +25,8 @@
             records.Push({
                 timeLine: this.SrtTime(match[1]) " --> " this.SrtTime(match[2]),
                 text: text,
-                changed: false
+                changed: false,
+                boundary: boundary
             })
         }
 
@@ -35,9 +37,7 @@
         if (records.Length = 0)
             return false
 
-        records := this.CompactSubtitleRecordsForVlc(records)
-        this.ApplyReliableSubtitleBoundaryCommas(records, polishContext)
-        records := this.AddSubtitleGapPlaceholders(records)
+        records := this.PrepareSubtitleRecordsForPlayback(records, polishContext)
         if (records.Length = 0)
             return false
 
@@ -161,7 +161,7 @@
             if (prepared != "")
                 hasSpeech := true
             records.Push({ timeLine: Trim(match[1]), text: prepared != "" ? prepared : this.subtitleGapPlaceholderText,
-                original: text, start: match.Pos(2), length: match.Len(2) })
+                original: text, start: match.Pos(2), length: match.Len(2), boundary: this.SubtitleCueBoundary(match[2]) })
         }
         if !hasSpeech
             return content
@@ -171,6 +171,7 @@
         offset := 1
         for record in records {
             if !record.HasOwnProp("text") || record.text == record.original
+                || (record.boundary.separator != "" && record.text == record.original record.boundary.separator)
                 continue
             result .= SubStr(content, offset, record.start - offset) record.text
             offset := record.start + record.length
@@ -255,9 +256,7 @@
             }
         }
 
-        records := this.CompactSubtitleRecordsForVlc(records)
-        this.ApplyReliableSubtitleBoundaryCommas(records, polishContext)
-        records := this.AddSubtitleGapPlaceholders(records)
+        records := this.PrepareSubtitleRecordsForPlayback(records, polishContext)
 
         for record in records
             if record.HasOwnProp("changed") && record.changed
@@ -860,43 +859,131 @@
         if (records.Length < 2)
             return
         enabled := Map()
+        context := { punctuationCommaRules: [] }
         for rule in polishContext.punctuationCommaRules {
-            if (rule.connector = "что" || rule.connector = "чтобы" || rule.connector = "а" || rule.kind = "question_tag")
+            if (rule.connector = "что" || rule.connector = "чтобы" || rule.connector = "а"
+                || rule.connector = "но" || rule.connector = "потому что" || rule.kind = "question_tag")
                 enabled[rule.connector] := rule.kind
+            if (rule.kind = "example_intro" || rule.kind = "indirect_question" || rule.kind = "polite_request"
+                || rule.kind = "recalled_opinion_intro")
+                context.punctuationCommaRules.Push(rule)
         }
-        if (enabled.Count = 0)
-            return
 
         loop records.Length - 1 {
             previous := records[A_Index]
             current := records[A_Index + 1]
             if !previous.HasOwnProp("text") || !current.HasOwnProp("text")
                 continue
+            if ((current.HasOwnProp("boundary") && current.boundary.startsSpeakerTurn)
+                || this.IsSubtitleGapPlaceholderText(current.text))
+                continue
             left := RTrim(previous.text, " `t`r`n")
             right := LTrim(current.text, " `t`r`n")
-            if !RegExMatch(left, "[А-ЯЁа-яё]$")
-                continue
             previousEnd := this.SubtitleRecordEndSecond(previous)
             gap := this.SubtitleRecordStartSecond(current) - previousEnd
             if (previousEnd <= 0 || gap < 0 || gap > 0.65)
                 continue
 
+            if previous.HasOwnProp("boundary") && (mark := previous.boundary.separator) != ""
+                && StrCompare(this.SubtitleCueBoundary(left mark).tail, previous.boundary.tail, false) = 0
+                && (RegExMatch(right, "^(?:[а-яёa-z«„“" Chr(34) "\d]|(?i:но|а|потому\h+что|чтобы)\h)")
+                    || (mark = ":" && RegExMatch(right, "^\p{L}"))) {
+                previous.text := left mark SubStr(previous.text, StrLen(left) + 1)
+                previous.changed := true
+                continue
+            }
+            if !RegExMatch(left, "[А-ЯЁа-яё]$")
+                continue
             leftClause := RegExReplace(left, "\s+", " ")
             rightClause := RegExReplace(right, "\s+", " ")
-            if !RegExMatch(rightClause, "i)^(не правда ли|не так ли|что ли|чтобы|что|а)(?=\h+\S|[?!…])", &match)
+            if (gap <= 0.45 && context.punctuationCommaRules.Length && RegExMatch(rightClause, "^[а-яё]")
+                && this.ApplySubtitleCommasWithContext(previous, current, leftClause, rightClause, context))
+                continue
+            if !RegExMatch(rightClause, "i)^(не правда ли|не так ли|потому\h+что|что ли|чтобы|что|но|а)(?=\h+\S|[?!…])", &match)
                 continue
             connector := StrLower(match[1])
             if !enabled.Has(connector) || (connector = "что" && SubStr(rightClause, 1, 1) == "Ч" && SubStr(rightClause, -1) = "?")
+                continue
+            if ((connector = "но" || connector = "потому что") && RegExMatch(rightClause, "^[НП]"))
                 continue
             if (connector = "а" && !RegExMatch(rightClause, "^а\h+(?:не|также|то|потом|теперь|там|тут|здесь|вот|я|ты|он|она|оно|мы|вы|они|мне|тебе|вам|нам|им|у)(?=\h|$)|^а\h+[А-Яа-яЁё-]{2,}\h+(?:тот|та|то|те|такой|такая|совсем|другой|другая|остал\p{L}*|стан\p{L}*|стал\p{L}*|буд\p{L}*|был\p{L}*|[а-яё]{3,}(?:йте|ется|ются|ли|лся|лась))(?=$|[^\p{L}])"))
                 continue
             connectorStart := StrLen(leftClause) + 2
             connectorEnd := connectorStart + StrLen(connector)
-            if this.ShouldInsertCommaBeforeSubordinateConnector(leftClause " " rightClause, connectorStart, connectorEnd, connector, enabled[connector]) {
+            if (connector = "потому что" && RegExMatch(leftClause, "i)(?:^|\h)(?:только|лишь|именно|исключительно|не)$"))
+                continue
+            reliableReason := connector = "потому что"
+                && this.PunctuationClauseHasLexicalContent(leftClause)
+                && this.PunctuationClauseHasLexicalContent(SubStr(rightClause, StrLen(connector) + 1))
+            if reliableReason || this.ShouldInsertCommaBeforeSubordinateConnector(
+                leftClause " " rightClause, connectorStart, connectorEnd, connector, enabled[connector]) {
                 previous.text := left "," SubStr(previous.text, StrLen(left) + 1)
                 previous.changed := true
             }
         }
+    }
+
+    static ApplySubtitleCommasWithContext(previous, current, left, right, context) {
+        if RegExMatch(left " " right, "[«»„“”<>" Chr(34) "]")
+            return
+        original := left " " right
+        corrected := this.ApplyBuiltInPunctuationCommaRules(original, context)
+        if (corrected == original)
+            return
+
+        before := StrSplit(original, " ")
+        after := StrSplit(corrected, " ")
+        if (before.Length != after.Length)
+            return
+        boundary := StrSplit(left, " ").Length
+        leftCommas := Map()
+        rightCommas := Map()
+        for index, word in before {
+            if (after[index] == word)
+                continue
+            ; A neighboring cue can justify a comma at the split, with every word left in its original cue.
+            if (after[index] !== word "," || index < boundary - 1 || index > boundary + 2)
+                return
+            if (index <= boundary)
+                leftCommas[index] := true
+            else
+                rightCommas[index - boundary] := true
+        }
+        if (leftCommas.Count) {
+            previous.text := this.InsertSubtitleCommas(previous.text, leftCommas)
+            previous.changed := true
+        }
+        if (rightCommas.Count) {
+            current.text := this.InsertSubtitleCommas(current.text, rightCommas)
+            current.changed := true
+        }
+        return leftCommas.Count || rightCommas.Count
+    }
+
+    static InsertSubtitleCommas(text, wordIndexes) {
+        result := ""
+        offset := 1
+        copied := 1
+        index := 0
+        while RegExMatch(text, "\S+", &word, offset) {
+            offset := word.Pos(0) + word.Len(0)
+            index += 1
+            if wordIndexes.Has(index) {
+                result .= SubStr(text, copied, offset - copied) ","
+                copied := offset
+            }
+        }
+        return result SubStr(text, copied)
+    }
+
+    static PrepareSubtitleRecordsForPlayback(records, polishContext) {
+        records := this.CompactSubtitleRecordsForVlc(records)
+        this.ApplyReliableSubtitleBoundaryCommas(records, polishContext)
+        for record in records {
+            if record.HasOwnProp("text")
+                record.text := this.WrapSubtitleCueText(record.text)
+        }
+        return this.AddSubtitleGapPlaceholders(records)
     }
 
     static CompactSubtitleRecordsForVlc(records) {
@@ -904,7 +991,7 @@
         if !IsObject(records) || records.Length = 0
             return compacted
 
-        for record in records {
+        for recordIndex, record in records {
             if record.HasOwnProp("raw") || !record.HasOwnProp("text") {
                 compacted.Push(record)
                 continue
@@ -919,6 +1006,30 @@
                 continue
             }
 
+            startSecond := this.SubtitleRecordStartSecond(record)
+            endSecond := this.SubtitleRecordEndSecond(record)
+            if (startSecond >= 0 && endSecond = startSecond) {
+                next := recordIndex < records.Length ? records[recordIndex + 1] : ""
+                if (IsObject(next) && next.HasOwnProp("text") && !this.IsSubtitleGapPlaceholderText(next.text)
+                    && (!next.HasOwnProp("boundary") || !next.boundary.startsSpeakerTurn)
+                    && this.SubtitleRecordStartSecond(next) = startSecond) {
+                    ; Whisper can put the beginning of a phrase at the same timestamp as its timed continuation.
+                    if (record.text !== next.text) {
+                        prefix := record.text
+                        if record.HasOwnProp("boundary") && (mark := record.boundary.separator) != ""
+                            && this.SubtitleCueBoundary(prefix mark).tail = record.boundary.tail
+                            prefix .= mark
+                        next.text := prefix " " next.text
+                    }
+                    if (record.HasOwnProp("boundary") && record.boundary.startsSpeakerTurn && next.HasOwnProp("boundary"))
+                        next.boundary.startsSpeakerTurn := true
+                    next.changed := true
+                    continue
+                }
+                nextStart := IsObject(next) ? this.SubtitleRecordStartSecond(next) : -1
+                endSecond := nextStart > startSecond ? Min(nextStart, startSecond + 0.5) : startSecond + 0.5
+            }
+
             text := this.CleanupTranscriptText(StrReplace(StrReplace(record.text, "`r", " "), "`n", " "))
             if (text = "" || this.HasInternalSubtitleRepeatGarbage(text))
                 continue
@@ -927,8 +1038,6 @@
             if (segments.Length = 0)
                 continue
 
-            startSecond := this.SubtitleRecordStartSecond(record)
-            endSecond := this.SubtitleRecordEndSecond(record)
             duration := endSecond > startSecond ? endSecond - startSecond : 0
             totalWeight := 0
             for segment in segments
@@ -952,10 +1061,19 @@
                     timeLine := record.timeLine
                 }
 
+                boundary := { startsSpeakerTurn: false, separator: "", tail: "" }
+                if record.HasOwnProp("boundary") {
+                    boundary.startsSpeakerTurn := segmentIndex = 1 && record.boundary.startsSpeakerTurn
+                    if (segmentIndex = segments.Length) {
+                        boundary.separator := record.boundary.separator
+                        boundary.tail := record.boundary.tail
+                    }
+                }
                 compacted.Push({
                     timeLine: timeLine,
-                    text: this.WrapSubtitleCueText(segment),
-                    changed: record.HasOwnProp("changed") ? record.changed : false
+                    text: segment,
+                    changed: record.HasOwnProp("changed") ? record.changed : false,
+                    boundary: boundary
                 })
             }
         }
@@ -1025,10 +1143,21 @@
     static WrapSubtitleCueText(text) {
         maxLine := this.subtitleMaxCharsPerLine
         maxLines := this.subtitleMaxLines
+        separator := this.SubtitleCueBoundary(text).separator
+        text := this.CleanupTranscriptText(text)
+        if (StrLen(text) + StrLen(separator) <= maxLine)
+            return text separator
+
+        if (maxLines = 2) {
+            split := this.FindSubtitleLineBreak(text, maxLine, StrLen(separator))
+            if (split > 0)
+                return SubStr(text, 1, split - 1) "`r`n" SubStr(text, split + 1) separator
+        }
+
         lines := []
         current := ""
 
-        for word in StrSplit(this.CleanupTranscriptText(text), " ") {
+        for word in StrSplit(text, " ") {
             word := Trim(word)
             if (word = "")
                 continue
@@ -1053,7 +1182,38 @@
             lines[lines.Length] .= " " overflow
         }
 
-        return this.JoinText(lines, "`r`n")
+        return this.JoinText(lines, "`r`n") separator
+    }
+
+    static FindSubtitleLineBreak(text, maxLine, trailingChars) {
+        best := 0
+        bestScore := 2 * maxLine
+        split := 0
+        while (split := InStr(text, " ", , split + 1)) {
+            leftLength := split - 1
+            rightLength := StrLen(text) - split + trailingChars
+            if (leftLength > maxLine)
+                break
+            if (rightLength > maxLine)
+                continue
+
+            left := SubStr(text, 1, leftLength)
+            right := SubStr(text, split + 1)
+            score := Abs(leftLength - rightLength)
+            if RegExMatch(left, "[,;:.!?…][»”\])]*$")
+                score -= 10
+            if (RegExMatch(left, "i)(?:^|\h)(?:а|без|в|во|для|до|за|и|из|из-за|из-под|или|к|ко|на|над|не|ни|но|о|об|от|по|под|при|про|с|со|у|через)$")
+                || (RegExMatch(left, "i)(?:^|\h)(?:потому|так)$") && RegExMatch(right, "i)^(?:что|как)(?=[^\p{L}]|$)"))
+                || (RegExMatch(left, "i)(?:^|\h)(?:минус|плюс)$") && RegExMatch(right, "^\d"))
+                || (RegExMatch(left, "(?:^|\h)[+−-]?\d+(?:[,.]\d+)?$") && RegExMatch(right,
+                    "i)^(?:[%₸₽]|(?:тыс\.?|млн|млрд|тенге|руб\p{L}*|кг|мг|г|мл|мм|см|км(?:/ч)?|диоптри\p{L}*)(?=[\h,.;:!?…]|$))")))
+                score += maxLine
+            if (score <= bestScore) {
+                best := split
+                bestScore := score
+            }
+        }
+        return best
     }
 
     static HasInternalSubtitleRepeatGarbage(text) {
@@ -1120,6 +1280,8 @@
             duration := this.SubtitleRunDurationSeconds(run)
             return run.Length >= this.subtitleStutterMinRun || duration >= this.subtitleStutterMinDurationSeconds
         }
+        if (key = "понятно" || key = "хорошо")
+            return run.Length >= this.subtitleStutterMinRun && this.SubtitleRunDurationSeconds(run) >= this.subtitleStutterMinDurationSeconds
 
         if (run.Length < 3 || !this.IsSuspiciousRepeatedSubtitleText(text, key))
             return false
@@ -1133,7 +1295,7 @@
             key := this.SubtitleRepeatKey(text)
 
         switch key {
-            case "мгм", "мм", "эм", "ээ", "хм", "понятно", "хорошо":
+            case "мгм", "мм", "эм", "ээ", "хм":
                 return true
         }
 
@@ -1200,7 +1362,8 @@
         loop block.Length - timeLineIndex
             textLines.Push(block[timeLineIndex + A_Index])
 
-        originalText := this.CleanupTranscriptText(this.JoinText(textLines, " "))
+        sourceText := this.JoinText(textLines, " ")
+        originalText := this.CleanupTranscriptText(sourceText)
         if this.IsSubtitleGapPlaceholderText(originalText) {
             return {
                 timeLine: Trim(block[timeLineIndex]),
@@ -1208,7 +1371,8 @@
             }
         }
 
-        cleanedText := this.CleanSonaText(originalText, polishContext)
+        boundary := ""
+        cleanedText := this.CleanSonaText(sourceText, polishContext, &boundary)
         if (cleanedText = "") {
             removed := true
             changed := true
@@ -1222,14 +1386,25 @@
         }
         return {
             timeLine: Trim(block[timeLineIndex]),
-            text: cleanedText
+            text: cleanedText,
+            boundary: boundary
         }
     }
 
-    static CleanSonaText(text, polishContext := "") {
+    static SubtitleCueBoundary(text) {
+        startsSpeakerTurn := !!RegExMatch(text, "i)^\s*(?:[-‐‑‒–—]\h*\p{L}|(?:модератор|интервьюер|"
+            . "респондент|участник|speaker)\h*\d*\h*:)")
+        if RegExMatch(text, "([\p{L}\p{N}]+(?:['’‐‑-][\p{L}\p{N}]+)*[»”" Chr(34) "\])]*)([,;:])\s*$", &match)
+            return { startsSpeakerTurn: startsSpeakerTurn, tail: match[1], separator: match[2] }
+        return { startsSpeakerTurn: startsSpeakerTurn, tail: "", separator: "" }
+    }
+
+    static CleanSonaText(text, polishContext := "", &boundary := unset) {
         text := this.SanitizeSonaRunawayText(text)
         text := this.RemoveUnicodeReplacementCharacters(text)
         text := this.RemoveSonaMarkers(text)
+        if IsSet(boundary)
+            boundary := this.SubtitleCueBoundary(text)
         text := this.CleanupTranscriptText(text)
         text := this.RemoveTranscriptSpeakerBulletDashes(text)
         text := this.ApplyTranscriptTextRules(text, polishContext)

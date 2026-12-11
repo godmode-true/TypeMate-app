@@ -1,6 +1,7 @@
 const vscode = require("vscode");
 const { logAutocompleteDebug } = require("./autocomplete-debug");
 const { normalizeSubtitleSuggestionSpacing } = require("./punctuation-spacing");
+const { INLINE_WORD_AT_CARET } = require("./text-normalize");
 
 let actionsConfig = {
   getTabArmedInlineCompletionIfValid: () => null,
@@ -111,7 +112,7 @@ async function removeTrailingTabCharacter(editor, position) {
 
 function currentInlineWordAt(linePrefix) {
   const text = String(linePrefix || "");
-  const match = /[\p{L}\p{N}_-]*$/u.exec(text);
+  const match = INLINE_WORD_AT_CARET.exec(text);
   const word = match ? match[0] : "";
   return {
     word,

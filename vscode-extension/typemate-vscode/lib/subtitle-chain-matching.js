@@ -324,12 +324,17 @@ function completionPrefixForWord(word, typedLength, options = {}) {
   return linePrefix.endsWith(before) ? "" : before;
 }
 
+function trailingCompletionSeparator(word, options) {
+  const separator = word.after || " ";
+  return options.verifiedCommasOnly && !word.verifiedCommaAfter && /^,\s*$/u.test(separator) ? " " : separator;
+}
+
 function completionForWord(word, typedLength, options = {}) {
   if (!word) {
     return "";
   }
 
-  const after = startsWithStandaloneDashSeparator(word.after) ? " " : word.after || " ";
+  const after = startsWithStandaloneDashSeparator(word.after) ? " " : trailingCompletionSeparator(word, options);
   const before = completionPrefixForWord(word, typedLength, options);
   const wordText = Object.prototype.hasOwnProperty.call(options, "wordText")
     ? String(options.wordText || "")
@@ -358,7 +363,7 @@ function completionAfterExactWord(words, index, labels, options = {}) {
     }
 
     completion += completionWordTextForTypedBoundary(next, current, options);
-    completion += next.after || " ";
+    completion += trailingCompletionSeparator(next, options);
   }
 
   return stripRedundantLeadingOpeningQuote(
@@ -701,7 +706,7 @@ function findTimedNextWordCompletion(words, completedWords, options = {}) {
   const previousIndex = previousContentWordInSameSubtitleBlock(words, index, labels);
   const previousWord = previousIndex >= 0 ? words[previousIndex] : null;
   return completionForWord(words[index], 0, {
-    linePrefix: options.linePrefix,
+    ...options,
     wordText: completionWordTextForTypedBoundary(words[index], previousWord, options),
   });
 }
@@ -946,7 +951,7 @@ function findAnchoredManualSkipNextWordCompletion(words, completedWords, options
     }
 
     return completionForWord(words[offerIndex], 0, {
-      linePrefix: options.linePrefix,
+      ...options,
       wordText: completionWordTextForTypedBoundary(words[offerIndex], words[skippedIndex], options),
     });
   }
@@ -1047,9 +1052,7 @@ function findWeakAfterSpeakerLiveRestartCompletion(words, completedWords, option
 
   const labels = speakerLabelKeySet(options.speakerNames);
   if (!Array.isArray(completedWords) || completedWords.length === 0) {
-    return completionForWord(words[startIndex], 0, {
-      linePrefix: options.linePrefix,
-    });
+    return completionForWord(words[startIndex], 0, options);
   }
 
   const typed = String(completedWords[0] || "");
@@ -1067,15 +1070,13 @@ function findWeakAfterSpeakerLiveRestartCompletion(words, completedWords, option
       return "";
     }
     return completionForWord(words[nextIndex], 0, {
-      linePrefix: options.linePrefix,
+      ...options,
       wordText: completionWordTextForTypedBoundary(words[nextIndex], live, options),
     });
   }
 
   if (live.norm.startsWith(typed)) {
-    return completionForWord(words[startIndex], typed.length, {
-      linePrefix: options.linePrefix,
-    });
+    return completionForWord(words[startIndex], typed.length, options);
   }
 
   // Typed short token does not belong to the live cue start — stay silent rather
@@ -1200,7 +1201,7 @@ function findNextWordCompletion(words, completedWords, options = {}) {
 
   const boundaryWord = offerIndex > 0 ? words[offerIndex - 1] : words[match];
   return completionForWord(words[offerIndex], 0, {
-    linePrefix: options.linePrefix,
+    ...options,
     wordText: completionWordTextForTypedBoundary(words[offerIndex], boundaryWord, options),
   });
 }
@@ -1247,7 +1248,7 @@ function findPrefixCompletion(words, currentWord, completedWords = [], options =
   const candidate = words[bestIndex];
   if (candidate.norm.length > normalizedCurrent.length) {
     return completionForWord(candidate, currentWord.length, {
-      linePrefix: options.linePrefix,
+      ...options,
       wordText: isSingleQuotedSubtitleTitleWord(candidate)
         ? applyCompletionInitialCasePreference(candidate.text, "upper", { quotedTitle: true })
         : candidate.text,

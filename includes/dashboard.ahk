@@ -242,7 +242,7 @@ class Dashboard {
                 try failedWindow.Destroy()
             AppErrorHandler.Report("Dashboard.Create", err)
             if !hidden
-                ThemedDialog.Alert("TypeMate", "Не удалось открыть настройки.`n`n" err.Message)
+                ThemedDialog.ConfirmNative("TypeMate", "Не удалось открыть настройки.`n`n" err.Message, "ОК", "")
             return false
         } finally {
             this.isCreating := false

@@ -2124,16 +2124,16 @@ class DashboardAppCssSettings {
                     color: var(--text);
                 }
 
-                .transcript-regex-help-modal {
-                    width: min(720px, calc(100vw - 32px));
+                .confirm-modal.transcript-regex-help-modal {
+                    width: min(720px, 100%);
+                    grid-template-rows: auto minmax(4rem, 1fr);
                 }
 
                 .transcript-regex-help-body {
                     display: grid;
                     gap: var(--space-3);
-                    max-height: min(70vh, 560px);
+                    max-height: 560px;
                     overflow: auto;
-                    padding-right: 2px;
                 }
 
                 .transcript-regex-help-patterns {

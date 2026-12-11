@@ -12,18 +12,6 @@ class HotstringCreateDialog {
         return 180
     }
 
-    static MinContentHeight() {
-        return 180
-    }
-
-    static MaxContentHeight(hwnd) {
-        try {
-            MonitorGetWorkArea(NameInputDialog.MonitorForReference(hwnd), , &top, , &bottom)
-            return Floor((bottom - top) * 0.90)
-        }
-        return 720
-    }
-
     static OnShellMessage(message) {
         if IsObject(this.activeState) && this.activeState.result = ""
             this.OnMessage(this.activeState, message)
@@ -65,7 +53,7 @@ class HotstringCreateDialog {
         if !NameInputDialog.CanUseWebView()
             return false
 
-        state := { result: "", layoutSeq: 0, contentH: 0, revealed: false }
+        state := { result: "", layoutSeq: 0, layoutHeight: 0, revealed: false }
         dialog := ""
         escHotkey := ""
         dialogHwnd := 0
@@ -76,9 +64,8 @@ class HotstringCreateDialog {
         try {
             referenceHwnd := WinExist("A")
             html := this.Html()
-            css := this.HostCss()
             script := this.Script(this.SuggestionEntriesJson())
-            dialog := this.shell := NameInputDialog.ReuseDialog(this.shell, html, css, script,
+            dialog := this.shell := NameInputDialog.ReuseDialog(this.shell, html, "", script,
                 ObjBindMethod(this, "OnShellMessage"), ObjBindMethod(this, "CancelShell"))
             dialog.Gui.Title := "Создание сокращения"
             dialogHwnd := dialog.Hwnd
@@ -87,7 +74,7 @@ class HotstringCreateDialog {
             escHotkey := NameInputDialog.InstallEscHotkey(dialogHwnd, state)
 
             if !NameInputDialog.ShowPrepared(dialog, this.ContentWidth(), this.ContentHeight(), referenceHwnd, state,
-                () => this.ApplyMeasuredHeight(state.contentH, state)) {
+                () => NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result = "")
                     NotificationCenter.Show("Создание сокращения", "Форма не загрузилась. Откройте её ещё раз.", "error")
                 return false
@@ -124,41 +111,6 @@ class HotstringCreateDialog {
         }
     }
 
-    static ApplyMeasuredHeight(contentH, state := "") {
-        if !IsObject(this.activeDialog)
-            return false
-        hwnd := this.activeHwnd
-        if !hwnd
-            return false
-        if !IsNumber(contentH)
-            return false
-        contentH := Integer(contentH)
-        if (contentH < 100)
-            return false
-
-        dpiScale := NameInputDialog.DpiScale(hwnd)
-        contentH := Round(contentH * dpiScale)
-        minClientH := Round(this.MinContentHeight() * dpiScale)
-        maxClientH := this.MaxContentHeight(hwnd)
-        targetClientH := Min(maxClientH, Max(minClientH, contentH))
-        clientW := 0
-        try WinGetClientPos(, , &clientW, , hwnd)
-        catch
-            return false
-        if (clientW <= 0)
-            return false
-        anchor := IsObject(state) && state.HasOwnProp("revealed") && state.revealed
-            ? "center"
-            : "preserve"
-        return NameInputDialog.ResizeClientAtomic(
-            this.activeDialog,
-            clientW,
-            targetClientH,
-            hwnd,
-            anchor
-        )
-    }
-
     static Save(request) {
         json := HotstringEditor.AddDashboardEntry(
             "",
@@ -185,14 +137,9 @@ class HotstringCreateDialog {
             return
         }
 
-        if InStr(message, "layout|") = 1 {
-            parts := StrSplit(message, "|")
-            if (parts.Length >= 2 && IsNumber(parts[2]) && Integer(parts[2]) >= 100) {
-                state.contentH := Integer(parts[2])
-                state.layoutSeq += 1
-                if state.revealed
-                    this.ApplyMeasuredHeight(state.contentH, state)
-            }
+        if NameInputDialog.ReadMeasuredWebViewLayout(state, message) {
+            if state.revealed
+                NameInputDialog.ApplyMeasuredWebViewLayout(this.activeDialog, state, this.activeHwnd)
             return
         }
 
@@ -240,54 +187,14 @@ class HotstringCreateDialog {
         }
     }
 
-    static HostCss() {
-        return "
-        (
-        html, body {
-            width: 100%;
-            height: 100%;
-            margin: 0;
-            padding: 0;
-            overflow: hidden;
-        }
-        body {
-            display: block;
-            height: 100%;
-        }
-        main {
-            width: 100%;
-            min-height: 0;
-            max-height: 100%;
-            overflow: visible;
-        }
-        )"
-    }
-
     static Html() {
         html := "
         (
         <style>
             __DIALOG_TOKENS__
-            html, body {
-                width: 100%;
-                margin: 0;
-                padding: 0;
-            }
-            body {
-                display: block;
-            }
-            main {
-                grid-template-rows: auto auto;
-                height: auto;
-                min-height: 0;
-                overflow: visible;
-            }
-            form {
-                overflow: visible;
-            }
             .hotstring-add-fields {
                 display: grid;
-                gap: 8px;
+                gap: var(--space-2);
                 min-width: 0;
             }
             .hotstring-add-fields input[type='text'] {
@@ -340,18 +247,6 @@ class HotstringCreateDialog {
                 clip: rect(0, 0, 0, 0);
                 white-space: nowrap;
             }
-            footer .footer-actions,
-            footer .footer-actions--fill {
-                display: flex;
-                flex: 1 1 auto;
-                width: 100%;
-            }
-            footer .footer-actions > .primary,
-            footer .footer-actions--fill > .primary {
-                flex: 1 1 auto;
-                width: 100%;
-                min-width: 0;
-            }
             footer .message:empty {
                 display: none;
             }
@@ -359,6 +254,7 @@ class HotstringCreateDialog {
                 margin: 0;
                 color: var(--muted);
                 font-size: 12px;
+                overflow-wrap: anywhere;
             }
             footer .message.is-error {
                 color: var(--danger);
@@ -401,15 +297,11 @@ class HotstringCreateDialog {
         const hotstringGlobalAbbrHint = document.getElementById('hotstringGlobalAbbrHint');
         const hotstringGlobalAbbrHintStatus = document.getElementById('hotstringGlobalAbbrHintStatus');
         const hotstringGlobalAbbrShell = hotstringGlobalAbbr.closest('.hotstring-abbr-input-shell');
-        const dialogMain = document.querySelector('main');
-        let layoutTimer = 0;
-        let allowLayoutReports = false;
         function enc(value) { return encodeURIComponent(String(value || '')); }
         function setMessage(text, isError) {
             if (!hotstringGlobalMessage) return;
             hotstringGlobalMessage.textContent = text || '';
             hotstringGlobalMessage.classList.toggle('is-error', !!isError);
-            scheduleLayoutReport(16);
         }
         function normalizeHotstringAbbrKey(value) {
             return String(value || '')
@@ -498,22 +390,6 @@ class HotstringCreateDialog {
             const abbrSuggestion = renderHotstringAbbrHint();
             hotstringGlobalSave.disabled = !formIsComplete(abbrSuggestion);
         }
-        function reportLayout() {
-            if (!dialogMain) {
-                chrome.webview.postMessage('layout|180');
-                return;
-            }
-            const measured = Math.ceil(dialogMain.getBoundingClientRect().height);
-            chrome.webview.postMessage('layout|' + Math.max(180, measured));
-        }
-        function scheduleLayoutReport(delay) {
-            if (!allowLayoutReports)
-                return;
-            clearTimeout(layoutTimer);
-            layoutTimer = setTimeout(function () {
-                reportLayout();
-            }, typeof delay === 'number' ? delay : 0);
-        }
         function cancel() {
             chrome.webview.postMessage('cancel');
         }
@@ -550,21 +426,16 @@ class HotstringCreateDialog {
             }
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submitForm(); }
         }, true);
-        window.addEventListener('resize', function () {
-            scheduleLayoutReport(32);
-        });
         requestAnimationFrame(function () {
             requestAnimationFrame(function () {
                 hotstringGlobalAbbr.focus();
                 syncSaveState();
-                allowLayoutReports = true;
-                reportLayout();
             });
         });
         )"
         script := StrReplace(script, "__HOTSTRING_ENTRIES__", encodedEntries)
         script := StrReplace(script, "__BRAND_SUGGESTIONS__", HotstringBrandSuggestions.Script())
-        return UiWebView.InlineCompletionScript() . script
+        return UiWebView.InlineCompletionScript() . script . UiWebView.ObserveDialogHeightScript()
     }
 
 }

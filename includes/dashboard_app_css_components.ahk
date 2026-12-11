@@ -8,24 +8,12 @@ class DashboardAppCssComponents {
                     inset: 0;
                     z-index: var(--z-modal);
                     display: grid;
+                    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
                     place-items: center;
-                    place-content: center;
-                    justify-items: center;
-                    align-items: center;
                     padding: var(--modal-backdrop-padding);
                     background: rgba(5, 7, 10, .62);
                     backdrop-filter: blur(2px);
                     overflow: auto;
-                }
-
-                .modal-backdrop > .text-file-modal,
-                .modal-backdrop > .confirm-modal,
-                .modal-backdrop > .category-modal,
-                .modal-backdrop > .hotstring-add-modal,
-                .modal-backdrop > .hotstring-modal {
-                    justify-self: center;
-                    align-self: center;
-                    margin-inline: auto;
                 }
 
                 .modal-backdrop.is-hidden {

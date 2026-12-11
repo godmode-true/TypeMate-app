@@ -252,11 +252,11 @@ test("find-replace hotkey works only in VS Code typing context", () => {
   assert.match(dialogSource, /reportLayout/u);
   assert.match(
     dialogSource,
-    /NameInputDialog\.ReuseDialog\(this\.shell, html, css, script/u,
+    /NameInputDialog\.ReuseDialog\(this\.shell, html, "", script/u,
   );
   assert.match(dialogSource, /<footer>[\s\S]*?footer-actions--fill[\s\S]*?applyButton[\s\S]*?Произвести замену/u);
   assert.doesNotMatch(dialogSource, /<header>[\s\S]*?<h1>Найти и заменить<\/h1>/u);
-  assert.match(dialogSource, /padding:\s*var\(--dialog-padding\)/u);
+  assert.match(dialogSource, /ThemedDialog\.WebViewDesignTokensCss\(\)/u);
   assert.match(dialogSource, /width:\s*100%/u);
   assert.match(dialogSource, /footer\s*\{[\s\S]*?align-items:\s*stretch[\s\S]*?justify-content:\s*stretch/u);
   assert.match(cleanupSource, /static ReplaceInActiveSubtitle\(/u);
@@ -446,7 +446,7 @@ test("find-replace hotkey works only in VS Code typing context", () => {
   assert.match(dialogSource, /overflow-y:\s*auto/u);
   assert.match(dialogSource, /footer-actions/u);
   assert.doesNotMatch(dialogSource, /class='word-forms-head'/u);
-  assert.match(dialogSource, /gap:\s*var\(--space-2\)/u);
+  assert.match(uiWebViewSource, /static DialogShellCss\(\)[\s\S]*?main \{[\s\S]*?gap:\s*var\(--space-2\)/u);
   assert.match(dialogSource, /function closeFindTopicsMenu/u);
   assert.match(dialogSource, /pointerdown[\s\S]*?closeFindTopicsMenu/u);
   assert.match(dialogSource, /Escape[\s\S]*?closeFindTopicsMenu\(\)/u);

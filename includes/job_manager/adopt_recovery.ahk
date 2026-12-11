@@ -149,7 +149,11 @@
         if !IsObject(job)
             return false
 
-        resume := IniRead(this.JobInfoPath(job.id), "Job", "resumePartialTranscription", "0")
+        infoPath := this.JobInfoPath(job.id)
+        ; A checkpoint from the retired beta cannot be resumed as a Whisper transcript.
+        if (IniRead(infoPath, "Job", "transcriptionEngine", "") = "gigaam-v4-ctc-beta")
+            return false
+        resume := IniRead(infoPath, "Job", "resumePartialTranscription", "0")
         return resume = "1" && this.TranscriptionResumeSecond(job) > 0
     }
 

@@ -56,7 +56,12 @@ function createMockVscode(options = {}) {
         this.active = active;
       }
     },
-    InlineCompletionItem: class {},
+    InlineCompletionItem: class {
+      constructor(insertText, range) {
+        this.insertText = insertText;
+        this.range = range;
+      }
+    },
     QuickPickItemKind: { Default: 0, Separator: -1 },
     StatusBarAlignment: { Left: 1, Right: 2 },
   };

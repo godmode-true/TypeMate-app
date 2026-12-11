@@ -190,11 +190,14 @@ function findMisplacedTerminalSeparator(lineText) {
   };
 }
 
-function normalizeSubtitleSuggestionSpacing(value, before, after) {
+function normalizeSubtitleSuggestionSpacing(value, before, after, { keepTrailingComma = false } = {}) {
   const text = String(value || "").replace(/,/gu, (_, index, source) => {
     const left = index === 0 ? before.slice(-1) : source[index - 1];
     const right = source[index + 1] || "";
     if (/\d/u.test(left) && /\d/u.test(right)) return ",";
+    if (keepTrailingComma && /\p{L}/u.test(left) && /^\s*$/u.test(source.slice(index + 1)) && !/^\s*[,.;:!?…]/u.test(after)) {
+      return ",";
+    }
     const purposeClause = /^[ \t\u00a0\u202f]*чтобы[ \t\u00a0\u202f]+/iu.exec(source.slice(index + 1));
     if (index > 0 && /[а-яё]$/iu.test(source.slice(0, index)) && purposeClause &&
         isClearPurposeClause(before + source.slice(0, index), source.slice(index + 1 + purposeClause[0].length))) return /^\s/u.test(purposeClause[0]) ? "," : ", ";

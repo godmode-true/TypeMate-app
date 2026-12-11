@@ -18,8 +18,7 @@ class TranscriptionSetupDialog {
             result: "",
             topic: "",
             enhanceAudioEnabled: PipelineSettings.IsEnhanceAudioEnabled(),
-            layoutBottom: 0,
-            layoutInner: 0,
+            layoutHeight: 0,
             layoutSeq: 0,
             revealed: false
         }
@@ -52,7 +51,7 @@ class TranscriptionSetupDialog {
             NameInputDialog.ApplyWindowChrome(dialog.Hwnd)
             metrics := this.LayoutMetrics(preview.uri)
             if !NameInputDialog.ShowPrepared(dialog, metrics.windowWidth, metrics.windowHeight, referenceHwnd, state,
-                () => this.ApplyLayoutFromState(dialog, state, referenceHwnd)) {
+                () => NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result != "")
                     return ""
                 return this.FallbackPrompt(defaults)
@@ -61,7 +60,7 @@ class TranscriptionSetupDialog {
             while (state.result = "" && IsObject(dialog)) {
                 if (state.layoutSeq != lastSeq) {
                     lastSeq := state.layoutSeq
-                    this.ApplyLayoutFromState(dialog, state, referenceHwnd)
+                    NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
                 }
                 Sleep(25)
             }
@@ -122,21 +121,8 @@ class TranscriptionSetupDialog {
         catch
             return
 
-        if InStr(message, "layout|") = 1 {
-            parts := StrSplit(message, "|")
-            if parts.Length >= 3 && IsObject(state) {
-                bottom := 0
-                inner := 0
-                try bottom := Integer(parts[2])
-                try inner := Integer(parts[3])
-                if (bottom > 0 && inner > 0) {
-                    state.layoutBottom := bottom
-                    state.layoutInner := inner
-                    state.layoutSeq += 1
-                }
-            }
+        if NameInputDialog.ReadMeasuredWebViewLayout(state, message)
             return
-        }
 
         parts := StrSplit(message, "|")
         action := parts.Length >= 1 ? parts[1] : ""
@@ -337,23 +323,10 @@ class TranscriptionSetupDialog {
     }
 
     static LayoutMetrics(previewUri := "") {
-        hasPreview := Trim(previewUri) != ""
-        contentWidth := 480
-        contentHeight := hasPreview ? 252 : 224
-        dialogPadding := 40 ; var(--dialog-padding) * 2
         return {
-            contentWidth: contentWidth,
-            contentHeight: contentHeight,
-            windowWidth: contentWidth + dialogPadding,
-            windowHeight: contentHeight
+            windowWidth: 520,
+            windowHeight: Trim(previewUri) != "" ? 252 : 224
         }
-    }
-
-    static ApplyLayoutFromState(dialog, state, referenceHwnd := 0) {
-        anchor := IsObject(state) && state.HasOwnProp("revealed") && state.revealed
-            ? "center"
-            : "preserve"
-        return NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd, anchor)
     }
 
     static WindowTitle(contextNote := "") {
@@ -376,21 +349,8 @@ class TranscriptionSetupDialog {
             :root {
                 --control-height: 34px;
             }
-            html, body {
-                margin: 0;
-                height: auto;
-                min-height: 0;
-                overflow: hidden;
-            }
             main {
-                width: 100%;
-                height: fit-content;
-                max-height: fit-content;
-                min-height: 0;
-                padding: var(--dialog-padding);
                 display: block;
-                overflow: hidden;
-                box-sizing: border-box;
             }
             .setup-dialog {
                 display: grid;
@@ -414,7 +374,7 @@ class TranscriptionSetupDialog {
             }
             .setup-hero,
             form > .topic-field,
-            form > .enhance-audio-row,
+            form > .setup-option,
             form > .dialog-actions {
                 width: 100%;
                 min-width: 0;
@@ -651,12 +611,12 @@ class TranscriptionSetupDialog {
             }
             .dialog-actions {
                 display: flex;
+                flex-wrap: wrap;
                 gap: var(--space-2);
                 align-items: stretch;
                 justify-content: flex-end;
                 min-width: 0;
                 width: 100%;
-                padding-top: 2px;
             }
             .dialog-actions button {
                 box-sizing: border-box;
@@ -702,7 +662,7 @@ class TranscriptionSetupDialog {
             .validation-message.is-new {
                 color: var(--accent-text);
             }
-            .enhance-audio-row {
+            .setup-option {
                 display: grid;
                 grid-template-columns: minmax(0, 1fr) auto;
                 gap: var(--space-2);
@@ -716,21 +676,21 @@ class TranscriptionSetupDialog {
                 cursor: pointer;
                 box-sizing: border-box;
             }
-            .enhance-audio-row:focus-within {
+            .setup-option:focus-within {
                 border-color: var(--accent);
                 background: var(--surface-hover);
                 box-shadow: var(--focus-ring);
             }
-            .enhance-audio-copy {
+            .setup-option-copy {
                 display: grid;
                 gap: 1px;
                 min-width: 0;
             }
-            .enhance-audio-title {
+            .setup-option-title {
                 color: var(--text);
                 font: 600 12px/16px Segoe UI, system-ui, sans-serif;
             }
-            .enhance-audio-hint {
+            .setup-option-hint {
                 color: var(--hint);
                 font: 11px/14px Segoe UI, system-ui, sans-serif;
             }
@@ -809,10 +769,10 @@ class TranscriptionSetupDialog {
                         </button>
                     </span>
                 </div>
-                <label class='enhance-audio-row' for='enhanceAudioToggle'>
-                    <span class='enhance-audio-copy'>
-                        <span class='enhance-audio-title' id='enhanceAudioLabel'>Убрать фоновый шум</span>
-                        <span class='enhance-audio-hint' id='enhanceAudioHint'>Подходит для записей с заметным фоном. Обработанный звук сохраняется отдельной дорожкой.</span>
+                <label class='setup-option' for='enhanceAudioToggle'>
+                    <span class='setup-option-copy'>
+                        <span class='setup-option-title' id='enhanceAudioLabel'>Убрать фоновый шум</span>
+                        <span class='setup-option-hint' id='enhanceAudioHint'>Подходит для записей с заметным фоном. Обработанный звук сохраняется отдельной дорожкой.</span>
                     </span>
                     <span class='feature-switch'>
                         <input class='feature-toggle' id='enhanceAudioToggle' type='checkbox' aria-labelledby='enhanceAudioLabel' aria-describedby='enhanceAudioHint'__ENHANCE_AUDIO_CHECKED__>
@@ -1090,7 +1050,8 @@ class TranscriptionSetupDialog {
                 return;
             }
             startButton.disabled = true;
-            chrome.webview.postMessage('start|' + encodeURIComponent(category ? category.name : topic) + '|' + (enhanceAudioToggle.checked ? '1' : '0'));
+            chrome.webview.postMessage('start|' + encodeURIComponent(category ? category.name : topic)
+                + '|' + (enhanceAudioToggle.checked ? '1' : '0'));
         });
         const refreshTopicCompletion = attachInlineInputCompletion(topicInput, findInlineSuggestion, {
             hint: inlineHint,
@@ -1177,32 +1138,13 @@ class TranscriptionSetupDialog {
             }
         }, true);
         syncInputState();
-        function reportLayout() {
-            const root = document.querySelector('main');
-            if (!root) {
-                return;
-            }
-            const bottom = Math.ceil(root.getBoundingClientRect().bottom);
-            const inner = Math.max(1, Math.round(window.innerHeight));
-            if (bottom > 0) {
-                chrome.webview.postMessage('layout|' + bottom + '|' + inner);
-            }
-        }
-        function scheduleLayoutReport() {
-            setTimeout(reportLayout, 0);
-        }
-        scheduleLayoutReport();
-        window.addEventListener('resize', scheduleLayoutReport);
-        if (document.fonts && document.fonts.ready) {
-            document.fonts.ready.then(scheduleLayoutReport);
-        }
         requestAnimationFrame(function () {
             topicInput.focus();
             topicInput.select();
-            scheduleLayoutReport();
         });
         )"
         return UiWebView.InlineCompletionScript() . StrReplace(script, "__CATEGORIES__", categoriesJson)
+            . UiWebView.ObserveDialogHeightScript()
     }
 
     static NormalizeTopic(value) {

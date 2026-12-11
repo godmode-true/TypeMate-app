@@ -16,7 +16,7 @@ const {
 const {
   prepareSubtitleLinePrefix, getTypedSubtitleContext, getPreviousTranscriptLineWords, findFirstContentWordIndexForSpeaker,
 } = require("./subtitle-line-context");
-const { normalizeCompletionText, normalizeWord } = require("./text-normalize");
+const { INLINE_COMPLETION_WORD_SOURCE, INLINE_WORD_AT_CARET, normalizeCompletionText, normalizeWord } = require("./text-normalize");
 const { SPEAKER_ROLE_LINE_START_TRIGGERS } = require("./speaker-role-expansion");
 const { PARTICIPANT_KEYS } = require("./participant-names");
 const { publishInlineCompletionSignal, clearInlineCompletionSignal } = require("./inline-completion-ipc");
@@ -35,6 +35,8 @@ const INLINE_COMPLETION_PREFETCH_UNAVAILABLE_MS = 1500;
 const INLINE_COMPLETION_PREFETCH_UNFOCUSED_MS = 2500;
 const INLINE_COMPLETION_TRIGGER_DEBOUNCE_MS = 80;
 const INLINE_COMPLETION_TRIGGER_MIN_INTERVAL_MS = 150;
+const INLINE_COMPLETION_WORDS = new RegExp(INLINE_COMPLETION_WORD_SOURCE, "gu");
+const FIRST_OFFERED_WORD = new RegExp(INLINE_COMPLETION_WORD_SOURCE, "u");
 
 let providerConfig = {
   clearScheduledTimer: (timer, clearFunction = clearTimeout) => {
@@ -1210,6 +1212,7 @@ function createBlankLineInlineCompletion(
         ? providerConfig.speakerLabelFromJobSidecars(subtitleContext.job, subtitleContext.currentTime, words)
         : "",
   });
+  completion.insertText = completion.insertText.replace(/,(?=\s*$)/u, "");
   const preview = withSubtitleGhostPreview(completion, linePrefix, words, config, {
     speakerNames: participantNames,
     hotstringAbbreviations: providerConfig.readEnabledHotstringAbbreviations(),
@@ -1280,6 +1283,7 @@ function createSubtitleInlineCompletionFromContext(
     hotstringTitleWords: providerConfig.readEnabledHotstringTitleWords(),
     allowWeakBlockStartPrefix: !tightenAfterSpeaker,
     allowWeakInterruptedPrefix: !tightenAfterSpeaker,
+    verifiedCommasOnly: true,
     acceptedWord: anchoredWords.length ? anchor.word : null,
     previousLineWords: tightenAfterSpeaker && firstTypedWord && !anchoredWords.length
       ? getPreviousTranscriptLineWords(document, position.line, participantNames) : undefined,
@@ -1340,7 +1344,7 @@ function rememberPausedSubtitleChain(document, position, completion, context) {
 
 function currentInlineWord(linePrefix) {
   const text = String(linePrefix || "");
-  const match = /[\p{L}\p{N}_-]*$/u.exec(text);
+  const match = INLINE_WORD_AT_CARET.exec(text);
   const word = match ? match[0] : "";
   return {
     word,
@@ -1568,7 +1572,7 @@ function resolveCurrentSubtitleCueCompletion(document, position, completion) {
   const prefix = prepareSubtitleLinePrefix(lineText.slice(0, position.character), speakerNames);
   const typed = getTypedSubtitleContext(prefix.textPrefix);
   const offered = `${typed.currentWord}${completion.insertText}`
-    .match(/[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*/u)?.[0];
+    .match(FIRST_OFFERED_WORD)?.[0];
   const key = normalizeWord(offered);
   const first = findFirstContentWordIndexForSpeaker(words, speakerNames);
   if (!key || first < 0) {
@@ -1595,8 +1599,12 @@ function resolveCurrentSubtitleCueCompletion(document, position, completion) {
   if (index < 0) {
     return "";
   }
+  // The explicit whole-cue action starts from the source, including a comma that the word offer hid.
+  const primary = words[index].after?.trim() === "," && !/,\s*$/u.test(completion.insertText)
+    ? completion.insertText.trimEnd() + ", "
+    : completion.insertText;
   const tail = words.slice(index + 1).map((word) => `${word.before || ""}${word.text}${word.after || ""}`).join("");
-  return normalizeCompletionText(completion.insertText + tail).trimEnd();
+  return normalizeCompletionText(primary + tail).trimEnd();
 }
 
 function completionMatchesAcceptedSubtitleObservation(document, completion, subtitleContext) {
@@ -2402,7 +2410,7 @@ function clampInlineCompletionToSingleOffer(completion, triggerKind) {
   if (insertText.length > TYPEMATE_INLINE_OFFER_MAX_CHARS) {
     return null;
   }
-  const lexicalWords = insertText.match(/[\p{L}\p{N}_]+(?:[’'`-][\p{L}\p{N}_]+)*/gu) || [];
+  const lexicalWords = insertText.match(INLINE_COMPLETION_WORDS) || [];
   const maxWords = triggerKind === "blank" ? 2 : 1;
   if (lexicalWords.length === 0 || lexicalWords.length > maxWords) {
     return null;
@@ -2638,7 +2646,7 @@ function createTypeMateInlineCompletionItem(document, position, linePrefix, comp
   const offered = useWordRange ? fullText : remainder;
   const insertText = completion.subtitleSourceKey
     ? normalizeSubtitleSuggestionSpacing(offered, linePrefix.slice(0, range.start.character),
-      document.lineAt(position.line).text.slice(position.character))
+       document.lineAt(position.line).text.slice(position.character), { keepTrailingComma: true })
     : offered;
   if (!insertText.trim()) return null;
   const item = new vscode.InlineCompletionItem(insertText, range);

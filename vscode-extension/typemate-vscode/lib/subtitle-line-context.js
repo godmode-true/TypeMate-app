@@ -1,5 +1,7 @@
-const { normalizeWord } = require("./text-normalize");
+const { SUBTITLE_WORD_SOURCE, normalizeWord } = require("./text-normalize");
 const { createSpeakerLabelMatcher, speakerLabelKeySet, speakerLabelAt, isSpeakerLabelWord } = require("./subtitle-speaker-labels");
+const SUBTITLE_WORDS = new RegExp(SUBTITLE_WORD_SOURCE, "gu");
+const SUBTITLE_WORD_AT_CARET = new RegExp("(?:" + SUBTITLE_WORD_SOURCE + ")$", "u");
 
 function isQuotedDirectSpeechPrefix(prefix) {
   // Any typed opening quote ends the previous word boundary. Restricting this to
@@ -8,8 +10,7 @@ function isQuotedDirectSpeechPrefix(prefix) {
 }
 
 function extractLineWords(text) {
-  const wordPattern = /[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*/gu;
-  return Array.from(String(text || "").matchAll(wordPattern), (match) => ({
+  return Array.from(String(text || "").matchAll(SUBTITLE_WORDS), (match) => ({
     text: match[0],
     norm: normalizeWord(match[0]),
   }));
@@ -68,12 +69,12 @@ function getPreviousWordWhenAfterWhitespace(linePrefix) {
     .trimEnd()
     .replace(/[,.!?;:…)\]}»“]+$/u, "")
     .trimEnd();
-  const match = beforeWhitespace.match(/[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*$/u);
+  const match = beforeWhitespace.match(SUBTITLE_WORD_AT_CARET);
   return match ? match[0] : "";
 }
 
 function getCurrentWordPrefix(linePrefix) {
-  const match = String(linePrefix || "").match(/[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*$/u);
+  const match = String(linePrefix || "").match(SUBTITLE_WORD_AT_CARET);
   return match ? match[0] : "";
 }
 
@@ -84,7 +85,7 @@ function startsWithUppercaseLetter(value) {
 
 function trailingBoundaryAfterLastLineWord(linePrefix) {
   const text = String(linePrefix || "");
-  const matches = Array.from(text.matchAll(/[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*/gu));
+  const matches = Array.from(text.matchAll(SUBTITLE_WORDS));
   const last = matches[matches.length - 1];
   if (!last) {
     return "";

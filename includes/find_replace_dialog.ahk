@@ -107,9 +107,8 @@ class FindReplaceDialog {
             state.subtitlePath := JobManager.ActiveSubtitlePath()
             dataJson := this.DialogDataJson(state)
             html := this.Html()
-            css := this.HostCss()
             script := this.Script(dataJson)
-            dialog := this.shell := NameInputDialog.ReuseDialog(this.shell, html, css, script,
+            dialog := this.shell := NameInputDialog.ReuseDialog(this.shell, html, "", script,
                 ObjBindMethod(this, "OnShellMessage"), ObjBindMethod(this, "CancelShell"))
             dialog.Gui.Title := this.WindowTitle(state.subtitlePath)
             dialogHwnd := dialog.Hwnd
@@ -199,34 +198,6 @@ class FindReplaceDialog {
         if (fileName = "")
             return "Поиск и замена в авторасшифровке"
         return 'Поиск и замена в авторасшифровке "' fileName '"'
-    }
-
-    static HostCss() {
-        return "
-        (
-        html, body {
-            width: 100%;
-            height: 100%;
-            margin: 0;
-            padding: 0;
-        }
-        html {
-            overflow: hidden;
-        }
-        body {
-            display: block;
-            height: 100%;
-            overflow-x: hidden;
-            overflow-y: auto;
-            overscroll-behavior: contain;
-        }
-        main {
-            width: 100%;
-            min-height: 0;
-            max-height: 100%;
-            overflow: visible;
-        }
-        )"
     }
 
     static CanUseWebView() {
@@ -597,29 +568,10 @@ class FindReplaceDialog {
         (
         <style>
             __DIALOG_TOKENS__
-            html, body {
-                width: 100%;
-                margin: 0;
-                padding: 0;
-            }
-            body {
-                display: block;
-            }
             main {
                 --quick-option-size: calc(var(--control-height) - 12px);
                 --quick-option-gap: 4px;
                 --quick-options-width: calc((var(--quick-option-size) * 4) + (var(--quick-option-gap) * 3));
-                box-sizing: border-box;
-                width: 100%;
-                height: auto !important;
-                min-height: 0;
-                max-height: none;
-                display: grid;
-                grid-template-rows: auto auto !important;
-                gap: var(--space-2);
-                padding: var(--dialog-padding);
-                align-content: start;
-                overflow: visible;
             }
             form {
                 min-height: 0;
@@ -2699,26 +2651,8 @@ class FindReplaceDialog {
 
         function reportLayout() {
             const main = document.querySelector('main');
-            const width = preferredContentWidth();
-            if (!main) {
-                chrome.webview.postMessage('layout|148|' + width);
-                return;
-            }
-            const style = window.getComputedStyle(main);
-            const gap = parseFloat(style.rowGap || style.gap || '0') || 0;
-            const paddingTop = parseFloat(style.paddingTop || '0') || 0;
-            const paddingBottom = parseFloat(style.paddingBottom || '0') || 0;
-            const children = Array.from(main.children).filter(function (child) {
-                return !!child && child.nodeType === 1 && window.getComputedStyle(child).display !== 'none';
-            });
-            let measured = paddingTop + paddingBottom;
-            children.forEach(function (child, index) {
-                measured += Math.ceil(child.getBoundingClientRect().height);
-                if (index < children.length - 1) {
-                    measured += gap;
-                }
-            });
-            chrome.webview.postMessage('layout|' + Math.max(120, Math.ceil(measured)) + '|' + width);
+            const height = Math.ceil(main.getBoundingClientRect().height);
+            chrome.webview.postMessage('layout|' + height + '|' + preferredContentWidth());
         }
 
         function scheduleLayoutReport() {

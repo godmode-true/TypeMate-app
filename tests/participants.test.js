@@ -336,13 +336,11 @@ test("names save confirm uses the webview participant dialog shell", () => {
   assert.match(confirmSource, /ApplyMeasuredWebViewLayout/u);
   assert.match(nameInputSource, /static ApplyMeasuredWebViewLayout\(/u);
   assert.match(nameInputSource, /static ResizeClientAtomic\(/u);
-  assert.match(confirmSource, /layoutBottom/u);
-  assert.match(confirmSource, /layoutInner/u);
+  assert.match(confirmSource, /NameInputDialog\.ReadMeasuredWebViewLayout/u);
   assert.match(confirmSource, /layoutSeq/u);
-  assert.match(confirmSource, /addEventListener\('resize'/u);
+  assert.match(confirmSource, /UiWebView\.ObserveDialogHeightScript\(\)/u);
   assert.doesNotMatch(confirmSource, /FitClientToContent/u);
   assert.doesNotMatch(confirmSource, /dialog\.ExecuteScript/u);
-  assert.match(confirmSource, /HostCss/u);
   assert.match(confirmSource, /id='namesChangesData'/u);
   assert.match(confirmSource, /function renderChanges\(/u);
   assert.match(confirmSource, /name-change-arrow/u);
@@ -405,7 +403,7 @@ test("names confirm opens on the dashboard monitor", () => {
 test("names confirm sizes its content before the prepared window is revealed", () => {
   const confirmSource = fs.readFileSync(path.resolve(__dirname, "../includes/names_confirm_dialog.ahk"), "utf8");
   const ownerSource = fs.readFileSync(path.resolve(__dirname, "../includes/name_input_dialog.ahk"), "utf8");
-  assert.match(confirmSource, /NameInputDialog\.ShowPrepared\([\s\S]*?ApplyLayoutFromState\(dialog, state, referenceHwnd\)/u);
+  assert.match(confirmSource, /NameInputDialog\.ShowPrepared\([\s\S]*?NameInputDialog\.ApplyMeasuredWebViewLayout\(dialog, state, referenceHwnd\)/u);
   assert.match(
     ownerSource,
     /SetCloaked\(hwnd, true\)[\s\S]*?WaitForInitialLayout\(state, applyLayout\)[\s\S]*?SetCloaked\(hwnd, false\)[\s\S]*?ActivateAndFocus\(dialog\)/u

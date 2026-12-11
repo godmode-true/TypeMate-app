@@ -319,6 +319,16 @@
 
         ; A pronoun and its next predicate form one clause. Both pause commas belong to the interruption.
         subject := "(?<![\p{L}\p{N}_-])(я|мы|ты|вы|он|она|они|оно)"
+        ; Remove a repeated hesitation around a spoken example, keeping the time expression.
+        beforeExample := "i)^" subject "\h+вот,\h+(к\h+примеру|например)"
+        timeExpression := "на\h+(?:(?:этих|прошлых)\h+выходных|(?:этой|прошлой)\h+неделе)"
+        text := RegExReplace(text, beforeExample "(,?\h+(?:совсем\h+)?недавно)\h+вот\h+(?=" timeExpression
+            . "(?![\p{L}\p{N}_-]))", "$1, $2$3 ")
+        text := RegExReplace(text, beforeExample "(?=,|\h+(?!(?:сказать|из|для|по)(?![\p{L}\p{N}_-]))\p{L})", "$1, $2")
+        ; Preserve the first demonstrative and standalone reactions such as «Вот так вот».
+        demonstrative := "(?:здесь|тут|там|тогда|так|это|этот|эта|эти|такой|такая|такое|такие|таких|такого)"
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(вот\h+" demonstrative ")\h+вот(?=\h+\p{L})", "$1")
+
         regularVerbStem := "(?:дума|счита|понима|зна|дела|работа)"
         predicate := "(?:не\h+)?(?:" regularVerbStem "(?:ю|ешь|ет|ем|ете|ют|л[аио]?)"
             . "|вижу|вид(?:ишь|ит|им|ите|ят|ел[аио]?)|говор(?:ю|ишь|ит|им|ите|ят|ил[аио]?)|сказал[аио]?"
@@ -4110,6 +4120,9 @@
 
         rules.Push(this.PunctuationCommaRule("кто", "correlative", "После «тот / те» перед «кто»",
             "Определительное придаточное: те, кто участвовал.", "Относительные"))
+        for connector in ["как", "сколько", "почему", "зачем"]
+            rules.Push(this.PunctuationCommaRule(connector, "indirect_question", "Косвенный вопрос с «" connector "»",
+                "Ставит запятую после глагола вопроса, памяти или понимания, когда дальше есть придаточное.", "Придаточные"))
         for connector in ["что ли", "не правда ли", "не так ли"]
             rules.Push(this.PunctuationCommaRule(connector, "question_tag", "Перед «" connector "» в конце вопроса",
                 "Отделяет короткое уточнение в конце вопроса.", "Частицы и вводные слова"))
@@ -4120,6 +4133,9 @@
             "Отделяет вводное слово перед обычным продолжением предложения.", "Частицы и вводные слова"))
         rules.Push(this.PunctuationCommaRule("по-моему", "recalled_opinion_intro", "«Помните, по-моему, говорили»",
             "Закрывает вводное «по-моему» после «помните / помнишь» перед глаголом обсуждения.", "Частицы и вводные слова"))
+        for connector in ["к примеру", "например"]
+            rules.Push(this.PunctuationCommaRule(connector, "example_intro", "Вводное «" connector "»",
+                "Выделяет вводное сочетание в ясном контексте: я, " connector ", недавно ездил.", "Частицы и вводные слова"))
         rules.Push(this.PunctuationCommaRule("пожалуйста", "polite_request", "«Пожалуйста» в просьбе",
             "Выделяет «пожалуйста» после глагола просьбы: подскажите, пожалуйста, где вход.", "Частицы и вводные слова"))
         return rules
@@ -4343,8 +4359,21 @@
                     pattern := "i)" start "((?:помните|помнишь),\h+" this.PunctuationConnectorPattern(rule.connector)
                         . ")(?=\h+" reporting "(?![\p{L}\p{N}_-]))"
                     text := RegExReplace(text, pattern, "$1$2,")
+                case "example_intro":
+                    if InStr(text, Chr(34)) || RegExMatch(text, "[«»„“”]")
+                        continue
+                    start := "(^|[.!?…]\h+|^(?:Модератор|Интервьюер|Респондент):\h+)"
+                    subject := "(?:(?:а|но)\h+)?(?:я|мы|ты|вы|он|она|они|оно)"
+                    example := this.PunctuationConnectorPattern(rule.connector)
+                    ; An opening comma after a subject or «вот» already marks the example as an aside.
+                    continuation := "(?=\h+(?!(?:сказать|из|для|по)(?![\p{L}\p{N}_-]))\p{L})"
+                    text := RegExReplace(text, "i)" start "(" subject "|вот),\h*(" example ")" continuation, "$1$2, $3,")
+                    ; With no opening comma, require an adverb that introduces the rest of the clause.
+                    adverb := "(?:недавно|вчера|позавчера|сегодня|раньше|уже|часто|обычно|иногда)"
+                    pattern := "i)" start "(" subject ")\h+(" example "),?(?=\h+" adverb "(?![\p{L}\p{N}_-]))"
+                    text := RegExReplace(text, pattern, "$1$2, $3,")
                 case "polite_request":
-                    verb := "(?:подскажите|подскажи|уточните|покажите|покажи|объясните|объясни|повторите|повтори|напомните|подождите|подожди|посмотрите|посмотри|извините|простите|проверьте|проверь)"
+                    verb := "(?:скажите|подскажите|подскажи|уточните|покажите|покажи|объясните|объясни|повторите|повтори|напомните|подождите|подожди|посмотрите|посмотри|извините|простите|проверьте|проверь|поднимите)"
                     request := "i)(?<![\p{L}\p{N}_-])(" verb ")(?:\h*,\h*|\h+)(пожалуйста)(?![\p{L}\p{N}_-])"
                     text := RegExReplace(text, request "(?=\h+\p{L})", "$1, $2,")
                     text := RegExReplace(text, request, "$1, $2")
@@ -4428,11 +4457,26 @@
         if (kindKey = "correlative")
             return RegExMatch(left, "i)(?:^|[^А-ЯЁа-яё])(?:тот|те|тех|тому|тем|того)$")
                 && this.PunctuationClauseHasLexicalContent(right)
+        if (kindKey = "indirect_question")
+            return this.HasReliableIndirectQuestion(left, right, connectorKey)
         if (connectorKey = "что" || connectorKey = "чтобы")
             return this.HasReliableChtoClause(left, right, connectorKey)
         if (kindKey = "coordinate" || kindKey = "relative")
             return this.PunctuationClauseHasLexicalContent(left) && this.PunctuationClauseHasLexicalContent(right)
         return this.PunctuationClauseHasPredicate(left) && this.PunctuationClauseHasPredicate(right)
+    }
+
+    static HasReliableIndirectQuestion(left, right, connector) {
+        reporting := "(?:помню|помнишь|помните|помнил[аи]?|вспомнил[аи]?|вспомните"
+            . "|знаю|знаешь|знаете|знаем|понимаю|понимаешь|понимаете|понял[аи]?"
+            . "|подскажи(?:те)?|скажи(?:те)?|спросил[аи]?|спроси(?:те)?|объясни(?:те)?|уточни(?:те)?)"
+        if !RegExMatch(left, "i)(?:^|[^\p{L}\p{N}_-])" reporting "$")
+            return false
+
+        clause := Trim(RegExReplace(right, "[,;:].*$", ""))
+        if (connector = "как" && RegExMatch(clause, "i)^(?:будто|словно|раз|никогда|всегда|обычно|раньше|прежде|и)(?=$|\h)"))
+            return false
+        return RegExMatch(clause, "\h") && this.PunctuationClauseHasPredicate(clause)
     }
 
     static HasReliableChtoClause(left, right, connector) {
@@ -4764,6 +4808,7 @@
         text := RegExReplace(text, "\s+([)\]}»“])", "$1")
         text := RegExReplace(text, "([,;:])\s*([,;:])+", "$1")
         text := RegExReplace(text, "([,;:])\s*([.!?…])", "$2")
+        text := RegExReplace(text, "(?<![.\d])\.{3}(?![.\d])", "…")
         text := RegExReplace(text, "([.!?…])\s*([.!?…])+", "$1")
         text := RegExReplace(text, "\s+([,.;:!?…])", "$1")
         text := RegExReplace(text, "^\s*[,.;:!?…]\s*", "")
@@ -4808,7 +4853,10 @@
     static RemoveTranscriptDuplicatePhrases(text) {
         word := this.TranscriptWordPattern()
         boundaryChars := "А-Яа-яЁёA-Za-z0-9_"
-        repeatSeparator := "[\s,;:!?…—–-]+"
+        ; Punctuation can mark an intentional repetition in spoken dialogue.
+        repeatSeparator := "\s+"
+        ; A repeated prefix can be part of two different numbers, e.g. «три двадцать три двадцать пять».
+        nonNumberStart := "(?!" this.TranscriptNumberWordPattern() "(?![" boundaryChars "]))"
 
         loop 5 {
             wordCount := 7 - A_Index
@@ -4816,7 +4864,7 @@
             loop wordCount - 1
                 phrase .= "\s+" word
 
-            pattern := "i)(^|[^" boundaryChars "])(" phrase ")(" repeatSeparator ")\2(?=$|[^" boundaryChars "])"
+            pattern := "i)(^|[^" boundaryChars "])" nonNumberStart "(" phrase ")(" repeatSeparator ")\2(?=$|[^" boundaryChars "])"
             text := RegExReplace(text, pattern, "$1$2")
         }
 
@@ -4849,7 +4897,7 @@
 
     static ShouldCollapseDuplicateWord(word) {
         normalized := StrLower(StrReplace(Trim(word), "ё", "е"))
-        if (StrLen(normalized) < 5)
+        if (StrLen(normalized) < 5 || RegExMatch(normalized, "^" this.TranscriptNumberWordPattern() "$"))
             return false
 
         static keepRepeats := Map(
@@ -4869,6 +4917,13 @@
 
     static TranscriptWordPattern() {
         return "[А-Яа-яЁёA-Za-z0-9][А-Яа-яЁёA-Za-z0-9'’``-]*"
+    }
+
+    static TranscriptNumberWordPattern() {
+        return "(?:\d+(?:[.,]\d+)?|ноль|нуль|один|одна|одно|два|две|три|четыре|пять|шесть|семь|восемь|девять"
+            . "|десять|[а-я]+надцать|двадцать|тридцать|сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|девяносто"
+            . "|сто|двести|триста|четыреста|пятьсот|шестьсот|семьсот|восемьсот|девятьсот"
+            . "|тысяч[аиу]?|миллион(?:а|ов)?|миллиард(?:а|ов)?)"
     }
 
     static ApplyRussianHyphenatedWords(text, polishContext := "") {

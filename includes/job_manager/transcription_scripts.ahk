@@ -861,25 +861,38 @@ function Should-SkipText([string]$Text) {
     return $normalized -eq $continued
 }
 
-function Convert-ChunkOutput([string]$ChunkOutPath, [double]$OffsetSeconds) {
-    $converted = New-Object System.Collections.Generic.List[string]
-    $skipped = 0
+function Read-SonaCues([string]$ChunkOutPath) {
     if (-not (Test-Path -LiteralPath $ChunkOutPath)) {
-        return @{ converted = 0; skipped = 0 }
+        return
     }
 
     foreach ($line in Get-Content -LiteralPath $ChunkOutPath -Encoding UTF8) {
-        if ($line -notmatch '^\[(\d\d:\d\d:\d\d\.\d{3}) --> (\d\d:\d\d:\d\d\.\d{3})\]\s*(.*)$') {
-            continue
+        if ($line -match '^\[(\d\d:\d\d:\d\d\.\d{3}) --> (\d\d:\d\d:\d\d\.\d{3})\]\s*(.*)$') {
+            @{
+                start = Parse-SonaTime $Matches[1]
+                end = Parse-SonaTime $Matches[2]
+                text = $Matches[3]
+            }
         }
-        if (Should-SkipText $Matches[3]) {
+    }
+}
+
+function Convert-ChunkOutput([string]$ChunkOutPath, [double]$OffsetSeconds, [string]$AudioPath = '', [double]$AudioSeconds = 0) {
+    $cues = @(Read-SonaCues $ChunkOutPath)
+    if ($AudioPath -ne '' -and $AudioSeconds -gt 0) {
+        $cues = @(Repair-SonaShortReplyLoops $cues $AudioPath $AudioSeconds)
+    }
+    $converted = New-Object System.Collections.Generic.List[string]
+    $skipped = 0
+    foreach ($cue in $cues) {
+        if (Should-SkipText $cue.text) {
             $skipped += 1
             continue
         }
 
-        $start = Format-SonaTime ((Parse-SonaTime $Matches[1]) + $OffsetSeconds)
-        $end = Format-SonaTime ((Parse-SonaTime $Matches[2]) + $OffsetSeconds)
-        [void]$converted.Add(('[' + $start + ' --> ' + $end + '] ' + $Matches[3]))
+        $start = Format-SonaTime ($cue.start + $OffsetSeconds)
+        $end = Format-SonaTime ($cue.end + $OffsetSeconds)
+        [void]$converted.Add(('[' + $start + ' --> ' + $end + '] ' + $cue.text))
     }
 
     if ($converted.Count -gt 0) {
@@ -1038,6 +1051,134 @@ function Invoke-SonaAudio([string]$AudioPath, [string]$OutPath, [string]$ErrPath
     return @{ ok = $false; exitCode = $lastExitCode }
 }
 
+function Find-SonaShortReplyLoops([object[]]$Cues) {
+    $replyPattern = '^(?:угу|ага|мгм|мхм)$'
+    for ($first = 0; $first -lt $Cues.Count; $first++) {
+        $cue = $Cues[$first]
+        $step = $cue.end - $cue.start
+        $key = Normalize-TranscriptKey $cue.text
+        if ($key -notmatch $replyPattern -or $step -lt 0.35 -or $step -gt 2.5) {
+            continue
+        }
+
+        # A repeated backchannel is suspicious only when it also has a mechanical time grid.
+        $last = $first
+        while ($last + 1 -lt $Cues.Count) {
+            $next = $Cues[$last + 1]
+            if ($next.end - $cue.start -gt 30 -or
+                [Math]::Abs($next.start - $Cues[$last].end) -gt 0.04 -or
+                [Math]::Abs(($next.end - $next.start) - $step) -gt 0.04 -or
+                (Normalize-TranscriptKey $next.text) -ne $key) {
+                break
+            }
+            $last++
+        }
+
+        $end = $Cues[$last].end
+        if ($last - $first + 1 -ge 8 -and $end - $cue.start -ge 6) {
+            @{ first = $first; last = $last; start = $cue.start; end = $end }
+        }
+        $first = $last
+    }
+}
+
+function Select-SonaShortReplyRecovery([string]$Path, [double]$ClipOffset, [double]$Start, [double]$End) {
+    $recovered = New-Object System.Collections.Generic.List[object]
+    $words = @{}
+    $phrases = @{}
+    $speechSeconds = 0.0
+    $lastEnd = $Start
+    foreach ($cue in Read-SonaCues $Path) {
+        $cue.start += $ClipOffset
+        $cue.end += $ClipOffset
+        if ($cue.start -lt $Start -or $cue.end -gt $End -or $cue.end -le $cue.start) {
+            continue
+        }
+        $clean = Clean-SonaText $cue.text
+        if ($clean -eq '') {
+            continue
+        }
+        if ($cue.start -lt $lastEnd -or (Test-KnownBoilerplateText $clean)) {
+            return
+        }
+        $key = Normalize-TranscriptKey $clean
+        $phrases[$key] = 1 + $phrases[$key]
+        if ($phrases[$key] -ge 3) {
+            return
+        }
+        foreach ($word in [regex]::Matches($clean, '\p{L}{3,}')) {
+            if ($word.Value -notmatch '^(?:угу|ага|мгм|мхм)$') {
+                $words[$word.Value] = $true
+            }
+        }
+        $speechSeconds += $cue.end - $cue.start
+        $lastEnd = $cue.end
+        [void]$recovered.Add($cue)
+    }
+
+    # Require actual phrases and meaningful coverage before replacing any original cues.
+    if ($words.Count -ge 6 -and $speechSeconds -ge [Math]::Max(4.0, ($End - $Start) / 2) -and
+        $speechSeconds -ge 0.8 * ($lastEnd - $recovered[0].start)) {
+        $recovered
+    }
+}
+
+function Invoke-SonaShortReplyRetry([string]$AudioPath, [double]$AudioSeconds, $Loop) {
+    $from = [Math]::Max(0.0, $Loop.start - 6)
+    $until = [Math]::Min($AudioSeconds, $Loop.end + 6)
+    $base = [IO.Path]::ChangeExtension($AudioPath, '.reply-retry')
+    $wav = $base + '.wav'
+    $ffmpegOut = $base + '.ffmpeg.out'
+    $ffmpegErr = $base + '.ffmpeg.err'
+    $sonaOut = $base + '.sona.out'
+    $sonaErr = $base + '.sona.err'
+    $label = [IO.Path]::GetFileName($base)
+    try {
+        Write-Log ($label + ' checking short reply loop at ' + (Format-Invariant $Loop.start) + '-' + (Format-Invariant $Loop.end))
+        Write-ProgressState $script:TranscriptionProgressFloor 'Перепроверяю повторяющуюся реплику.'
+        $ffmpegArgs = @('-hide_banner', '-y', '-ss', (Format-Invariant $from), '-t', (Format-Invariant ($until - $from)),
+            '-i', $AudioPath, '-vn', '-c:a', 'pcm_s16le', $wav)
+        $exitCode = Invoke-Tool $ffmpeg $ffmpegArgs $ffmpegOut $ffmpegErr
+        if ($exitCode -eq 0 -and (Test-Path -LiteralPath $wav)) {
+            $run = Invoke-SonaAudio $wav $sonaOut $sonaErr $label $false
+            if ($run.ok) {
+                $replacement = @(Select-SonaShortReplyRecovery $sonaOut $from $Loop.start $Loop.end)
+                Write-Log ($label + ' accepted replacement cues=' + $replacement.Count)
+                return $replacement
+            }
+        }
+        Write-Log ($label + ' retry unavailable; keeping original cues.')
+    } catch {
+        Write-Log ($label + ' retry failed; keeping original cues. ' + $_.Exception.Message)
+    } finally {
+        Remove-Item -LiteralPath $wav, $ffmpegOut, $ffmpegErr, $sonaOut, $sonaErr -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Repair-SonaShortReplyLoops([object[]]$Cues, [string]$AudioPath, [double]$AudioSeconds) {
+    $cursor = 0
+    foreach ($loop in Find-SonaShortReplyLoops $Cues | Select-Object -First 2) {
+        $replacement = @(Invoke-SonaShortReplyRetry $AudioPath $AudioSeconds $loop)
+        if ($replacement.Count -eq 0) {
+            continue
+        }
+        $start = $replacement[0].start
+        $end = $replacement[-1].end
+        while ($cursor -le $loop.last -and ($cursor -lt $loop.first -or $Cues[$cursor].end -le $start)) {
+            $Cues[$cursor]
+            $cursor++
+        }
+        $replacement
+        while ($cursor -le $loop.last -and $Cues[$cursor].start -lt $end) {
+            $cursor++
+        }
+    }
+    while ($cursor -lt $Cues.Count) {
+        $Cues[$cursor]
+        $cursor++
+    }
+}
+
 function Convert-RescueWindow([double]$WindowOffset, [double]$WindowSeconds, [string]$Label, [int]$Depth) {
     $safeLabel = $Label -replace '[^A-Za-z0-9_.-]', '-'
     $windowWav = Join-Path $chunkDir ($safeLabel + '.wav')
@@ -1085,7 +1226,7 @@ function Convert-RescueWindow([double]$WindowOffset, [double]$WindowSeconds, [st
         return @{ converted = 0; skipped = $quality.usable; rescued = 0; bad = 1 }
     }
 
-    $result = Convert-ChunkOutput $windowSonaOut $WindowOffset
+    $result = Convert-ChunkOutput $windowSonaOut $WindowOffset $windowWav $WindowSeconds
     Remove-Item -LiteralPath $windowWav, $windowFfmpegOut, $windowFfmpegErr, $windowSonaOut, $windowSonaErr -Force -ErrorAction SilentlyContinue
     return @{ converted = $result.converted; skipped = $result.skipped; rescued = $result.converted; bad = 0 }
 }
@@ -1243,7 +1384,7 @@ while (($knownDuration -and $offset -lt ($durationSeconds - 0.05)) -or (-not $kn
         Write-Log ($chunkName + ' retry still suspicious. Rescuing with smaller windows.')
         $result = Convert-RescueChunkOutput $offset $currentChunkSeconds $chunkName ([Math]::Max($chunkStartPercent, $script:TranscriptionProgressFloor))
     } else {
-        $result = Convert-ChunkOutput $sonaOut $offset
+        $result = Convert-ChunkOutput $sonaOut $offset $chunkWav $currentChunkSeconds
     }
     Write-Log ('chunk ' + $index + ' converted=' + $result.converted + ' skipped=' + $result.skipped + ' rescued=' + $result.rescued + ' badWindows=' + $result.bad)
 

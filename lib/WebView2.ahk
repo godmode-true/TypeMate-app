@@ -39,10 +39,24 @@ class WebView2 {
 	 * @returns {Promise<WebView2.Environment>}
 	 */
 	static CreateEnvironmentAsync(options := 0, dataDir := '', edgeRuntime := '', dllPathOrFuncPtr := 'WebView2Loader.dll') {
+		static loaderFunctions := Map()
 		if !(dllPathOrFuncPtr is Integer) {
 			if !FileExist(dllPathOrFuncPtr) && FileExist(t := A_LineFile '\..\' (A_PtrSize * 8) 'bit\WebView2Loader.dll')
 				dllPathOrFuncPtr := t
-			dllPathOrFuncPtr .= '\CreateCoreWebView2EnvironmentWithOptions'
+			if !loaderFunctions.Has(dllPathOrFuncPtr) {
+				; Keep the module loaded while the environment and its asynchronous callbacks are alive.
+				loader := DllCall('LoadLibraryW', 'str', dllPathOrFuncPtr, 'ptr')
+				if !loader
+					throw OSError(A_LastError, 'LoadLibraryW', dllPathOrFuncPtr)
+				createEnvironment := DllCall('GetProcAddress', 'ptr', loader, 'astr', 'CreateCoreWebView2EnvironmentWithOptions', 'ptr')
+				if !createEnvironment {
+					errorCode := A_LastError
+					DllCall('FreeLibrary', 'ptr', loader)
+					throw OSError(errorCode, 'GetProcAddress', dllPathOrFuncPtr)
+				}
+				loaderFunctions[dllPathOrFuncPtr] := createEnvironment
+			}
+			dllPathOrFuncPtr := loaderFunctions[dllPathOrFuncPtr]
 		}
 		if !edgeRuntime {
 			ver := '0.0.0.0'
@@ -2399,9 +2413,10 @@ class Promise {
 	 */
 	await2(timeout := -1) {
 		end := A_TickCount + timeout, old := Critical(0)
-		while (pending := !ObjHasOwnProp(this, 'status')) && (timeout < 0 || A_TickCount < end)
-			Sleep(1)
-		Critical(old)
+		try {
+			while (pending := !ObjHasOwnProp(this, 'status')) && (timeout < 0 || A_TickCount < end)
+				Sleep(1)
+		} finally Critical(old)
 		if !pending && this.status == 'fulfilled'
 			return this.result
 		throw pending ? TimeoutError() : (this.thrown := true) && this.result
@@ -2525,6 +2540,7 @@ class Promise {
 }
 
 class WebViewToo {
+	static ScriptTimeoutMs := 12000
 	static Template := {}
 	static Template.Framework := "
 	(
@@ -2558,7 +2574,7 @@ class WebViewToo {
 	static TempDir := A_Temp "\" WebViewToo.UniqueId
 	static DllPath := WebViewToo.TempDir "\" (A_PtrSize * 8) "bit\WebView2Loader.dll"
 
-	__New(Html := WebViewToo.Template.Html, Css := WebViewToo.Template.Css, JavaScript := WebViewToo.Template.JavaScript, CustomCaption := False, SharedEnvironment := 0, InitializationTimeout := -1) {
+	__New(Html := WebViewToo.Template.Html, Css := WebViewToo.Template.Css, JavaScript := WebViewToo.Template.JavaScript, CustomCaption := False, SharedEnvironment := 0, InitializationTimeout := 12000) {
 		this.Gui := Gui("+Resize")
 		this.Gui.BackColor := "000000"
 		this.CustomCaption := CustomCaption
@@ -3298,14 +3314,14 @@ class WebViewToo {
 	AddScriptToExecuteOnDocumentCreatedAsync(JavaScript) => this.wv.AddScriptToExecuteOnDocumentCreatedAsync(JavaScript) ;Adds JavaScript to run when the DOM is created
 	AddScriptToExecuteOnDocumentCreated(JavaScript) {
 		AddScriptToExecuteOnDocumentCreatedPromise := this.wv.AddScriptToExecuteOnDocumentCreatedAsync(JavaScript)
-		AddScriptToExecuteOnDocumentCreatedPromise.await2()
+		AddScriptToExecuteOnDocumentCreatedPromise.await2(WebViewToo.ScriptTimeoutMs)
 		return Trim(AddScriptToExecuteOnDocumentCreatedPromise.Result, "`"")
 	}
 	RemoveScriptToExecuteOnDocumentCreated(Id) => this.wv.RemoveScriptToExecuteOnDocumentCreated(Id)
 	ExecuteScriptAsync(JavaScript) => this.wv.ExecuteScriptAsync(JavaScript) ;Execute code on the current Webpage
 	ExecuteScript(JavaScript) {
 		ExecuteScriptPromise := this.wv.ExecuteScriptAsync(JavaScript)
-		ExecuteScriptPromise.await2()
+		ExecuteScriptPromise.await2(WebViewToo.ScriptTimeoutMs)
 		return Trim(ExecuteScriptPromise.Result, "`"")
 	}
 	CapturePreviewAsync(ImageFormat, ImageStream) => this.wv.CapturePreviewAsync(ImageFormat, ImageStream) ;Take a "screenshot" of the current WebView2 content

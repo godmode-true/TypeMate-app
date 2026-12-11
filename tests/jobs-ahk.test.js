@@ -65,6 +65,90 @@ test("transcription resumes after the last committed chunk including silence", (
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
+test("Whisper rechecks a timed short reply loop and keeps the adjacent cues", (t) => {
+  if (process.platform !== "win32") return t.skip("Windows PowerShell is required");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-sona-reply-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const source = fs.readFileSync(path.join(__dirname, "../includes/job_manager/transcription_scripts.ahk"), "utf8");
+  const script = path.join(dir, "transcription.ps1");
+  fs.writeFileSync(script, "\uFEFF" + source.slice(source.indexOf("$ErrorActionPreference = 'Stop'"), source.indexOf('\n)"')), "utf8");
+  const file = path.join(dir, "retry.ps1");
+  const body = String.raw`
+$ErrorActionPreference = 'Stop'
+$utf8 = [Text.UTF8Encoding]::new($false)
+$rawPath = Join-Path $PSScriptRoot 'transcript.sona.txt'
+$originalPath = Join-Path $PSScriptRoot 'original.out'
+$audio = Join-Path $PSScriptRoot 'sample.wav'
+$ffmpeg = 'ffmpeg'
+$script:attempts = 0
+$script:accept = $true
+$script:TranscriptionProgressFloor = 30
+$tokens = $null
+$errors = $null
+$parsed = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$tokens, [ref]$errors)
+if ($errors.Count -ne 0) { throw ($errors -join [Environment]::NewLine) }
+foreach ($entry in $parsed.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]}, $false)) {
+    . ([scriptblock]::Create($entry.Extent.Text))
+}
+function Write-Log($message) {}
+function Write-ProgressState($percent, $message) {}
+function Invoke-Tool($program, $arguments, $outPath, $errPath) {
+    [IO.File]::WriteAllText($arguments[-1], '')
+    return 0
+}
+function Invoke-SonaAudio($wavPath, $outPath, $errPath, $label, $useMemoryPrompt) {
+    $script:attempts++
+    $script:usedPrompt = $useMemoryPrompt
+    $lines = if ($script:accept) {
+        '[00:00:05.000 --> 00:00:07.000] Пересечение с началом'
+        '[00:00:07.000 --> 00:00:10.000] Пошли в магазин за новыми линзами.'
+        '[00:00:10.000 --> 00:00:13.000] Мне проверили зрение, получилось минус 3,25 диоптрии.'
+        '[00:00:13.000 --> 00:00:15.000] Пересечение с концом'
+    } else {
+        '[00:00:07.000 --> 00:00:11.000] Угу.'
+        '[00:00:11.000 --> 00:00:13.000] Да.'
+    }
+    [IO.File]::WriteAllLines($outPath, [string[]]$lines, $utf8)
+    return @{ ok = $true }
+}
+$original = @(
+    '[00:00:07.000 --> 00:00:07.400] Угу.'
+    '[00:00:09.000 --> 00:00:10.000] Я не согласен.'
+    foreach ($i in 10..17) {
+        '[' + (Format-SonaTime $i) + ' --> ' + (Format-SonaTime ($i + 1)) + '] Угу.[_TT_50]'
+    }
+    '[00:00:18.000 --> 00:00:19.000] Да, да.'
+)
+[IO.File]::WriteAllLines($originalPath, [string[]]$original, $utf8)
+$baseline = Convert-ChunkOutput $originalPath 120
+$baselineText = [IO.File]::ReadAllText($rawPath, $utf8)
+[IO.File]::Delete($rawPath)
+$repaired = Convert-ChunkOutput $originalPath 120 $audio 20
+$expected = @($original[0], $original[1], $original[2],
+    '[00:00:11.000 --> 00:00:14.000] Пошли в магазин за новыми линзами.',
+    '[00:00:14.000 --> 00:00:17.000] Мне проверили зрение, получилось минус 3,25 диоптрии.',
+    $original[9], $original[10]) -replace '^\[00:00:', '[00:02:' -replace ' --> 00:00:', ' --> 00:02:'
+$actual = Get-Content -LiteralPath $rawPath -Encoding UTF8
+if (($actual -join '|') -cne ($expected -join '|')) { throw ('Wrong repaired cues: ' + ($actual -join '|')) }
+if ($repaired.converted -ne $expected.Count -or $script:attempts -ne 1 -or $script:usedPrompt) { throw 'Unexpected retry' }
+[IO.File]::Delete($rawPath)
+$script:accept = $false
+$null = Convert-ChunkOutput $originalPath 120 $audio 20
+if ([IO.File]::ReadAllText($rawPath, $utf8) -cne $baselineText) { throw 'Weak retry replaced the original' }
+$control = @(Read-SonaCues $originalPath)
+$control[4].start += 0.2
+if (@(Find-SonaShortReplyLoops $control).Count -ne 0) { throw 'Irregular short replies triggered recovery' }
+$control = @(Read-SonaCues $originalPath)
+foreach ($cue in $control) { $cue.text = 'Да.' }
+if (@(Find-SonaShortReplyLoops $control).Count -ne 0) { throw 'Spoken yes replies triggered recovery' }
+`;
+  fs.writeFileSync(file, "\uFEFF" + body, "utf8");
+  const run = childProcess.spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file, script,
+  ], { windowsHide: true, timeout: 15000, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
 test("re-setup keeps the old recording when the replacement cannot copy its subtitles", (t) => {
   const ahk = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
   if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
@@ -517,14 +601,13 @@ test("WebView dialogs use one shared outer padding token", () => {
   assert.match(themedSource, /NameInputDialog\.ShowPrepared/u);
   assert.match(uiWebViewSource, /padding:\s*var\(--dialog-padding\)/u);
   assert.match(nameDialogSource + setupDialogSource, /__DIALOG_TOKENS__/u);
-  assert.match(nameDialogSource, /ShowPrepared\(dialog,\s*360,\s*118,\s*referenceHwnd,\s*state\)/u);
+  assert.match(nameDialogSource, /ShowPrepared\(dialog,\s*360,\s*\d+,\s*referenceHwnd,\s*state,\s*\(\) => this\.ApplyMeasuredWebViewLayout/u);
   assert.match(setupDialogSource, /static LayoutMetrics\(previewUri/u);
   assert.match(setupDialogSource, /this\.LayoutMetrics\(preview\.uri\)/u);
   assert.match(setupDialogSource, /ShowPrepared\(dialog, metrics\.windowWidth, metrics\.windowHeight, referenceHwnd, state/u);
-  assert.match(setupDialogSource, /contentWidth := 480/u);
   assert.match(setupDialogSource, /"setup-dialog setup-dialog--with-preview"/u);
   assert.match(setupDialogSource, /class='__SETUP_CLASS__'/u);
-  assert.match(setupDialogSource, /width: 100%[\s\S]*min-height: 0[\s\S]*padding: var\(--dialog-padding\)/u);
+  assert.match(setupDialogSource, /UiWebView\.ObserveDialogHeightScript\(\)/u);
   assert.match(setupDialogSource, /setup-dialog--with-preview/u);
   assert.match(setupDialogSource, /class='setup-hero'/u);
   assert.match(setupDialogSource, /class='setup-title'/u);
@@ -1127,7 +1210,7 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
   assert.match(jobsSource, /\\\[_T\(\?!\[A-Za-z0-9_\]\)/);
   assert.match(jobsSource, /function Clean-SonaText[\s\S]*?\\\[_T\(\?!\[A-Za-z0-9_\]\)/);
   assert.match(jobsSource, /static CleanSonaText\([\s\S]*?this\.RemoveSonaMarkers\(text\)/u);
-  assert.match(jobsSource, /ImportSonaOutput[\s\S]*?polishContext := this\.TranscriptPolishContext\(job\)[\s\S]*?CleanSonaText\(match\[3\],\s*polishContext\)/u);
+  assert.match(jobsSource, /ImportSonaOutput[\s\S]*?polishContext := this\.TranscriptPolishContext\(job\)[\s\S]*?CleanSonaText\(match\[3\],\s*polishContext,\s*&boundary\)/u);
   assert.match(jobsSource, /static TranscriptPolishContext\(job := ""\)/u);
   assert.match(jobsSource, /TranscriptAutocorrectRulesForTopic\(topic\)/u);
   assert.match(jobsSource, /static TranscriptionPromptCorrections\(job := ""\)/u);
@@ -1751,6 +1834,73 @@ test("TypeMate-owned VLC shell launch saves the live session and owns one path-b
     body,
     /VlcController\.OpenMedia|isLaunchRequest|mediaOpened|catch as err|openGeneration|vlcMediaSwitchToken/u,
   );
+});
+
+test("opening media can recover a stalled bundled VLC without closing a working player", (t) => {
+  const ahk = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-vlc-recovery-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const script = path.join(folder, "recover.ahk");
+  const source = readAppControllerSource();
+  const start = source.indexOf("    static RecoverUnresponsiveBundledVlc()");
+  const end = source.indexOf("    static VlcSubtitlePathForMedia(", start);
+  assert.ok(start >= 0 && end > start);
+  const recovery = source.slice(start, end).replace(/\bProcess(Exist|GetPath|Close|WaitClose)\(/gu, "FakeProcess$1(");
+  fs.writeFileSync(script, String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+
+class App {
+    static vlcProcessId := 42
+    static vlcProcessSeenTick := A_TickCount - 6000
+    static player := A_ScriptDir "\player\vlc-3.0.24\vlc.exe"
+    static closed := false
+    static saved := 0
+    static FlushObservedVlcPlaybackOnSwitch() => this.saved += 1
+    static FlushLiveLinkedPlayback() => this.saved += 1
+    static ResetVlcProcessGenerationState() => this.vlcProcessId := 0
+${recovery}
+}
+
+class VlcController {
+    static window := 0
+    static replies := []
+    static FindMainWindow() => this.window
+    static HasHttpResponse(timeout) => this.replies.Length ? this.replies.RemoveAt(1) : false
+}
+FakeProcessGetPath(pid) => App.player
+FakeProcessExist(name) => App.closed ? 0 : App.vlcProcessId
+FakeProcessClose(pid) => App.closed := pid = App.vlcProcessId
+FakeProcessWaitClose(pid, timeout) => !App.closed
+
+Fail(message) {
+    FileAppend(message, "*", "UTF-8")
+    ExitApp(1)
+}
+App.vlcProcessSeenTick := A_TickCount
+if App.RecoverUnresponsiveBundledVlc()
+    Fail("A player that was just discovered must be allowed to start.")
+App.vlcProcessSeenTick := A_TickCount - 6000
+VlcController.window := 10
+if App.RecoverUnresponsiveBundledVlc()
+    Fail("A live window must be preserved.")
+VlcController.window := 0
+VlcController.replies := [false, true]
+if App.RecoverUnresponsiveBundledVlc()
+    Fail("A belated HTTP reply must keep the player running.")
+installed := App.player
+App.player := A_ScriptDir "\external\vlc.exe"
+if App.RecoverUnresponsiveBundledVlc()
+    Fail("An external installation must be preserved.")
+App.player := installed
+if !App.RecoverUnresponsiveBundledVlc() || !App.closed || App.vlcProcessId || App.saved != 2
+    Fail("The stalled bundled player was not recovered with its last known position.")
+ExitApp(0)
+`, "utf8");
+  const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], {
+    cwd: folder, timeout: 10000, encoding: "utf8", windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
 test("VLC media readiness timeout is fail-closed", () => {
@@ -2950,7 +3100,12 @@ rules := [
     { connector: "а", kind: "coordinate" },
     { connector: "но", kind: "coordinate" },
     { connector: "по-моему", kind: "recalled_opinion_intro" },
-    { connector: "по-видимому", kind: "sentence_intro" }
+    { connector: "по-видимому", kind: "sentence_intro" },
+    { connector: "к примеру", kind: "example_intro" },
+    { connector: "например", kind: "example_intro" },
+    { connector: "как", kind: "indirect_question" },
+    { connector: "сколько", kind: "indirect_question" },
+    { connector: "пожалуйста", kind: "polite_request" }
 ]
 context := { punctuationCommaRules: rules }
 cases := [
@@ -2972,6 +3127,16 @@ cases := [
     { input: "Напиши «по-видимому» без ошибки.", expected: "Напиши «по-видимому» без ошибки." },
     { input: "По-видимому и поезд ушёл.", expected: "По-видимому и поезд ушёл." },
     { input: "По-видимому — поезд ушёл.", expected: "По-видимому — поезд ушёл." },
+    { input: "Я, к примеру недавно ездил в город.", expected: "Я, к примеру, недавно ездил в город." },
+    { input: "Мы например уже пробовали.", expected: "Мы, например, уже пробовали." },
+    { input: "Вот, к примеру у нас есть два вкуса.", expected: "Вот, к примеру, у нас есть два вкуса." },
+    { input: "Я вернулся к примеру из учебника.", expected: "Я вернулся к примеру из учебника." },
+    { input: "Я к примеру из учебника вернулся.", expected: "Я к примеру из учебника вернулся." },
+    { input: "Я, к примеру сказать, давно это слышал.", expected: "Я, к примеру сказать, давно это слышал." },
+    { input: "Вы помните как это было?", expected: "Вы помните, как это было?" },
+    { input: "Спросите сколько стоят линзы.", expected: "Спросите, сколько стоят линзы." },
+    { input: "Я знаю как свои пять пальцев этот район.", expected: "Я знаю как свои пять пальцев этот район." },
+    { input: "Я помню как вчера.", expected: "Я помню как вчера." },
     { input: "Я думал когда же он придет.", expected: "Я думал, когда же он придет." },
     { input: "Я думал а когда же он придет.", expected: "Я думал, а когда же он придет." },
     { input: "Я думал, но когда он придет.", expected: "Я думал, но когда он придет." },
@@ -3030,6 +3195,12 @@ boundaryCases := [
     { left: "Я думаю", right: "Что реклама ярче.", gap: "100", expected: "Я думаю," },
     { left: "Что можно сделать в такой коммуникации", right: "Чтобы узнаваемо было?", gap: "100", expected: "Что можно сделать в такой коммуникации," },
     { left: "Я думаю", right: "Что вы думаете?", gap: "100", expected: "Я думаю" },
+    { left: "Я помню", right: "как мы туда ездили.", gap: "100", expected: "Я помню," },
+    { left: "Я помню", right: "Как мы туда ездили?", gap: "100", expected: "Я помню" },
+    { left: "Я помню", right: "как мы туда ездили.", gap: "620", expected: "Я помню" },
+    { left: "Я, к примеру", right: "недавно там был.", gap: "100", expected: "Я, к примеру," },
+    { left: "Я к", right: "примеру недавно там был.", gap: "100", expected: "Я, к", expectedRight: "примеру, недавно там был." },
+    { left: "Вы помните", right: "— как мы туда ездили?", gap: "100", expected: "Вы помните" },
     { left: "То, что они стараются", right: "чтобы больше людей", gap: "000", expected: "То, что они стараются," },
     { left: "Мы изменили дизайн", right: "чтобы было удобнее.", gap: "100", expected: "Мы изменили дизайн," },
     { left: "Мы изменили дизайн", right: "чтобы было удобнее.", gap: "800", expected: "Мы изменили дизайн" },
@@ -3046,7 +3217,8 @@ for item in boundaryCases {
     records := [{ timeLine: leftTime, text: item.left }, { timeLine: rightTime, text: item.right }]
     JobManager.ApplyReliableSubtitleBoundaryCommas(records, context)
     JobManager.ApplyReliableSubtitleBoundaryCommas(records, context)
-    if (records[1].text != item.expected || records[2].text != item.right
+    expectedRight := item.HasOwnProp("expectedRight") ? item.expectedRight : item.right
+    if (records[1].text != item.expected || records[2].text != expectedRight
         || records[1].timeLine != leftTime || records[2].timeLine != rightTime)
         Fail("Unexpected boundary edit: " item.left " / " item.right " => " records[1].text)
 }
@@ -3072,13 +3244,46 @@ job := { dir: A_ScriptDir, mediaBaseName: "synthetic", polishContext: {
     punctuationCommaRules: rules, fillerPatterns: [], autocorrectRules: [], russianHyphenatedRules: [],
     hotstringStyleRules: [], transcriptStyleRules: [], hotstringCanonicalSet: Map()
 } }
+job.polishContext.punctuationCommaRules := JobManager.BuiltInPunctuationCommaRules()
 FileAppend("[00:00:00.000 --> 00:00:01.000] Я думаю" Chr(10)
-    . "[00:00:01.100 --> 00:00:02.000] Что так удобнее.", SubtitleImportFixture.SonaRawPath(job), "UTF-8")
+    . "[00:00:01.100 --> 00:00:02.000] Что так удобнее." Chr(10)
+    . "[00:00:05.000 --> 00:00:06.000] Проверили договор," Chr(10)
+    . "[00:00:06.100 --> 00:00:07.000] сроки и цену." Chr(10)
+    . "[00:00:10.000 --> 00:00:11.000] Мы согласились" Chr(10)
+    . "[00:00:11.100 --> 00:00:12.000] но сроки остались прежними." Chr(10)
+    . "[00:00:15.000 --> 00:00:16.000] Мы перенесли встречу" Chr(10)
+    . "[00:00:16.100 --> 00:00:17.000] потому что клиент заболел." Chr(10)
+    . "[00:00:20.000 --> 00:00:21.000] Мы согласились," Chr(10)
+    . "[00:00:21.100 --> 00:00:22.000] — но сроки остались прежними." Chr(10)
+    . "[00:00:25.000 --> 00:00:26.000] Мы решили:" Chr(10)
+    . "[00:00:26.100 --> 00:00:27.000] Встречаемся утром." Chr(10)
+    . "[00:00:28.000 --> 00:00:30.000] Я вот, к примеру недавно вот на этих выходных ездил." Chr(10)
+    . "[00:00:31.000 --> 00:00:35.000] Мы обсуждали разные бренды, в том числе линзы для спорта." Chr(10)
+    . "[00:00:36.000 --> 00:00:40.000] На прежних линзах мне назначили минус 3,25 диоптрии на правом глазу." Chr(10)
+    . "[00:00:42.000 --> 00:00:42.000] Я, допустим, уже" Chr(10)
+    . "[00:00:42.000 --> 00:00:42.000] проверила оправу," Chr(10)
+    . "[00:00:42.000 --> 00:00:45.000] линзы и раствор." Chr(10)
+    . "[00:00:46.000 --> 00:00:46.000] Угу." Chr(10)
+    . "[00:00:46.000 --> 00:00:47.000] Угу." Chr(10)
+    . "[00:00:49.000 --> 00:00:49.000] Хорошо.", SubtitleImportFixture.SonaRawPath(job), "UTF-8")
 if !SubtitleImportFixture.ImportSonaOutput(job)
     Fail("The synthetic audio transcript could not be imported.")
 srt := FileRead(A_ScriptDir "\synthetic.srt", "UTF-8")
 if !InStr(srt, "00:00:00,000 --> 00:00:01,000" Chr(13) Chr(10) "Я думаю,")
     Fail("SRT formatting dropped the cue boundary comma.")
+for expected in ["Проверили договор,", "Мы согласились,", "Мы перенесли встречу,", "Мы решили:"] {
+    if !InStr(srt, expected Chr(13) Chr(10))
+        Fail("SRT lost punctuation from: " expected)
+}
+if !InStr(srt, "00:00:20,000 --> 00:00:21,000" Chr(13) Chr(10) "Мы согласились" Chr(13) Chr(10))
+    Fail("Subtitle preparation joined two speakers.")
+if !InStr(RegExReplace(srt, "\s+", " "), "Я, к примеру, недавно на этих выходных ездил.")
+    Fail("Subtitle import lost the context of a spoken example.")
+if !InStr(srt, "00:00:31,000 --> 00:00:35,000" Chr(13) Chr(10)
+    . "Мы обсуждали разные бренды," Chr(13) Chr(10) "в том числе линзы для спорта.")
+    Fail("Subtitle line break split a phrase at the expense of a clause boundary.")
+if !InStr(srt, "минус 3,25 диоптрии") || InStr(srt, "3,25" Chr(13) Chr(10))
+    Fail("Subtitle line break split a value and its unit.")
 ExitApp(0)
 `;
 
@@ -3090,6 +3295,16 @@ ExitApp(0)
         timeout: 30_000,
       });
       assert.equal(result.status, 0, result.stderr || result.stdout || "AutoHotkey punctuation harness failed");
+      const parsed = api.parseSrt(fs.readFileSync(path.join(directory, "synthetic.srt"), "utf8"));
+      const wrappedCue = parsed.find((cue) => cue.start === 31);
+      assert.equal(wrappedCue.end, 35);
+      assert.equal(api.createSubtitleCompletionText("Мы обсуждали разные бренды, ", wrappedCue.words, config()), "в ");
+      assert.ok(parsed.every(({ start, end }) => end > start));
+      const recovered = parsed.find((cue) => cue.start === 42);
+      assert.equal(recovered.end, 45);
+      assert.deepEqual(recovered.words.map((word) => word.text), ["Я", "допустим", "уже", "проверила", "оправу", "линзы", "и", "раствор"]);
+      assert.match(recovered.words[4].after, /,/u);
+      assert.equal(parsed.filter((cue) => cue.start === 46).length, 1);
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -3125,35 +3340,49 @@ Expect(actual, expected, label) {
 patterns := JobManager.TranscriptFillerPatterns([
     "ага", "угу", "ну да", "нет", "эм", { phrase: "да", commaMid: true, word: false }
 ])
+numbers := "три пятнадцать три двадцать три двадцать пять"
+Expect(JobManager.RemoveTranscriptDuplicateRepeats(numbers), numbers, "spoken number sequence")
+Expect(JobManager.RemoveTranscriptDuplicateRepeats("это удобно это удобно"), "это удобно", "ordinary duplicate phrase")
 context := {
     fillerPatterns: patterns, autocorrectRules: [], punctuationCommaRules: [],
     russianHyphenatedRules: [], hotstringStyleRules: [], transcriptStyleRules: [],
     hotstringCanonicalSet: Map()
 }
-for reply in ["Да.", "Нет.", "Ага.", "Угу."] {
+for reply in ["Да.", "Нет.", "Ага.", "Угу.", "Хорошо.", "Понятно."] {
     Expect(JobManager.CleanSonaText(reply, context), reply, "standalone reply")
     record := { timeLine: "00:00:02,000 --> 00:00:11,000", text: reply }
     kept := JobManager.FilterHallucinatedSubtitleRecords([record], &removed)
     Expect(kept.Length, 1, "reply with a long interval")
     Expect(removed, 0, "removed reply count")
 
-    copies := []
-    Loop JobManager.subtitleStutterMinRun {
-        start := A_Index * 2
-        copies.Push({ timeLine: JobManager.FormatSrtSeconds(start) " --> " JobManager.FormatSrtSeconds(start + 1),
-            text: reply })
+    if (reply != "Хорошо." && reply != "Понятно.") {
+        copies := []
+        Loop JobManager.subtitleStutterMinRun {
+            start := A_Index * 2
+            copies.Push({ timeLine: JobManager.FormatSrtSeconds(start) " --> " JobManager.FormatSrtSeconds(start + 1),
+                text: reply })
+        }
+        kept := JobManager.FilterHallucinatedSubtitleRecords(copies, &removed)
+        Expect(kept.Length, copies.Length, "successive independent replies")
+        Expect(kept[1].timeLine, copies[1].timeLine, "reply timecode")
     }
-    kept := JobManager.FilterHallucinatedSubtitleRecords(copies, &removed)
-    Expect(kept.Length, copies.Length, "successive independent replies")
-    Expect(kept[1].timeLine, copies[1].timeLine, "reply timecode")
 }
 Expect(JobManager.CleanSonaText("Респондент: Ага, я понял.", context), "Респондент: Ага, я понял.", "speaker and reply")
 Expect(JobManager.CleanSonaText("Я, да, видел.", context), "Я, да, видел.", "comma-delimited reply")
 Expect(JobManager.CleanSonaText("Эм, нет, мы не поедем.", context), "Нет, мы не поедем.", "filler and negation")
 Expect(JobManager.CleanSonaText("Мы, ага, работаем здесь.", context), "Мы работаем здесь.", "parenthetical hesitation")
 Expect(JobManager.CleanSonaText("Угу. Вот этот вариант.", context), "Угу. Вот этот вариант.", "answer and pointing gesture")
+Expect(JobManager.CleanSonaText("Вот эти вот линзы удобные.", context), "Вот эти линзы удобные.", "duplicate demonstrative")
+Expect(JobManager.CleanSonaText("Вот так вот.", context), "Вот так вот.", "standalone emphatic reply")
+Expect(JobManager.CleanSonaText("Я вот на этих выходных был дома.", context),
+    "Я вот на этих выходных был дома.", "single time reference")
 Expect(JobManager.CleanSonaText("Как бы это объяснить?", context), "Как бы это объяснить?", "meaningful particle")
 Expect(JobManager.CleanSonaText("Да, да.", context), "Да, да.", "deliberate repetition")
+Expect(JobManager.CleanSonaText("Мы не согласны, мы не согласны.", context),
+    "Мы не согласны, мы не согласны.", "deliberate repetition of a phrase")
+Expect(JobManager.CleanSonaText("Мы не согласны мы не согласны.", context),
+    "Мы не согласны.", "verbatim ASR duplicate without a separator")
+Expect(JobManager.CleanSonaText("Я бы хотел... Можно позже?", context), "Я бы хотел… Можно позже?", "ellipsis")
 Expect(JobManager.FilterHallucinatedSubtitleRecords([{ timeLine: "00:00:00,000 --> 00:00:09,000", text: "Хм." }]).Length,
     0, "existing noise cleanup")
 ExitApp(0)

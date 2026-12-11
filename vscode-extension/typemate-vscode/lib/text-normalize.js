@@ -1,3 +1,8 @@
+const DECIMAL_NUMBER_SOURCE = /(?<![\p{L}\p{N}_]|\d,)\d+,\d+(?![\p{L}\p{N}_]|,\d)/u.source;
+const SUBTITLE_WORD_SOURCE = DECIMAL_NUMBER_SOURCE + "|" + /[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*/u.source;
+const INLINE_COMPLETION_WORD_SOURCE = DECIMAL_NUMBER_SOURCE + "|" + /[\p{L}\p{N}_]+(?:[’'`-][\p{L}\p{N}_]+)*/u.source;
+const INLINE_WORD_AT_CARET = new RegExp("(?:" + DECIMAL_NUMBER_SOURCE + "|" + /[\p{L}\p{N}_-]+/u.source + ")$", "u");
+
 function normalizeCompletionText(text) {
   return String(text || "")
     .replace(/\s+/gu, " ")
@@ -13,6 +18,9 @@ function normalizeWord(value) {
 }
 
 module.exports = {
+  SUBTITLE_WORD_SOURCE,
+  INLINE_COMPLETION_WORD_SOURCE,
+  INLINE_WORD_AT_CARET,
   normalizeCompletionText,
   normalizeWord,
 };

@@ -4105,6 +4105,13 @@ class VlcController {
         return this._SendVlcRequest(url, responseTimeoutMs, true)
     }
 
+    static HasHttpResponse(responseTimeoutMs) {
+        try this._SendVlcRequest(this.statusUrl, responseTimeoutMs, false, false)
+        catch as err
+            return IsNumber(err.Extra) && err.Extra >= 100 && err.Extra <= 599
+        return true
+    }
+
     static _SendVlcRequest(url, responseTimeoutMs := 120, readBody := true, markFailure := true) {
         req := ComObject("WinHttp.WinHttpRequest.5.1")
         try {
@@ -4126,7 +4133,7 @@ class VlcController {
         if (req.Status != 200) {
             if markFailure
                 this.MarkHttpFailure()
-            throw Error("VLC HTTP вернул статус " req.Status ".")
+            throw Error("VLC HTTP вернул статус " req.Status ".", , req.Status)
         }
 
         if !readBody

@@ -10,43 +10,26 @@ class DashboardAppCssModals {
                 .text-file-modal {
                     position: relative;
                     box-sizing: border-box;
-                    max-width: calc(100vw - 32px);
+                    max-width: 100%;
+                    max-height: 100%;
+                    min-width: 0;
+                    min-height: 0;
                     display: grid;
+                    grid-template-columns: minmax(0, 1fr);
                     align-content: start;
                     gap: var(--modal-gap);
                     border: 1px solid rgba(48, 56, 68, .9);
                     border-radius: var(--radius-card);
-                    padding-block: var(--modal-padding);
-                    padding-inline: var(--modal-padding);
+                    padding: var(--modal-padding);
+                    overflow: auto;
+                    overscroll-behavior: contain;
                     background: var(--surface-modal);
                     box-shadow: var(--modal-shadow);
                 }
 
-                .hotstring-add-modal > .modal-header,
-                .category-modal > .modal-header,
-                .text-file-modal > .modal-header {
-                    position: sticky;
-                    top: 0;
-                    z-index: 2;
-                    margin: 0;
-                    padding: 0 0 var(--space-2);
-                    width: 100%;
-                    min-width: 0;
-                    background: transparent;
-                }
-
                 .confirm-modal {
-                    width: min(max-content, calc(100vw - 32px));
+                    width: fit-content;
                     justify-items: stretch;
-                }
-
-                .confirm-modal .modal-header {
-                    position: static;
-                    z-index: auto;
-                    gap: var(--space-3);
-                    margin: 0;
-                    padding: 0;
-                    background: transparent;
                 }
 
                 .confirm-modal .modal-header h2 {
@@ -105,20 +88,15 @@ class DashboardAppCssModals {
                 }
 
                 .category-modal {
-                    width: min(680px, calc(100vw - 32px));
-                    max-height: calc(100vh - 32px);
-                    overflow-y: auto;
-                    scrollbar-gutter: stable;
+                    width: min(680px, 100%);
                 }
 
                 .hotstring-add-modal {
-                    width: min(720px, calc(100vw - 32px));
-                    max-height: calc(100vh - var(--modal-backdrop-padding) * 2);
-                    overflow-y: auto;
+                    width: min(720px, 100%);
                 }
 
                 .hotstring-add-modal.name-collection-add-modal {
-                    width: min(560px, calc(100vw - 32px));
+                    width: min(560px, 100%);
                 }
 
                 .hotstring-add-modal.name-collection-add-modal .name-collection-add-form {
@@ -230,7 +208,7 @@ class DashboardAppCssModals {
 
                 .category-form {
                     display: grid;
-                    gap: var(--row-gap);
+                    gap: var(--modal-gap);
                 }
 
                 .category-form label {
@@ -723,7 +701,6 @@ class DashboardAppCssModals {
                     align-items: center;
                     flex-wrap: wrap;
                     gap: var(--space-2);
-                    padding-top: 2px;
                 }
 
                 .confirm-actions {
@@ -755,21 +732,13 @@ class DashboardAppCssModals {
                 }
 
                 .hotstring-modal {
-                    position: relative;
-                    width: min(920px, calc(100vw - 32px));
-                    min-width: min(720px, calc(100vw - 32px));
-                    height: min(700px, calc(100vh - var(--modal-backdrop-padding) * 2));
-                    display: grid;
-                    grid-template-rows: auto auto minmax(0, 1fr);
-                    grid-template-columns: minmax(0, 1fr);
-                    align-content: start;
-                    gap: var(--row-gap);
-                    overflow: hidden;
+                    width: min(920px, 100%);
+                    height: min(700px, 100%);
+                    grid-template-rows: auto auto minmax(4rem, 1fr);
                 }
 
                 .hotstring-modal:has(> .hotstring-form:not(.is-hidden)) {
                     grid-template-rows: auto auto auto minmax(4rem, 1fr);
-                    overflow-y: auto;
                 }
 
                 .hotstring-modal > .hotstring-modal-header {
@@ -872,7 +841,11 @@ class DashboardAppCssModals {
                 }
 
                 .hotstring-modal.name-collection-modal {
-                    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+                    grid-template-rows: auto auto auto minmax(4rem, 1fr);
+                }
+
+                .name-collection-modal:has(> .name-collection-pages:not([hidden])) {
+                    grid-template-rows: auto auto auto minmax(4rem, 1fr) auto;
                 }
 
                 .name-collection-modal .modal-title-stack > .topic-description {
@@ -926,30 +899,23 @@ class DashboardAppCssModals {
                 }
 
                 .text-file-modal {
-                    position: relative;
-                    width: min(920px, calc(100vw - 48px));
-                    max-width: calc(100vw - 48px);
-                    max-height: min(760px, calc(100vh - 32px));
-                    display: grid;
-                    grid-template-rows: auto auto minmax(0, 1fr);
-                    gap: var(--row-gap);
-                    overflow: hidden;
-                    justify-self: center;
-                    align-self: center;
+                    width: min(920px, 100%);
+                    max-height: min(760px, 100%);
+                    display: flex;
+                    flex-direction: column;
+                }
+
+                .text-file-modal > :is(.modal-header, .text-file-path, .text-file-toolbar) {
+                    flex: none;
                 }
 
                 .text-file-modal--review {
-                    width: min(880px, calc(100vw - 48px));
-                    gap: var(--space-3);
-                    grid-template-rows: auto auto minmax(0, 1fr);
+                    width: min(880px, 100%);
                     border: 1px solid var(--line);
                     box-shadow: var(--card-shadow);
                 }
 
                 .text-file-modal--subtitle {
-                    width: min(920px, calc(100vw - 48px));
-                    gap: var(--space-3);
-                    grid-template-rows: auto auto minmax(0, 1fr);
                     border: 1px solid var(--line);
                     box-shadow: var(--card-shadow);
                 }
@@ -960,11 +926,6 @@ class DashboardAppCssModals {
                 .text-file-modal--review > .text-file-path:empty,
                 .text-file-path:empty {
                     display: none;
-                }
-
-                .text-file-modal--subtitle > .modal-header,
-                .text-file-modal--review > .modal-header {
-                    padding-bottom: 0;
                 }
 
                 .text-file-modal--review > .text-file-toolbar .text-file-search-button {
@@ -984,7 +945,7 @@ class DashboardAppCssModals {
 
                 .text-file-modal--subtitle > .text-file-content,
                 .text-file-modal--review > .text-file-content {
-                    min-height: 360px;
+                    min-height: min(360px, 45vh);
                     border: 1px solid var(--line);
                     border-radius: var(--radius-control);
                     background: var(--panel);
@@ -992,7 +953,7 @@ class DashboardAppCssModals {
                 }
 
                 .text-file-modal--review > .text-file-table-wrap {
-                    min-height: 280px;
+                    min-height: min(280px, 45vh);
                     background: var(--panel);
                     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
                 }
@@ -1136,7 +1097,7 @@ class DashboardAppCssModals {
                 }
 
                 .text-file-content {
-                    min-height: 220px;
+                    min-height: min(220px, 45vh);
                     min-width: 0;
                     margin: 0;
                     overflow: auto;
@@ -1156,7 +1117,7 @@ class DashboardAppCssModals {
                 }
 
                 .text-file-table-wrap {
-                    min-height: 220px;
+                    min-height: min(220px, 45vh);
                     min-width: 0;
                     overflow: auto;
                     scrollbar-gutter: stable;

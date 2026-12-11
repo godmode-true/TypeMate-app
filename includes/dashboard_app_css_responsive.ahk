@@ -172,7 +172,7 @@ class DashboardAppCssResponsive {
 
                 @media (max-width: 860px) {
                     :root {
-                        --modal-padding: var(--space-3);
+                        --modal-padding: var(--space-4);
                     }
 
                     .hotstring-toolbar,
@@ -192,8 +192,6 @@ class DashboardAppCssResponsive {
                     .hotstring-add-modal,
                     .text-file-modal {
                         width: 100%;
-                        min-width: 0;
-                        max-width: calc(100vw - 32px);
                     }
 
                     .confirm-modal .confirm-message {
@@ -444,7 +442,7 @@ class DashboardAppCssResponsive {
                         --icon-button-size: var(--control-height);
                         --content-pad-x: 12px;
                         --brand-mark-size: 36px;
-                        --modal-padding: 14px;
+                        --modal-padding: var(--space-3);
                         --control-pad-block-end: 0;
                     }
 
@@ -477,8 +475,7 @@ class DashboardAppCssResponsive {
                     .hotkeys-toolbar,
                     .hotstring-toolbar,
                     .hotstring-modal-toolbar,
-                    .hotstring-dashboard-toolbar,
-                    .category-form {
+                    .hotstring-dashboard-toolbar {
                         display: grid;
                         grid-template-columns: 1fr;
                         gap: var(--row-gap);
@@ -498,10 +495,6 @@ class DashboardAppCssResponsive {
 
                     .modal-header {
                         grid-template-columns: minmax(0, 1fr) var(--icon-button-size);
-                    }
-
-                    .hotstring-modal {
-                        min-width: 0;
                     }
 
                     .hotstring-modal > .hotstring-modal-header {

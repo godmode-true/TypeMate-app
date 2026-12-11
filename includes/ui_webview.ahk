@@ -1114,17 +1114,25 @@ class UiWebView {
         (
 
                 html, body {
-                    overflow: hidden;
                     background:
                         linear-gradient(180deg, rgba(255, 255, 255, .035), transparent),
                         var(--bg);
                 }
 
+                html {
+                    overflow-x: hidden;
+                    overflow-y: auto;
+                    overscroll-behavior: contain;
+                }
+
+                body {
+                    height: auto;
+                }
+
                 main {
                     width: 100%;
-                    height: 100%;
                     display: grid;
-                    grid-template-rows: auto 1fr auto;
+                    grid-template-columns: minmax(0, 1fr);
                     gap: var(--space-2);
                     padding: var(--dialog-padding);
                     box-sizing: border-box;
@@ -1197,7 +1205,7 @@ class UiWebView {
                     flex-wrap: wrap;
                     justify-content: space-between;
                     align-items: center;
-                    gap: 16px;
+                    gap: var(--space-2);
                     margin: 0;
                     border-top: 1px solid var(--line);
                     padding-top: var(--space-2);
@@ -1365,6 +1373,25 @@ class UiWebView {
                     background: linear-gradient(180deg, rgba(114, 224, 106, .22), rgba(114, 224, 106, .11));
                 }
 
+        )"
+    }
+
+    static ObserveDialogHeightScript() {
+        return "
+        (
+        (() => {
+            const main = document.querySelector('main');
+            let previousHeight = 0;
+            function reportHeight() {
+                const height = Math.ceil(main.getBoundingClientRect().height * window.devicePixelRatio);
+                if (height > 0 && height !== previousHeight) {
+                    previousHeight = height;
+                    chrome.webview.postMessage('layout|' + height);
+                }
+            }
+            new ResizeObserver(reportHeight).observe(main);
+            window.addEventListener('resize', reportHeight);
+        })();
         )"
     }
 

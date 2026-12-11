@@ -173,6 +173,7 @@ function Update-TranscriberTypingGuards {
 
 $profileDir = Get-TranscriberProfileDir
 $profileCreated = -not $profileDir
+$configureProfileDefaults = -not $ManagedRepair -or $profileCreated
 if ($profileCreated) {
     $editorRoot = Split-Path -Parent (Split-Path -Parent $CodeCli)
     $editor = Join-Path $editorRoot "Code.exe"
@@ -196,9 +197,11 @@ Initialize-ProfileResource -FileName "settings.json" -Value $profile.settings
 Initialize-ProfileResource -FileName "keybindings.json" -Value $profile.keybindings
 if ($profile.PSObject.Properties["typingGuards"]) { Update-TranscriberTypingGuards }
 $userSettings = Join-Path $UserDataDir "User\settings.json"
-Set-CodeSetting -Target $userSettings -Key "window.newWindowDimensions" -Value "maximized"
 $transcriberSettings = Join-Path $profileDir "settings.json"
-Set-CodeSetting -Target $transcriberSettings -Key "editor.padding.top" -Value $padding -ReplaceValue '^700$'
+if ($configureProfileDefaults) {
+    Set-CodeSetting -Target $userSettings -Key "window.newWindowDimensions" -Value "maximized"
+    Set-CodeSetting -Target $transcriberSettings -Key "editor.padding.top" -Value $padding -ReplaceValue '^700$'
+}
 
 $current = Get-ProfileExtensions
 $vsixId = "typemate.typemate-vscode"
@@ -208,7 +211,7 @@ if (-not $ManagedRepair -or -not $installed -or -not $installed.HasFiles -or
     Invoke-CodeCli -Arguments @("--install-extension", $VsixPath, "--force") | Write-Host
 }
 $required = @($vsixId)
-if (-not $ManagedRepair -or $profileCreated) {
+if ($configureProfileDefaults) {
     foreach ($extension in $profile.extensions) {
         $id, $version = $extension -split '@', 2
         $required += $id
@@ -229,11 +232,13 @@ if (-not $working[$vsixId] -or -not $working[$vsixId].HasFiles -or
     ($ExtensionVersion -and [version]$working[$vsixId].Version -lt $ExtensionVersion)) {
     throw "В профиле Transcriber не установилось расширение TypeMate."
 }
-$theme = $working["beardedbear.beardedtheme"]
-if ($theme -and $theme.HasFiles) {
-    Set-CodeSetting -Target $transcriberSettings -Key "workbench.colorTheme" -Value "Bearded Theme Coffee" -ReplaceValue '^"Bearded Theme Black & Gold"$'
+if ($configureProfileDefaults) {
+    $theme = $working["beardedbear.beardedtheme"]
+    if ($theme -and $theme.HasFiles) {
+        Set-CodeSetting -Target $transcriberSettings -Key "workbench.colorTheme" -Value "Bearded Theme Coffee" -ReplaceValue '^"Bearded Theme Black & Gold"$'
+    }
+    Set-CodeSetting -Target $userSettings -Key "window.newWindowProfile" -Value $profile.name -ReplaceValue '^(?:"(?:\\.|[^"\\])*"|null)$'
 }
-Set-CodeSetting -Target $userSettings -Key "window.newWindowProfile" -Value $profile.name -ReplaceValue '^(?:"(?:\\.|[^"\\])*"|null)$'
 
 foreach ($id in @("noorashuvo.simple-coding-time-tracker", "alexandretoubiana.vscode-world-clock", "taptic.live-word-count")) {
     if ($working.ContainsKey($id)) {

@@ -59,6 +59,37 @@ test("inline completion shows a suffix or a full replacement and keeps modified 
   assert.equal(isInlineCompletionKey({ key: "Tab", isComposing: true }), false);
 });
 
+test("dialog height follows the form at display scale and stays stable while scrolling", () => {
+  const source = read("includes/ui_webview.ahk");
+  const script = source.match(/static ObserveDialogHeightScript\(\)\s*\{\s*return "\s*\(\s*([\s\S]+?)\r?\n\s*\)"/u)?.[1];
+  assert.ok(script);
+  let formHeight = 167;
+  let scroll = 0;
+  let report;
+  const messages = [];
+  const main = { getBoundingClientRect: () => ({ height: formHeight, bottom: formHeight - scroll }) };
+  const window = { devicePixelRatio: 2, addEventListener() {} };
+  vm.runInNewContext(script, {
+    window,
+    document: { querySelector: () => main },
+    chrome: { webview: { postMessage: message => messages.push(message) } },
+    ResizeObserver: class {
+      constructor(callback) {
+        report = callback;
+      }
+      observe() {}
+    },
+  });
+  report();
+  scroll = 50;
+  report();
+  formHeight = 218.25;
+  report();
+  formHeight = 167;
+  report();
+  assert.deepEqual(messages, ["layout|334", "layout|437", "layout|334"]);
+});
+
 test("startup does not instantiate user-facing dialog WebViews", () => {
   const source = read("includes/app_launch.ahk");
   const start = source.indexOf("static CompleteStartupActions()");
@@ -103,7 +134,7 @@ test("abbreviations saved without a category work in VS Code and keep existing m
   const catalog = require("../vscode-extension/typemate-vscode/lib/hotstring-catalog");
 
   try {
-    const source = ["app_util", "hotstring_settings", "hotstring_editor", "hotstring_runtime", "hotstring_create_dialog"]
+    const source = ["app_util", "hotstring_settings", "hotstring_editor", "hotstring_runtime", "name_input_dialog", "hotstring_create_dialog"]
       .map((file) => `#Include ${path.join(root, "includes", `${file}.ahk`)}`)
       .join("\n");
     fs.writeFileSync(script, `#Requires AutoHotkey v2
@@ -184,13 +215,12 @@ try {
 
 test("quick-create window stays centered when feedback changes its height", () => {
   const quickDialog = read("includes/hotstring_create_dialog.ahk");
-  const resizeStart = quickDialog.indexOf("static ApplyMeasuredHeight");
-  const resizeEnd = quickDialog.indexOf("static Save(request)", resizeStart);
+  const shell = read("includes/name_input_dialog.ahk");
+  const resizeSource = shell.match(/static ApplyMeasuredWebViewLayout\([\s\S]*?(?=\n\s*static ResizeClientAtomic)/u)?.[0];
 
-  assert.ok(resizeStart >= 0 && resizeEnd > resizeStart);
-  const resizeSource = quickDialog.slice(resizeStart, resizeEnd);
-  assert.match(resizeSource, /state\.revealed[\s\S]*?\? "center"[\s\S]*?: "preserve"/u);
-  assert.match(resizeSource, /NameInputDialog\.ResizeClientAtomic\(/u);
+  assert.ok(resizeSource);
+  assert.match(quickDialog, /if state\.revealed\s+NameInputDialog\.ApplyMeasuredWebViewLayout/u);
+  assert.match(resizeSource, /ResizeClientAtomic\([^\n]+state\.revealed \? "center" : "preserve"/u);
   assert.doesNotMatch(resizeSource, /\? "top"/u);
 });
 

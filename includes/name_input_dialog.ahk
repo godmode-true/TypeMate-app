@@ -18,7 +18,7 @@ class NameInputDialog {
         if !this.CanUseWebView()
             return this.FallbackPrompt(index, currentName)
 
-        state := { result: "", value: "", layoutSeq: 0 }
+        state := { result: "", value: "", layoutHeight: 0, layoutSeq: 0, revealed: false }
         dialog := ""
         escHotkey := ""
         dialogHwnd := 0
@@ -35,15 +35,22 @@ class NameInputDialog {
             dialogHwnd := dialog.Hwnd
             escHotkey := this.InstallEscHotkey(dialogHwnd, state)
 
-            if !this.ShowPrepared(dialog, 360, 118, referenceHwnd, state) {
+            if !this.ShowPrepared(dialog, 360, 124, referenceHwnd, state,
+                () => this.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result != "")
                     return ""
                 return this.FallbackPrompt(index, currentName)
             }
             focusMonitor := this.StartFocusLossMonitor(dialogHwnd, state)
 
-            while (state.result = "" && IsObject(dialog))
+            lastSeq := state.layoutSeq
+            while (state.result = "" && IsObject(dialog)) {
+                if (state.layoutSeq != lastSeq) {
+                    lastSeq := state.layoutSeq
+                    this.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
+                }
                 Sleep(25)
+            }
 
             return state.result = "save" ? state.value : ""
         } catch {
@@ -57,7 +64,7 @@ class NameInputDialog {
             try {
                 if IsObject(dialog) {
                     try this.HideDialog(dialog)
-                    if !state.HasOwnProp("revealed") && state.result = "" {
+                    if !state.revealed && state.result = "" {
                         this.DestroyDialog(dialog)
                         this.shell := ""
                     }
@@ -78,6 +85,8 @@ class NameInputDialog {
     }
 
     static OnMessage(state, message) {
+        if this.ReadMeasuredWebViewLayout(state, message)
+            return
         parts := StrSplit(message, "|", , 2)
         action := parts.Length >= 1 ? parts[1] : ""
         switch action {
@@ -86,8 +95,6 @@ class NameInputDialog {
                 state.result := "save"
             case "cancel":
                 state.result := "cancel"
-            case "ready":
-                state.layoutSeq += 1
         }
     }
 
@@ -101,28 +108,6 @@ class NameInputDialog {
         (
         <style>
             __DIALOG_TOKENS__
-            html, body {
-                width: 100%;
-                height: auto;
-                min-height: 0;
-                margin: 0;
-                padding: 0;
-                overflow: hidden;
-            }
-            body {
-                display: block;
-            }
-            main {
-                grid-template-rows: auto auto;
-                width: 100%;
-                height: auto;
-                min-height: 0;
-                overflow: visible;
-                align-content: start;
-            }
-            form {
-                overflow: visible;
-            }
         </style>
         <main>
             <form id='form'>
@@ -258,11 +243,12 @@ class NameInputDialog {
 
         requestAnimationFrame(function () {
             focusInput();
-            requestAnimationFrame(function () { chrome.webview.postMessage('ready'); });
         });
         )"
         script := StrReplace(script, "__GIVEN_NAMES__", NamesManager.GivenNamesJson())
-        return UiWebView.InlineCompletionScript() . this.InputScript() . StrReplace(script, "__SUGGESTIONS__", suggestionsJson)
+        return UiWebView.InlineCompletionScript() . this.InputScript()
+            . StrReplace(script, "__SUGGESTIONS__", suggestionsJson)
+            . UiWebView.ObserveDialogHeightScript()
     }
 
     static SuggestionsJson(values) {
@@ -437,35 +423,26 @@ class NameInputDialog {
             , "UInt", 0x1 | 0x10) ; NOSIZE | NOACTIVATE
     }
 
-    static ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd := 0, anchor := "preserve") {
-        if !IsObject(dialog) || !IsObject(state)
+    static ReadMeasuredWebViewLayout(state, message) {
+        if !RegExMatch(message, "^layout\|([1-9][0-9]{0,8})$", &match)
             return false
-        if !state.HasOwnProp("layoutBottom") || !state.HasOwnProp("layoutInner")
-            return false
-        if (state.layoutBottom < 80 || state.layoutInner < 1)
-            return false
-        if (Abs(state.layoutInner - state.layoutBottom) < 2)
-            return false
+        state.layoutHeight := Integer(match[1])
+        state.layoutSeq += 1
+        return true
+    }
 
+    static ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd := 0) {
+        if !IsObject(dialog) || state.layoutHeight <= 0
+            return false
         try hwnd := dialog.Hwnd
         catch
             return false
-        clientWidth := 0
-        clientHeight := 0
-        try WinGetClientPos(, , &clientWidth, &clientHeight, hwnd)
-        catch
-            return false
-        if (clientWidth <= 0 || clientHeight <= 0)
-            return false
-
-        measuredHeight := Round(clientHeight * state.layoutBottom / state.layoutInner)
-        if (measuredHeight < 80)
-            return false
+        height := state.layoutHeight
         try {
             MonitorGetWorkArea(this.MonitorForReference(referenceHwnd ? referenceHwnd : hwnd), , &top, , &bottom)
-            measuredHeight := Min(measuredHeight, Floor((bottom - top) * 0.90))
+            height := Min(height, Floor((bottom - top) * 0.90))
         }
-        return this.ResizeClientAtomic(dialog, clientWidth, measuredHeight, referenceHwnd, anchor)
+        return this.ResizeClientAtomic(dialog, 0, height, referenceHwnd, state.revealed ? "center" : "preserve")
     }
 
     static ResizeClientAtomic(dialog, targetClientWidth, targetClientHeight, referenceHwnd := 0, anchor := "preserve") {

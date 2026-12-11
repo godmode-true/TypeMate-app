@@ -175,6 +175,53 @@ test("prepared subtitles restore clear commas before чтобы inside and betwe
   assert.equal(disabled[1].words.at(-1).after, "");
 });
 
+test("native subtitle suggestions keep verified commas and whole decimal numbers", () => {
+  withMockVscode(() => {
+    const modulePath = require.resolve("../vscode-extension/typemate-vscode/lib/inline-completion-provider");
+    const cached = require.cache[modulePath];
+    delete require.cache[modulePath];
+    try {
+      const provider = require(modulePath);
+      const makeOffer = (cues, line, disabled = new Set()) => {
+        const content = cues.map((text, index) =>
+          (index + 1) + "\n00:00:0" + (index * 2) + ",000 --> 00:00:0" + (index * 2 + 2) + ",000\n" + text
+        ).join("\n\n");
+        const words = api.getSubtitleWordsNearTime(prepareSubtitleCommasForTyping(api.parseSrt(content), disabled), 0.2);
+        const document = {
+          ...textDocument([line]),
+          uri: { scheme: "file", toString: () => "file:///subtitle-punctuation.txt" },
+          version: 1,
+        };
+        const position = { line: 0, character: line.length };
+        const subtitleContext = {
+          words, mediaIdentity: "playlist:test|path:fixture", subtitleKey: "fixture.srt|original",
+          contextStatus: "matched", currentTime: 0.2,
+        };
+        const completion = provider.createSubtitleInlineCompletionFromContext(
+          "text", subtitleContext, document, position, line, [], config(),
+        );
+        return provider.createTypeMateInlineCompletionItem(document, position, line, completion)?.insertText;
+      };
+
+      assert.equal(makeOffer(["Я думаю, что так удобнее."], "Я "), "думаю, ");
+      assert.equal(makeOffer(["Я думаю,", "что так удобнее."], "Я ду"), "думаю, ");
+      assert.equal(makeOffer(["Мы изменили дизайн", "чтобы было удобнее."], "Мы изменили "), "дизайн, ");
+      assert.equal(makeOffer(["Мы согласились,", "но сроки остались."], "Мы "), "согласились, ");
+      assert.equal(makeOffer(["Мы согласились,", "— но сроки остались."], "Мы "), "согласились ");
+      assert.equal(makeOffer(["Тогда поднимите, пожалуйста, руки."], "Тогда "), "поднимите, ");
+      assert.equal(makeOffer(["Тогда поднимите, пожалуйста, руки."], "Тогда поднимите, "), "пожалуйста, ");
+      assert.equal(makeOffer(["Я сказал, что угодно."], "Я "), "сказал ");
+      assert.equal(makeOffer(["Я думаю, что так удобнее."], "Я ", new Set(["comma_before_что_subordinate_clause"])), "думаю ");
+      assert.equal(makeOffer(["Цена 12,5 тысячи."], "Цена "), "12,5 ");
+      assert.equal(makeOffer(["Цена 12,5 тысячи."], "Цена 12"), "12,5 ");
+      assert.equal(makeOffer(["Цена 12,5 тысячи."], "Цена 12,5 "), "тысячи. ");
+    } finally {
+      if (cached) require.cache[modulePath] = cached;
+      else delete require.cache[modulePath];
+    }
+  });
+});
+
 test("confirmed subtitle acceptance can roll a small context forward while VLC remains paused", () => {
   const blocks = Array.from({ length: 35 }, (_, cue) => ({
     start: cue * 2, end: cue * 2 + 2,
