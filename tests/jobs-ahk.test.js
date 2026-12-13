@@ -4030,13 +4030,26 @@ test("Google tracks a replacement document only for the same query and rejects s
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-google-nav-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const script = path.join(dir, "google.ahk");
-  const google = fs.readFileSync(path.join(dashboardIncludesDir, "google_window.ahk"), "utf8");
+  // Run the actual navigation and reply handlers without taking focus or writing
+  // to the desktop clipboard of a developer running the suite.
+  const google = fs.readFileSync(path.join(dashboardIncludesDir, "google_window.ahk"), "utf8")
+    .replaceAll("A_Clipboard", "TestDesktop.clip")
+    .replaceAll('WinActive("ahk_id " this.GuiHwnd())', "TestDesktop.focused")
+    .replaceAll('DllCall("GetClipboardSequenceNumber", "UInt")', "TestDesktop.sequence");
   const fixture = String.raw`#Requires AutoHotkey v2
 #NoTrayIcon
 #Warn VarUnset, Off
 #Include ${path.join(dashboardIncludesDir, "dashboard.ahk")}
 ${google.replace("#Include <WebView2>", "#Include " + path.resolve(__dirname, "../lib/WebView2.ahk"))}
 OnError((err, *) => ExitApp(99))
+class TestDesktop {
+    static clip := "Мой текст"
+    static sequence := 1
+    static focused := true
+}
+class NotificationSettings {
+    static TaskSoundsEnabled() => false
+}
 GoogleWindow.window := {Gui: {Title: ""}, Navigate: (self, url) => url}
 GoogleWindow.isVisible := true
 StartRequest(ai := true) {
@@ -4048,8 +4061,8 @@ StartRequest(ai := true) {
 Navigate(url, user := false, id := 42) {
     GoogleWindow.OnNavigationStarting(0, {NavigationId: id, Uri: url, IsUserInitiated: user})
 }
-Reply(url, text) {
-    GoogleWindow.OnWebMessage({Source: url}, {Source: url, TryGetWebMessageAsString: (self) => text})
+Reply(url, text, current := "") {
+    GoogleWindow.OnWebMessage({Source: current != "" ? current : url}, {Source: url, TryGetWebMessageAsString: (self) => text})
 }
 first := StartRequest()
 next := StrReplace(first, "%20", "+") "&source=test&"
@@ -4059,7 +4072,7 @@ if !GoogleWindow.request || GoogleWindow.request.navId != 42
 Reply(first, "empty|41|missing")
 if !GoogleWindow.request
     ExitApp(2)
-GoogleWindow.request.clipboard := -1
+TestDesktop.sequence++
 Reply(next, "answer|42|Тест")
 if GoogleWindow.request || !InStr(GoogleWindow.window.Gui.Title, "Буфер уже изменился")
     ExitApp(3)
@@ -4091,6 +4104,32 @@ url := StartRequest()
 Reply(url, "empty|41|selected")
 if GoogleWindow.request || !InStr(GoogleWindow.window.Gui.Title, "Ничего не скопировано") || !InStr(GoogleWindow.window.Gui.Title, "Ctrl+C")
     ExitApp(9)
+GoogleWindow.Submit("Алия + Сан & Ко")
+folded := StrReplace(next, "%0A", "+")
+Navigate(folded, true, 43)
+if !GoogleWindow.request || GoogleWindow.request.navId != 43
+    ExitApp(10)
+page := {Source: folded, PostWebMessageAsString: (self, msg) => self.message := msg}
+GoogleWindow.OnDocumentReady(page, {NavigationId: 43})
+if !(page.message == "watch|43|ai|Алия + Сан & Ко")
+    ExitApp(15)
+TestDesktop.focused := false
+Reply(folded, "answer|43|Тест")
+if GoogleWindow.request || !InStr(GoogleWindow.window.Gui.Title, "Окно неактивно") || TestDesktop.clip != "Мой текст"
+    ExitApp(11)
+TestDesktop.focused := true
+url := StartRequest()
+Reply(url, "answer|41|Лишний", "https://www.google.com/search?udm=50&q=other")
+if GoogleWindow.request || TestDesktop.clip != "Мой текст"
+    ExitApp(12)
+url := StartRequest()
+GoogleWindow.openedFromHint := true
+Reply(url, "answer|41|Алия Сан", folded)
+if GoogleWindow.request || !(TestDesktop.clip == "Алия Сан") || !(GoogleWindow.copiedHintReplacement == "Алия Сан") || !InStr(GoogleWindow.window.Gui.Title, "Скопировано")
+    ExitApp(13)
+Reply(folded, "answer|41|Второй ответ")
+if !(TestDesktop.clip == "Алия Сан")
+    ExitApp(14)
 ExitApp(0)
 `;
   fs.writeFileSync(script, "\uFEFF" + fixture, "utf8");

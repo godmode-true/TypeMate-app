@@ -134,7 +134,8 @@ class GoogleWindow {
         this.request := { url: url, search: search, ai: aiMode, navId: 0, clipboard: DllCall("GetClipboardSequenceNumber", "UInt")
             , timeout: ObjBindMethod(this, "OnTimeout") }
         this.window.Gui.Title := "Google   ·   Отправляю запрос…"
-        SetTimer(this.request.timeout, -18000)
+        ; Allow for page load before the response observer starts.
+        SetTimer(this.request.timeout, aiMode ? -45000 : -18000)
         try this.window.Navigate(url)
         catch {
             this.NothingCopied("Не удалось отправить запрос. Повторите поиск.", "error")
@@ -338,14 +339,19 @@ class GoogleWindow {
                 return false
             params[key] := Dashboard.UrlDecode(field[2])
         }
-        return params.Get("q", "") == pending.search && params.Get("udm", "") == (pending.ai ? "50" : "")
+        if !(params.Get("udm", "") == (pending.ai ? "50" : ""))
+            return false
+        ; A redirect may fold the line break before the instruction into a space.
+        query := params.Get("q", "")
+        return query == pending.search || (pending.ai
+            && RegExReplace(query, "[ \t\r\n]+", " ") == RegExReplace(pending.search, "[ \t\r\n]+", " "))
     }
 
     static OnNavigationStarting(sender, args) {
         pending := this.request
         if !pending
             return
-        if !pending.navId && args.Uri == pending.url {
+        if !pending.navId && this.MatchesRequest(args.Uri, pending) {
             pending.navId := args.NavigationId
             this.window.Gui.Title := pending.ai
                 ? "Google   ·   Ищу ответ ИИ…      Ctrl+Enter — обычный поиск"
@@ -364,8 +370,11 @@ class GoogleWindow {
         if !this.isVisible || !this.IsSearchPage(sender.Source)
             return
         if this.request {
-            if this.request.navId = args.NavigationId
-                sender.PostWebMessageAsString("watch|" args.NavigationId (this.request.ai ? "|ai" : "|web"))
+            if this.request.navId = args.NavigationId && this.MatchesRequest(sender.Source, this.request) {
+                ; Keep the original clue separate even when Google folds the prompt onto one line.
+                mode := this.request.ai ? "ai|" SubStr(this.lastQuery, 1, 300) : "web"
+                sender.PostWebMessageAsString("watch|" args.NavigationId "|" mode)
+            }
         } else if !InStr(sender.Source, "/search") {
             this.FocusWebView()
         }
@@ -403,7 +412,7 @@ class GoogleWindow {
     }
 
     static OnWebMessage(sender, args) {
-        if !this.isVisible || !this.IsSearchPage(args.Source) || !(sender.Source == args.Source)
+        if !this.isVisible || !this.IsSearchPage(args.Source)
             return
         try message := args.TryGetWebMessageAsString()
         catch
@@ -413,6 +422,8 @@ class GoogleWindow {
         if parts.Length != 3
             return
         if parts[1] = "search" {
+            if !(sender.Source == args.Source)
+                return
             if parts[2] = "original" && this.lastQuery != "" {
                 this.Submit(this.lastQuery, false)
                 return
@@ -429,7 +440,10 @@ class GoogleWindow {
         pending := this.request
         if !pending || !pending.navId || parts[2] != pending.navId
             return
-        if !this.MatchesRequest(args.Source, pending) {
+        ; History updates can add tracking parameters between posting and receipt.
+        ; Both URLs must still identify the same request and mode.
+        if !this.MatchesRequest(args.Source, pending) ||
+            (!(sender.Source == args.Source) && !this.MatchesRequest(sender.Source, pending)) {
             this.NothingCopied("Страница изменилась до получения ответа.")
             return
         }
@@ -502,6 +516,8 @@ class GoogleWindow {
             if (!bridge) return;
 
             const searchBox = 'textarea[name=q], input[name=q]';
+            const composer = 'textarea[placeholder],textarea[role=searchbox],textarea[role=textbox][aria-label],input[role=searchbox],' +
+                '[contenteditable][role=searchbox],[contenteditable][role=textbox]:is([aria-label],[aria-placeholder],[data-placeholder])';
             function focusSearch(force) {
                 if (location.pathname === '/search') return;
                 const box = document.querySelector(searchBox);
@@ -516,14 +532,15 @@ class GoogleWindow {
                 const field = event.target;
                 if (field === document.body && event.key.length === 1) focusSearch();
                 if (event.key !== 'Enter' || event.shiftKey) return;
-                const inAi = params.get('udm') === '50';
-                // The AI composer has a placeholder but may lack name and aria-label.
-                const followUp = inAi && field.matches?.('textarea[placeholder]:not([role=textbox]),textarea[role=searchbox]') &&
-                    !field.closest('dialog,[role=dialog]');
-                const box = field.matches?.(searchBox) || followUp ? field :
+                const inAi = new URLSearchParams(location.search).get('udm') === '50';
+                if (field.closest?.('dialog,[role=dialog],[role=alertdialog],[aria-hidden=true]')) return;
+                const box = field.matches?.(searchBox) || (inAi && field.matches?.(composer)) ? field :
                     field === document.body ? document.querySelector(searchBox) : null;
-                if (box?.disabled || box?.readOnly || box?.form?.querySelector('input[type=file]')?.files?.length) return;
-                const query = box?.value.trim();
+                const form = box?.form || box?.closest?.('form');
+                if (box?.disabled || box?.readOnly || box?.getAttribute?.('aria-disabled') === 'true' ||
+                    box?.getAttribute?.('aria-readonly') === 'true' ||
+                    form?.querySelector('input[type=file]')?.files?.length) return;
+                const query = (box?.isContentEditable ? box.innerText : box?.value)?.trim();
                 let message;
                 if (inAi && event.ctrlKey && (field === document.body || (box && !query))) {
                     message = 'search|original|web';
@@ -544,12 +561,15 @@ class GoogleWindow {
                 !el.closest('[aria-hidden=true],[role=dialog],[data-text-ad],[data-ad-slot]');
             const readable = el => visible(el) && !el.closest('[aria-busy=true],aside,[role=complementary],li,[role=listitem]');
             const headings = 'h1,h2,h3,h4,[role=heading]';
-            const answerLabel = /^(Ответ в режиме ИИ|AI Mode response|Response in AI Mode)/i;
+            const answerLabel = /^(?:Ответ (?:в режиме ИИ|режима ИИ|(?:от )?ИИ)|AI (?:Mode )?(?:response|answer)|(?:Response|Answer) in AI Mode|ЖИ (?:режиміндегі жауап|жауабы))(?:$|[\s:.,])/iu;
             const overviewLabel = /^(Обзор от ИИ|AI Overview)$/i;
-            const copyEnabled = button => /^(Скопировать текст|Copy text)$/i.test(button.getAttribute('aria-label')) &&
-                !button.disabled && button.getAttribute('aria-disabled') !== 'true';
-            const generating = button => /^(?:Остановить(?: генерацию| создание)?(?: ответа?)?|Stop(?: generating| response)?)$/iu
-                .test(button.getAttribute('aria-label')) && !button.disabled && button.getAttribute('aria-disabled') !== 'true' && visible(button);
+            const controlSelector = 'button[aria-label],[role=button][aria-label],button[title],[role=button][title]';
+            const controlLabel = el => clean(el.getAttribute('aria-label') || el.getAttribute('title') || '');
+            const copyEnabled = button => /^(?:С?копировать (?:текст|ответ|текст ответа)(?: ИИ)?|Copy (?:AI )?(?:text|answer|response)|(?:Жауапты|Мәтінді) көшіру)$/iu.test(controlLabel(button)) &&
+                !button.disabled && button.getAttribute('aria-disabled') !== 'true' && readable(button) &&
+                !button.closest('nav,header,footer,form,pre,code,#tads,#tadsb');
+            const generating = button => /^(?:Остановить(?: генерацию| создание)?(?: ответа?)?|Stop(?: generating)?(?: response| answer)?|Тоқтату)$/iu
+                .test(controlLabel(button)) && !button.disabled && button.getAttribute('aria-disabled') !== 'true' && visible(button);
 
             // WebView2 includes screen-reader announcements in innerText. A clipped
             // inline label also creates a line break on either side of the highlight.
@@ -563,33 +583,68 @@ class GoogleWindow {
                 }).trim();
             }
 
-            // Prefer the accessible answer heading. The marker itself can be visually
-            // hidden. Only the *answer* must be visible, never a link or a list item.
+            const regions = 'section,[role=region],article';
+            const markers = headings + ',section[aria-label],[role=region][aria-label],article[aria-label]';
+            const nonAnswer = 'nav,form,footer,pre,code,[role=status],[role=toolbar],[role=navigation],#tads,#tadsb,' +
+                'a,button,[role=button],aside,[role=complementary],li,[role=listitem]';
+            const mixedContent = 'aside,li,pre,code,[aria-busy=true],[data-text-ad],[data-ad-slot]';
+            function markerLabel(el) {
+                const label = el.getAttribute?.('aria-label');
+                return clean(label || el.textContent || '');
+            }
+
+            function linkOnly(el, text) {
+                const link = el.querySelector?.('a[href]');
+                return link?.innerText && clean(link.innerText) === clean(text);
+            }
+
+            // A heading can be the only child of a header. Look after it, stopping
+            // at the response boundary instead of scanning unrelated page text.
+            function firstBlock(heading, column) {
+                const boundary = heading.closest(regions);
+                let marker = heading.matches?.(regions) ? null : heading;
+                let root = marker ? heading.parentElement : heading;
+                for (let depth = 0; root && root !== document.body && depth < 3; depth++) {
+                    const region = boundary || root;
+                    const children = Array.from(root.children);
+                    const blocks = column ? children.slice(children.indexOf(marker) + 1) : region.querySelectorAll('p,[role=paragraph]');
+                    for (const el of blocks) {
+                        if (!/^(DIV|P|ARTICLE|SECTION|SPAN)$/.test(el.tagName) || !visible(el) ||
+                            el.closest(nonAnswer) || el.matches(headings)) continue;
+                        if (el.closest('[aria-busy=true]') || el.querySelector?.('[aria-busy=true]')) return null;
+                        const text = answerText(el);
+                        if (!text || linkOnly(el, text)) continue;
+                        return {answer: el, text, region, root};
+                    }
+                    if (!column || root === boundary || root.matches?.('main,[role=main]')) break;
+                    marker = root;
+                    root = root.parentElement;
+                }
+                return null;
+            }
+
             function readAnswer(direct) {
                 // The stop button may be in the composer, outside the response.
-                const controls = direct ? Array.from(document.querySelectorAll('button[aria-label],[role=button][aria-label]')) : [];
+                const controls = direct ? Array.from(document.querySelectorAll(controlSelector)) : [];
                 if (controls.some(generating)) return null;
-                for (const heading of document.querySelectorAll(headings)) {
-                    const label = heading.textContent.trim();
+                // In a conversation the earlier response can still have an enabled
+                // copy control while the current answer has only its heading.
+                const candidates = Array.from(document.querySelectorAll(markers));
+                if (direct) candidates.reverse();
+                for (const heading of candidates) {
+                    const label = markerLabel(heading);
                     const column = answerLabel.test(label);
                     if (!column && !overviewLabel.test(label)) continue;
-                    const root = heading.parentElement;
-                    const region = heading.closest('section,[role=region]') || root;
-                    const blocks = column ? root.children : region.querySelectorAll('p,[role=paragraph]');
-                    let answer, text;
-                    for (const el of blocks) {
-                        if (!/^(DIV|P|ARTICLE|SECTION)$/.test(el.tagName) || !readable(el) ||
-                            el.closest('a,button,[role=button]') || el.matches(headings)) continue;
-                        text = answerText(el);
-                        if (text) {
-                            answer = el;
-                            break;
-                        }
+                    if (heading.closest('[hidden],[aria-hidden=true],[role=dialog],[data-text-ad],[data-ad-slot],' + nonAnswer)) continue;
+                    const block = firstBlock(heading, column);
+                    if (!block) {
+                        if (direct) return null;
+                        continue;
                     }
-                    if (!answer || answer.getAttribute('aria-busy') === 'true') continue;
-                    const toolbar = direct && region === root ? root.parentElement || root : region;
-                    const buttons = Array.from(toolbar.querySelectorAll('button[aria-label]'));
-                    const ready = buttons.some(button => copyEnabled(button) && visible(button));
+                    const {answer, region, root} = block;
+                    let {text} = block;
+                    const toolbar = direct && region === root && !root.matches?.(regions) ? root.parentElement || root : region;
+                    const ready = Array.from(toolbar.querySelectorAll(controlSelector)).some(copyEnabled);
                     // The name, an optional standalone account and the explanation
                     // can be separate siblings. Never walk into the sources column.
                     const fragments = [answer];
@@ -597,7 +652,7 @@ class GoogleWindow {
                         let next = answer.nextElementSibling;
                         let paragraphs = 0;
                         for (let i = 0; i < 4 && next && readable(next); i++, next = next.nextElementSibling) {
-                            if (next.closest('a,button,[role=button]')) break;
+                            if (next.closest(nonAnswer)) break;
                             const paragraph = next.tagName === 'P' || next.matches('[role=paragraph]') ||
                                 (next.tagName === 'DIV' && !next.querySelector('a,button,aside,ul,ol,' + headings));
                             if (!paragraph) break;
@@ -613,13 +668,28 @@ class GoogleWindow {
                 // Some layouts only expose the toolbar. Stay inside its response,
                 // and require the requested delimiter at the very start.
                 if (direct) {
-                    for (const button of controls) {
-                        if (!copyEnabled(button) || !visible(button)) continue;
+                    for (const button of controls.reverse()) {
+                        if (!copyEnabled(button)) continue;
                         for (let el = button.parentElement; el && el !== document.body; el = el.parentElement) {
                             if (!readable(el) || el.matches('main,[role=main]')) break;
                             const text = answerText(el);
-                            if (text.startsWith('«')) return { text, ready: true, fragments: [el] };
+                            if (text.startsWith('«')) {
+                                if (el.querySelector?.(mixedContent) || linkOnly(el, text)) return null;
+                                return { text, ready: true, fragments: [el] };
+                            }
+                            if (el.matches(regions)) break;
                         }
+                    }
+                    // A localized live response can have neither a known heading nor a
+                    // known button label. Accept only one isolated, repeated definition.
+                    const live = Array.from(document.querySelectorAll(':is(main,[role=main]) :is([aria-live=polite],[role=log])'))
+                        .filter(el => readable(el) && !el.closest(nonAnswer));
+                    if (live.length === 1) {
+                        const el = live[0];
+                        if (el.querySelector('a,' + mixedContent)) return null;
+                        const text = answerText(el);
+                        const pair = text.match(/^«([^«»\r\n]{2,80})»\.?\s+([^\r\n]+[.!?…])(?:\r?\n|$)/u);
+                        if (pair && headword(pair[2], pair[1])) return {text, ready: false, fragments: [el]};
                     }
                 }
                 return null;
@@ -684,7 +754,7 @@ class GoogleWindow {
             // The appended Google instruction and unrelated parts of the page are
             // never spelling evidence. Distance only validates an answer, never edits it.
             const letters = text => normalize(text).replace(/\u0301/gu, '').match(/[\p{L}\d]+/gu) || [];
-            const query = normalize((params.get('q') || '').split(/\r?\n/u, 1)[0].slice(0, 300));
+            let query, queryWords, queryPhrase;
             function matchesSpelling(value, clue = query) {
                 const spellingQuestion = /пиш[еу]т|писать|написан|правильн|слитно|раздельно|дефис| или /u.test(query);
                 const target = letters(value).join('');
@@ -730,8 +800,6 @@ class GoogleWindow {
                 .replace(/(^| )ул\. /giu, '$1улица ').replace(/(^| )пр-т /giu, '$1проспект ')
                 .replace(/(^| )мкр\.? /giu, '$1микрорайон ').replace(/(^| )им\. /giu, '$1имени ');
             const wordSet = value => letters(comparable(value)).sort().join(' ');
-            const queryWords = wordSet(query);
-            const queryPhrase = letters(comparable(query)).join(' ');
             function repeatsQuery(name) {
                 return queryWords === wordSet(name) ||
                     (namePair.test(name) && wholePhrase(queryPhrase, letters(comparable(name)).join(' ')));
@@ -947,6 +1015,13 @@ class GoogleWindow {
                     Array.from(answer.querySelectorAll('button,[role=button],a[href]'))
                     .some(el => visible(el) && clean(el.innerText) === split[2]);
                 let first = inline || control ? split[1] : line;
+                // Some layouts collapse the line break between a quoted answer
+                // and its repeated definition. Require the same complete headword.
+                const joined = first.match(/^(«[^«»]+»|“[^“”]+”|„[^„“]+“|\x22[^\x22]+\x22)\.?\s+(.+)$/u);
+                if (joined && headword(joined[2], unquote(joined[1]).replace(handleSuffix, ''))) {
+                    first = joined[1];
+                    rest.unshift(joined[2]);
+                }
                 // A visible toolbar may precede the end of a streamed name or account.
                 const pendingProof = ready ? { value: '', wait: 3000 } : null;
                 if (/^«[^»]*$|[(\[]@[\w.]*$/u.test(first) ||
@@ -1198,12 +1273,15 @@ class GoogleWindow {
             let editing = false;
             document.addEventListener('input', event => { if (event.isTrusted) editing = true; }, true);
             let watching;
-            function watch(id, direct) {
+            function watch(id, direct, original) {
                 if (watching === id) return;
                 watching = id;
+                query = normalize((original ?? params.get('q') ?? '').split(/\r?\n/u, 1)[0].slice(0, 300));
+                queryWords = wordSet(query);
+                queryPhrase = letters(comparable(query)).join(' ');
                 let tick, verify, previous, lastText, stableSince, settled = false;
                 const observer = new MutationObserver(schedule);
-                const expiry = setTimeout(() => finish('empty|' + id + '|missing', readAnswer(direct)), 14500);
+                const expiry = setTimeout(() => finish('empty|' + id + '|missing', readAnswer(direct)), direct ? 35000 : 14500);
                 const overviewWait = direct ? null : setTimeout(() => {
                     settled = true;
                     schedule();
@@ -1257,8 +1335,8 @@ class GoogleWindow {
                         value = confirmedLead(answer, organicResults()) || (answer.ready || settled ? '' : null);
                     } else if (settled) {
                         // A pending or unrecognised overview is not evidence for a profile.
-                        const pending = Array.from(document.querySelectorAll(headings)).some(el =>
-                            answerLabel.test(el.textContent.trim()) || overviewLabel.test(el.textContent.trim()));
+                        const pending = Array.from(document.querySelectorAll(markers)).some(el =>
+                            answerLabel.test(markerLabel(el)) || overviewLabel.test(markerLabel(el)));
                         if (!pending) {
                             const results = organicResults();
                             value = dictionarySpelling(results);
@@ -1295,15 +1373,15 @@ class GoogleWindow {
                     }
                 }
                 observer.observe(document.body, {childList: true, subtree: true, characterData: true,
-                    attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'aria-busy', 'aria-label', 'aria-hidden', 'hidden', 'style', 'class', 'href']});
+                    attributes: true, attributeFilter: ['disabled', 'aria-disabled', 'aria-busy', 'aria-label', 'aria-hidden', 'aria-live', 'role', 'title', 'hidden', 'style', 'class', 'href']});
                 window.addEventListener('pagehide', stop, {once: true});
                 check();
             }
 
             bridge.addEventListener('message', ({data}) => {
                 if (data === 'focus') focusSearch(true);
-                const start = typeof data === 'string' && data.match(/^watch\|(\d+)\|(ai|web)$/);
-                if (location.pathname === '/search' && start) watch(start[1], start[2] === 'ai');
+                const start = typeof data === 'string' && data.match(/^watch\|(\d+)\|(ai|web)(?:\|([\s\S]*))?$/);
+                if (location.pathname === '/search' && start) watch(start[1], start[2] === 'ai', start[3]);
             });
         })();
         )"

@@ -522,7 +522,7 @@ function googlePage({ origin = "https://www.google.com", pathname = "/", frame =
     return prevented;
   }
   return { window, document, field, bridge, messages, enter, advance,
-    settle: () => advance(1500), expire: () => advance(15000) };
+    settle: () => advance(1500), expire: () => advance(ai ? 36000 : 15000) };
 }
 
 test("Google focuses search, leaves the mouse native and dispatches one request per Enter", () => {
@@ -567,10 +567,31 @@ test("Google switches to the unmodified original search and accepts a new query 
     "search|ai|маза фест узбекистан", "search|web|маза фест узбекистан"]);
 });
 
-function googleResponse(text, { direct = true, ai = direct, query, links = [], label = "Ответ в режиме ИИ" } = {}) {
-  const page = googlePage({ pathname: "/search", query, ai });
+test("Google accepts the editable AI composer and leaves dialogs, attached files and disabled fields alone", () => {
+  const page = googlePage({ pathname: "/search", ai: true });
+  const field = { isContentEditable: true, innerText: "  город лисаковск  ",
+    matches: selector => selector.includes("[contenteditable][role=textbox]") && selector.includes("[aria-label]") };
+  const form = { querySelector: () => ({ files: [{}] }) };
+  for (const other of [
+    { closest: selector => selector.includes("dialog") ? {} : null },
+    { closest: selector => selector === "form" ? form : null },
+    { getAttribute: attr => attr === "aria-disabled" ? "true" : null },
+    { getAttribute: attr => attr === "aria-readonly" ? "true" : null },
+    { readOnly: true },
+  ]) {
+    assert.equal(page.enter({ target: { ...field, ...other } }), false);
+  }
+  assert.equal(googlePage({ pathname: "/search" }).enter({ target: field }), false);
+  assert.equal(page.enter({ target: field }), true);
+  assert.equal(page.enter({ target: field, ctrlKey: true }), true);
+  assert.deepEqual(page.messages, ["search|ai|город лисаковск", "search|web|город лисаковск"]);
+});
+
+function googleResponse(text, { direct = true, ai = direct, query = "блогер медет", urlQuery = query, links = [], label = "Ответ в режиме ИИ" } = {}) {
+  const page = googlePage({ pathname: "/search", query: urlQuery, ai });
   const visible = { getClientRects: () => [{}], closest: () => null, matches: () => false };
   const answer = { ...visible, tagName: "DIV", innerText: text, ready: false, getAttribute: () => null,
+    closest(selector) { return selector.includes("[aria-busy=true]") && this.getAttribute("aria-busy") === "true" ? this : null; },
     querySelectorAll: () => [], contains: () => false };
   const button = {
     ...visible, get disabled() { return !answer.ready; },
@@ -582,7 +603,8 @@ function googleResponse(text, { direct = true, ai = direct, query, links = [], l
     querySelectorAll: selector => selector.includes("button") ? [button] : selector.startsWith("p,") ? [answer] : [],
   };
   answer.parentElement = panel;
-  const heading = { textContent: label, closest: () => panel, parentElement: panel };
+  const heading = { ...visible, textContent: label, closest: s => s.includes("section") ? panel : null, parentElement: panel };
+  panel.children.unshift(heading);
   const headings = [heading];
   page.document.querySelectorAll = selector => {
     if (selector.startsWith("h1")) return headings;
@@ -598,7 +620,7 @@ function googleResponse(text, { direct = true, ai = direct, query, links = [], l
       closest: s => s === "a[href]" ? { href } : s.startsWith("#search") || (kind === "ad" && s.includes("#tads")),
     }));
   };
-  page.bridge.dispatch("message", { data: "watch|42|" + (direct ? "ai" : "web") });
+  page.bridge.dispatch("message", { data: "watch|42|" + (direct ? "ai|" + query : "web") });
   return { ...page, answer, heading, headings, button, sources };
 }
 
@@ -1513,17 +1535,112 @@ test("Google supports a hidden placeholder, a plain paragraph and a changed head
   }
 });
 
+test("Google finds answers after a wrapped heading, status or accessible label across localized layouts", () => {
+  for (const label of ["Ответ в режиме ИИ", "Ответ от ИИ", "AI Mode answer", "ЖИ режиміндегі жауап"]) {
+    const page = googleResponse("«Лисаковск»\nЛисаковск — город в Казахстане.", { label: "" });
+    const panel = page.heading.parentElement;
+    const header = { parentElement: panel, children: [page.heading] };
+    page.heading.parentElement = header;
+    page.heading.getAttribute = name => name === "aria-label" ? label : null;
+    const status = { ...page.answer, innerText: "Поиск информации",
+      closest: selector => selector.includes("[role=status]") ? status : null };
+    panel.children = [{ ...page.answer, innerText: "«Старый ответ»" }, header, status, page.answer];
+    page.button.getAttribute = name => name === "title" ? "Копировать ответ" : null;
+    page.answer.ready = true;
+    page.advance(180);
+    assert.deepEqual(page.messages, ["answer|42|Лисаковск"], label);
+  }
+});
+
+test("Google only splits a collapsed quote and definition when both name the same subject", () => {
+  for (const [text, expected] of [
+    ["«Лисаковск» Лисаковск — город в Казахстане.", "answer|42|Лисаковск"],
+    ["“Алматы”. Алматы — город в Казахстане.", "answer|42|Алматы"],
+    ["«Лисаковск» Лисаковский — другой вариант.", "empty|42|unclear"],
+    ["«Лисаковск» Рудный — город в Казахстане.", "empty|42|unclear"],
+    ["«Лисаковск» Лисаковск — это не Лисаковск, а другой город.", "empty|42|unclear"],
+  ]) {
+    const page = googleResponse(text);
+    page.answer.ready = true;
+    page.advance(3200);
+    assert.deepEqual(page.messages, [expected], text);
+  }
+});
+
+test("Google stays with the newest answer until it is ready, including after a slow load", () => {
+  const page = googleResponse("");
+  const old = googleResponse("«Другой город»\nДругой город — предыдущий результат.");
+  old.answer.ready = true;
+  page.headings.unshift(old.heading);
+  page.advance(18000);
+  assert.deepEqual(page.messages, []);
+  page.answer.innerText = "«Лисаковск»\nЛисаковск — город в Казахстане.";
+  page.answer.ready = true;
+  page.advance(180);
+  assert.deepEqual(page.messages, ["answer|42|Лисаковск"]);
+  page.expire();
+  assert.equal(page.messages.length, 1);
+});
+
+test("Google can use an unlabelled live answer only for one isolated repeated definition", () => {
+  const text = "«Лисаковск»\nЛисаковск — город в Казахстане.";
+  for (const variant of ["complete", "unrelated", "ambiguous", "link", "several", "status", "ordinary"]) {
+    const page = googleResponse(text, { label: "Другой язык", direct: variant !== "ordinary" });
+    const lookup = page.document.querySelectorAll;
+    page.document.querySelectorAll = selector => selector.includes("[aria-live=polite]")
+      ? (variant === "several" ? [page.answer, { ...page.answer }] : [page.answer]) : lookup(selector);
+    page.answer.querySelector = selector => variant === "link" && selector.includes("a,") ? {} : null;
+    if (variant === "unrelated") page.answer.innerText = "«Лисаковск»\nРудный — город в Казахстане.";
+    if (variant === "ambiguous") page.answer.innerText += "\nИли «Рудный»? Нужно уточнение.";
+    if (variant === "status") page.answer.closest = selector => selector.includes("[role=status]") ? {} : null;
+    page.advance(1500);
+    assert.deepEqual(page.messages, [], variant);
+    page.expire();
+    if (variant === "complete") assert.deepEqual(page.messages, ["answer|42|Лисаковск"]);
+    else assert.ok(page.messages.length === 1 && page.messages[0].startsWith("empty|42|"), variant);
+  }
+});
+
+test("Google ignores the folded instruction when checking a spelling against the original query", () => {
+  const query = "периферический";
+  const page = googleResponse("«периферический»", { query, urlQuery: query + " Приведи слово в кавычках." });
+  page.settle();
+  assert.deepEqual(page.messages, ["answer|42|периферический"]);
+});
+
+test("Google recognizes the response copy action without accepting a code sample or a generic page button", () => {
+  for (const [title, code, expected] of [
+    ["Скопировать ответ", false, true], ["Copy response", false, true], ["Жауапты көшіру", false, true],
+    ["Copy", false, false], ["Скопировать ответ", true, false],
+  ]) {
+    const page = googleResponse("«Лисаковск»\nЛисаковск — город в Казахстане.", { label: "Новая разметка" });
+    page.answer.ready = true;
+    page.button.getAttribute = name => name === "title" ? title : null;
+    page.button.parentElement = page.answer;
+    page.button.closest = selector => code && selector.includes("pre") ? {} : null;
+    page.expire();
+    assert.deepEqual(page.messages, [expected ? "answer|42|Лисаковск" : "empty|42|missing"], title);
+  }
+});
+
 test("Google never reads an ad, hidden text or a busy region through the copy toolbar", () => {
-  for (const kind of ["ad", "busy", "hidden"]) {
+  for (const kind of ["ad", "busy", "hidden", "nested busy", "linked source", "linked toolbar"]) {
     const page = googleResponse("«Неверное имя»\nПока загружается.");
     page.answer.ready = true;
     page.button.parentElement = page.answer;
     const selector = kind === "ad" ? "[data-text-ad]" : "[aria-busy=true]";
-    page.answer.closest = s => kind !== "hidden" && s.includes(selector) ? page.answer : null;
+    page.answer.closest = s => ["ad", "busy"].includes(kind) && s.includes(selector) ? page.answer : null;
+    if (kind === "linked toolbar") page.heading.textContent = "Новая разметка";
+    page.answer.querySelector = s => {
+      if (kind === "nested busy" && s.includes("[aria-busy=true]")) return {};
+      if (kind.startsWith("linked") && s.includes("a[href]")) return { innerText: page.answer.innerText };
+      return null;
+    };
     page.answer.checkVisibility = () => kind !== "hidden";
     page.advance(1600);
     assert.deepEqual(page.messages, [], kind);
     page.answer.closest = () => null;
+    page.answer.querySelector = () => null;
     page.answer.checkVisibility = () => true;
     page.answer.innerText = "«Верное имя»\nПояснение.";
     page.settle();
