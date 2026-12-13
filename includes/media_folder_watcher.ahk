@@ -616,12 +616,12 @@ class MediaFolderWatcher {
         if !InStr(attributes, "D")
             throw Error("Watch folder is not a directory.")
 
-        longPath := path
-        try longPath := DllCall("GetLongPathName", "Str", path, "Ptr", 0, "UInt", 0, "UInt")
-        if (longPath > 0) {
-            buffer := Buffer(longPath * 2 + 2, 0)
-            if DllCall("GetLongPathName", "Str", path, "Ptr", buffer, "UInt", longPath, "UInt")
-                path := StrGet(buffer, "UTF-16")
+        capacity := DllCall("GetLongPathNameW", "Str", path, "Ptr", 0, "UInt", 0, "UInt")
+        if capacity {
+            pathBuffer := Buffer(capacity * 2)
+            written := DllCall("GetLongPathNameW", "Str", path, "Ptr", pathBuffer, "UInt", capacity, "UInt")
+            if (written > 0 && written < capacity)
+                path := StrGet(pathBuffer, written, "UTF-16")
         }
 
         return RTrim(path, "\")

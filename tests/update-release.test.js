@@ -134,10 +134,12 @@ test("startup offers only signed newer releases and can keep a verified offer wh
   assert.match(readStatus(install), /^State=current\r?$/m);
 
   const release = signedOffer("1.10.0", packageBytes);
+  release.payload = release.payload.match(/.{1,76}/g).join("\r\n");
   writeJson(feed, release);
   runWorker(install, "Check", { download: feed, url: latestUrl });
   assert.match(readStatus(install), /^Version=1\.10\.0\r?$/m);
   assert.match(readStatus(install), /^State=available\r?$/m);
+  assert.ok(readStatus(install).includes(`PackageSize=${packageBytes.length}\r\n`));
 
   writeJson(feed, { ...signedOffer("1.11.0", packageBytes), signature: release.signature });
   runWorker(install, "Check", { download: feed, url: latestUrl, expectedExitCode: 1 });
@@ -148,6 +150,78 @@ test("startup offers only signed newer releases and can keep a verified offer wh
   runWorker(install, "Check");
   assert.match(readStatus(install), /^Version=1\.10\.0\r?$/m);
   assert.match(readStatus(install), /^State=available\r?$/m);
+  assert.ok(readStatus(install).includes(`PackageSize=${packageBytes.length}\r\n`));
+});
+
+const ahk = path.join(process.env.ProgramFiles || "C:/Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+
+test("a dashboard click follows Prepare through Apply even when progress rendering fails", {
+  skip: process.platform !== "win32" || !fs.existsSync(ahk),
+}, (t) => {
+  const install = createInstall(t);
+  const harness = path.join(install.root, "click.ahk");
+  const includes = path.resolve(__dirname, "../includes");
+  const offer = createSigner(install)("1.10.0", Buffer.alloc(1024));
+  writeJson(path.join(install.updates, "offer.json"), offer);
+  fs.writeFileSync(harness, "\uFEFF" + String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.join(includes, "app_update.ahk")}
+#Include ${path.join(includes, "dashboard_bridge.ahk")}
+class Dashboard {
+    static window := { PostWebMessageAsJson: (_, json) => FileAppend(json Chr(10), "*", "UTF-8-RAW") }
+    static JsonEscape(text) => text
+}
+class NotificationCenter {
+    static ShowProgress(*) {
+        if A_Args[1] = "broken"
+            throw Error("Toast unavailable")
+    }
+    static FinishProgress() => true
+}
+class JobManager {
+    static PublishState() => true
+}
+class AppErrorHandler {
+    static Report(source, err) => FileAppend(source " " err.Message Chr(10), "**", "UTF-8-RAW")
+}
+class AppLaunch {
+    static RequestShutdown() => ExitApp(0)
+}
+Launch(cls, mode, parentPid, &pid) {
+    if mode = "Prepare" {
+        if cls.downloadSize != (A_Args[1] = "normal" ? 1024 : 0)
+            ExitApp(4)
+        pid := 2147483647
+        IniWrite("ready", cls.StatePath("status.ini"), "Update", "State")
+    } else if mode = "Apply" && parentPid = ProcessExist() {
+        pid := parentPid
+        IniWrite("applying", cls.StatePath("status.ini"), "Update", "State")
+    } else
+        ExitApp(2)
+}
+AppUpdate.DefineProp("LaunchWorker", {Call: Launch})
+AppUpdate.DefineProp("IsManaged", {Call: (*) => true})
+AppUpdate.DefineProp("HasActiveWork", {Call: (*) => false})
+AppUpdate.offeredVersion := "1.10.0"
+SetTimer(() => ExitApp(3), -5000)
+DashboardBridge.OnWebMessage("", {TryGetWebMessageAsString: (*) => "dashboard|typeMateUpdate"})
+Persistent()
+`);
+  for (const mode of ["normal", "broken"]) {
+    const size = mode === "normal" ? "PackageSize=1024\r\n" : "";
+    fs.writeFileSync(path.join(install.updates, "status.ini"),
+      "\uFEFF[Update]\r\nState=available\r\nVersion=1.10.0\r\n" + size, "utf16le");
+    const run = spawnSync(ahk, ["/ErrorStdOut=UTF-8", harness, mode], {
+      encoding: "utf8", windowsHide: true, timeout: 10000,
+    });
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const states = run.stdout.trim().split(/\r?\n/).map((line) => JSON.parse(line));
+    assert.deepEqual(states.map(({ operation, busy }) => [operation, busy]), [["Prepare", true], ["Apply", true]]);
+    if (mode === "broken") assert.match(run.stderr, /Toast unavailable/);
+    else assert.equal(run.stderr, "");
+  }
 });
 
 test("Prepare rejects a package that differs from the signed bytes", windows, (t) => {

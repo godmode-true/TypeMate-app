@@ -124,6 +124,26 @@ test("explorer context menu starts transcription via --transcribe", () => {
 
 const ahkExe = path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
 
+test("normalizing a valid media folder keeps the selection instead of falling back to Desktop", {
+  skip: process.platform !== "win32" || !fs.existsSync(ahkExe),
+}, (t) => {
+  const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "typemate media "));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const script = path.join(folder, "folder.ahk");
+  fs.writeFileSync(script, "\uFEFF" + String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.join(repoRoot, "includes/media_folder_watcher.ahk")}
+FileAppend(MediaFolderWatcher.NormalizeWatchFolder(A_ScriptDir), "*", "UTF-8-RAW")
+ExitApp()
+`);
+  const result = spawnSync(ahkExe, ["/ErrorStdOut=UTF-8", script], {
+    encoding: "utf8", timeout: 10000, windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.error?.message || result.stderr);
+  assert.equal(result.stdout.toLowerCase(), folder.toLowerCase());
+});
+
 test("focus group and interview create the matching companion introduction and preserve existing text", {
   skip: process.platform !== "win32" || !fs.existsSync(ahkExe),
 }, () => {

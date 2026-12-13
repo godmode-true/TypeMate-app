@@ -218,10 +218,10 @@ class AppUpdate {
                 title := "Обновление в очереди"
                 text := "Версия " this.acceptedVersion " установится после завершения текущих задач."
                 this.progress := { visible: true, title: title, text: text, mode: "running", percent: -1 }
-                NotificationCenter.ShowProgress(title, text, 0)
                 this.StartPolling()
-                try JobManager.PublishState()
                 this.PostState()
+                try NotificationCenter.ShowProgress(title, text, 0)
+                try JobManager.PublishState()
             }
             return
         }
@@ -232,10 +232,11 @@ class AppUpdate {
         }
         state := this.ReadStatus()
         ready := state.name = "ready" && state.version = this.acceptedVersion
+        this.downloadSize := state.name = "available" && state.version = this.acceptedVersion ? state.size : 0
         if !this.BeginWorker(ready ? "Apply" : "Prepare", ready ? ProcessExist() : 0) {
             this.acceptedVersion := ""
             this.progress := ""
-            NotificationCenter.FinishProgress()
+            try NotificationCenter.FinishProgress()
             try JobManager.PublishState()
             this.PostState()
         }
@@ -259,21 +260,9 @@ class AppUpdate {
 
     static BeginWorker(mode, parentPid := 0) {
         pid := 0
-        try {
-            this.LaunchWorker(mode, parentPid, &pid)
-            this.workerPid := pid
-            this.operation := mode
-            this.applyBlockedByWork := false
-            if mode != "Check" {
-                this.workerStartedAt := A_Now
-                this.downloadSize := mode = "Prepare" ? this.OfferedPackageSize() : 0
-                this.ShowProgress(mode)
-                try JobManager.PublishState()
-            }
-            this.StartPolling()
-            this.PostState()
-            return true
-        } catch as err {
+        this.workerStartedAt := A_Now
+        try this.LaunchWorker(mode, parentPid, &pid)
+        catch as err {
             AppErrorHandler.Report("AppUpdate." mode, err)
             if mode != "Check" || this.manualCheck {
                 shown := false
@@ -283,6 +272,16 @@ class AppUpdate {
             }
             return false
         }
+
+        ; Once launched, always follow the worker to completion, even if the UI fails.
+        this.workerPid := pid
+        this.operation := mode
+        this.applyBlockedByWork := false
+        this.StartPolling()
+        this.PostState()
+        if mode != "Check"
+            this.PublishProgress(mode)
+        return true
     }
 
     static StartPolling() {
@@ -317,8 +316,8 @@ class AppUpdate {
         }
         state := this.ReadStatus()
         if ProcessExist(this.workerPid) {
-            if (this.operation = "Prepare" && this.ShowProgress("Prepare"))
-                try JobManager.PublishState()
+            if this.operation = "Prepare" && IsObject(this.progress)
+                this.PublishProgress("Prepare")
             if (this.operation = "Apply" && state.name = "applying") {
                 this.applyBlockedByWork := this.HasActiveWork()
                 if !this.applyBlockedByWork
@@ -335,7 +334,7 @@ class AppUpdate {
         if mode != "Check" {
             this.progress := ""
             try JobManager.PublishState()
-            NotificationCenter.FinishProgress()
+            try NotificationCenter.FinishProgress()
         }
         if (mode = "Check" && (state.name = "available" || state.name = "ready")) {
             if this.acceptedVersion != state.version
@@ -367,19 +366,15 @@ class AppUpdate {
         }
     }
 
-    static OfferedPackageSize() {
-        try offer := FileRead(this.StatePath("offer.json"), "UTF-8")
-        catch
-            return 0
-        if !RegExMatch(offer, '"payload"\s*:\s*"([A-Za-z0-9+/=]{1,4096})"', &match)
-            return 0
-        buffer := Buffer(4096)
-        bytes := buffer.Size
-        if !DllCall("Crypt32\CryptStringToBinaryW", "Str", match[1], "UInt", 0, "UInt", 1,
-            "Ptr", buffer, "UInt*", &bytes, "Ptr", 0, "Ptr", 0, "Int")
-            return 0
-        payload := StrGet(buffer, bytes, "UTF-8")
-        return RegExMatch(payload, '"size"\s*:\s*(\d{1,9})', &size) ? Integer(size[1]) : 0
+    static PublishProgress(mode) {
+        try {
+            if this.ShowProgress(mode)
+                try JobManager.PublishState()
+        } catch as err {
+            ; Skip further redraws for this worker without stopping the timer.
+            this.progress := ""
+            AppErrorHandler.Report("AppUpdate.Progress", err)
+        }
     }
 
     static ShowProgress(mode) {
@@ -426,7 +421,9 @@ class AppUpdate {
 
     static ReadStatus() {
         file := this.StatePath("status.ini")
+        size := IniRead(file, "Update", "PackageSize", "")
         return { name: IniRead(file, "Update", "State", ""), version: IniRead(file, "Update", "Version", ""),
+            size: RegExMatch(size, "^[1-9][0-9]{0,8}$") ? Integer(size) : 0,
             message: IniRead(file, "Update", "Message", "") }
     }
 

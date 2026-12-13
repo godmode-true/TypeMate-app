@@ -259,10 +259,19 @@ try {
         try {
             $configuration = [ordered]@{ repository = "godmode-true/TypeMate-app"; publicKey = $rsa.ToXmlString($false) }
             $signed = $rsa.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-            $envelope = [ordered]@{ payload = [Convert]::ToBase64String($bytes); signature = [Convert]::ToBase64String($signed) }
+            # Through 0.4.26 a single-line payload crashes the optional AHK size reader.
+            # Wrapped Base64 skips that reader. All workers decode and verify the same signed bytes.
+            $envelope = [ordered]@{
+                payload = [Convert]::ToBase64String($bytes, [Base64FormattingOptions]::InsertLineBreaks)
+                signature = [Convert]::ToBase64String($signed)
+            }
         } finally { $rsa.Dispose() }
+        $manifestJson = ConvertTo-Json -InputObject $envelope -Compress
+        if ($manifestJson -cmatch '"payload"\s*:\s*"[A-Za-z0-9+/=]{1,4096}"') {
+            throw "The update manifest would stall the update button on legacy TypeMate installations."
+        }
         [IO.File]::WriteAllText($payload["update-config.json"], (ConvertTo-Json -InputObject $configuration -Compress), $utf8)
-        [IO.File]::WriteAllText((Join-Path $assets "typemate-update.json"), (ConvertTo-Json -InputObject $envelope -Compress), $utf8)
+        [IO.File]::WriteAllText((Join-Path $assets "typemate-update.json"), $manifestJson, $utf8)
     }
     Write-ReleaseZip $payload $pendingZip
     $hash = (Get-FileHash -LiteralPath $pendingZip -Algorithm SHA256).Hash.ToLowerInvariant()

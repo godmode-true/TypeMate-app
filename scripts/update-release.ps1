@@ -56,8 +56,10 @@ function Copy-DurableFile([string] $Source, [string] $Destination) {
     } finally { $inputStream.Dispose() }
 }
 
-function Write-UpdateStatus([string] $State, [string] $Version = "", [string] $Message = "", $Failure = $null) {
+function Write-UpdateStatus([string] $State, [string] $Version = "", [string] $Message = "", $Failure = $null,
+        [long] $PackageSize = 0) {
     $text = "[Update]`r`nState=$State`r`nVersion=$Version`r`nMessage=$Message`r`nWorkerPid=$PID`r`n"
+    if ($PackageSize -gt 0) { $text += "PackageSize=$PackageSize`r`n" }
     if ($State -eq "error") {
         try {
             $facts = @("stage=update-$($updateTrace.Stage)", "powershell=$($PSVersionTable.PSVersion)")
@@ -230,7 +232,7 @@ function Invoke-Check {
                 $download $maximumManifestSize 20000
         } catch {
             if ($null -ne $cached -and $cached.Version -gt $installed) {
-                Write-UpdateStatus "available" $cached.Version "Показано ранее найденное обновление."
+                Write-UpdateStatus "available" $cached.Version "Показано ранее найденное обновление." -PackageSize $cached.Size
                 return
             }
             throw "Не удалось проверить обновления на GitHub."
@@ -244,7 +246,7 @@ function Invoke-Check {
         } else {
             Write-DurableBytes $offerPath ([IO.File]::ReadAllBytes($download))
         }
-        if ($offer.Version -gt $installed) { Write-UpdateStatus "available" $offer.Version }
+        if ($offer.Version -gt $installed) { Write-UpdateStatus "available" $offer.Version -PackageSize $offer.Size }
         else { Write-UpdateStatus "current" $installed }
     } finally { [IO.File]::Delete($download) }
 }

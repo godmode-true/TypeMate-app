@@ -181,7 +181,7 @@ test("one update approval waits for component installers and resumes if work del
     "}",
     "class UpdateFixture extends AppUpdate {",
     '    static offeredVersion := "0.4.99"',
-    '    static status := { name: "available", version: "0.4.99", message: "" }',
+    '    static status := { name: "available", version: "0.4.99", message: "", size: 0 }',
     "    static launches := []",
     "    static ReadStatus() => this.status",
     "    static PostState() => true",
