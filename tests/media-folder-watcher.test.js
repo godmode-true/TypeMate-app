@@ -141,7 +141,10 @@ ExitApp()
     encoding: "utf8", timeout: 10000, windowsHide: true,
   });
   assert.equal(result.status, 0, result.error?.message || result.stderr);
-  assert.equal(result.stdout.toLowerCase(), folder.toLowerCase());
+  // Windows may give the runner a short (8.3) TEMP path. Compare directory identity.
+  const expected = fs.statSync(folder, { bigint: true });
+  const actual = fs.statSync(result.stdout, { bigint: true });
+  assert.deepEqual([actual.dev, actual.ino], [expected.dev, expected.ino]);
 });
 
 test("focus group and interview create the matching companion introduction and preserve existing text", {
