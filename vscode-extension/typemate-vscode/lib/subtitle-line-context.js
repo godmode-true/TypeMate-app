@@ -67,7 +67,8 @@ function getPreviousWordWhenAfterWhitespace(linePrefix) {
 
   const beforeWhitespace = linePrefix
     .trimEnd()
-    .replace(/[,.!?;:…)\]}»“]+$/u, "")
+    .replace(/\s+[-‐‑‒–—]$/u, "")
+    .replace(/[%‰,.!?;:…)\]}»“]+$/u, "")
     .trimEnd();
   const match = beforeWhitespace.match(SUBTITLE_WORD_AT_CARET);
   return match ? match[0] : "";

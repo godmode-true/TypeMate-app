@@ -150,6 +150,7 @@ function buildTextCorrectionSuggestions(problem, document) {
         replacement,
         range,
         isPreferred: item.isPreferred === true || index === 0,
+        ...(item.requiresSelection ? { requiresSelection: true } : {}),
       });
     });
   } else {
@@ -168,7 +169,8 @@ function buildTextCorrectionSuggestions(problem, document) {
     });
   }
 
-  if (document && !suggestions.some((item) => item.replacement === "")) {
+  // Local spelling rules store replacements on rankedFixes, not on the problem itself.
+  if (document && problem.source !== RUSSIAN_SPELLING_SOURCE && !suggestions.some((item) => item.replacement === "")) {
     const plan = createDeleteFragmentFixPlan(document, problem);
     const fragment = String((problem && problem.fragment) || "").trim();
     // Delete is useful for repeats / stray letters; don't clutter every Sage fix menu.
@@ -300,10 +302,15 @@ async function applyProblemSuggestion(editor, problem, suggestionId) {
 }
 
 function problemWithinParagraph(problem, paragraph) {
-  if (!problem || !paragraph) {
+  if (!problem?.start || !problem.end || !paragraph) {
     return false;
   }
   return problem.start.line >= paragraph.startLine && problem.end.line <= paragraph.endLine;
+}
+
+// A transcript turn ends at Enter. Visual wraps keep the same VS Code line.
+function isOnQuickFixLine(range, caret) {
+  return Number.isInteger(caret?.line) && range?.start?.line === caret.line && range.end?.line === caret.line;
 }
 
 function isQuickFixCandidateLeftOfCaret(problem, caret) {
@@ -314,10 +321,6 @@ function isQuickFixCandidateLeftOfCaret(problem, caret) {
     return true;
   }
   return comparePositions(problem.end, caret) <= 0;
-}
-
-function isSpellCheckCandidateAtCaret(problem, caret) {
-  return isQuickFixCandidateLeftOfCaret(problem, caret);
 }
 
 function isQuickFixKind(problem) {
@@ -364,9 +367,10 @@ function findNearestFixableProblemForCaret(document, problems, caret) {
   if (!caret) {
     return null;
   }
-  let problem = findProblemAtPosition(problems, caret);
+  const local = (problems || []).filter((problem) => isOnQuickFixLine(problem, caret));
+  let problem = findProblemAtPosition(local, caret);
   if (!problem && caret.character > 0) {
-    problem = findProblemAtPosition(problems, {
+    problem = findProblemAtPosition(local, {
       line: caret.line,
       character: caret.character - 1,
     });
@@ -374,31 +378,7 @@ function findNearestFixableProblemForCaret(document, problems, caret) {
   if (problem && document && canFixProblemWithSuggestions(document, problem)) {
     return problem;
   }
-  return findNearestProblemLeftOfCaret(problems, caret, null, {
-    document,
-    fixableOnly: true,
-  });
-}
-
-// Resolve the problem a "quick fix" invocation should act on: the nearest
-// fixable error the caret sits on or to its left. When the caret is before every
-// error (nothing to the left) we wrap to the last fixable error in the document
-// so the command is never a no-op while errors exist.
-function findQuickFixTarget(document, problems, caret) {
-  const nearest = findNearestFixableProblemForCaret(document, problems, caret);
-  if (nearest) {
-    return nearest;
-  }
-  let lastFixable = null;
-  for (const problem of problems || []) {
-    if (document && !canFixProblemWithSuggestions(document, problem)) {
-      continue;
-    }
-    if (!lastFixable || comparePositions(problem.start, lastFixable.start) > 0) {
-      lastFixable = problem;
-    }
-  }
-  return lastFixable;
+  return findNearestFixableProblemLeftOfCaret(document, local, caret);
 }
 
 function findNearestSpellCheckProblemLeftOfCaret(problems, caret, paragraph) {
@@ -462,7 +442,8 @@ module.exports = {
   findNearestProblemLeftOfCaret,
   findNearestFixableProblemLeftOfCaret,
   findNearestFixableProblemForCaret,
-  findQuickFixTarget,
+  isOnQuickFixLine,
+  findQuickFixTarget: findNearestFixableProblemForCaret,
   findNearestSpellCheckProblemLeftOfCaret,
   restoreEditorSelectionAfterFix,
 };

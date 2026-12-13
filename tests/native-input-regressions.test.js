@@ -148,6 +148,19 @@ test("one update approval waits for component installers and resumes if work del
     "    static HasUnsavedNames() => false",
     "    static nativeDialogActive := false",
     "}",
+    "class HotstringCreateDialog {",
+    "    static open := false",
+    "    static IsOpen() => this.open",
+    "}",
+    "class FindReplaceDialog extends HotstringCreateDialog {",
+    "    static open := false",
+    "}",
+    "class NameInputDialog {",
+    '    static activePromptState := ""',
+    "}",
+    "class TranscriptionSetupDialog {",
+    "    static promptActive := false",
+    "}",
     "class DashboardBridge {",
     "    static userConfigBusy := false",
     "}",
@@ -218,6 +231,20 @@ test("one update approval waits for component installers and resumes if work del
     "    UpdateFixture.Poll()",
     '    Expect(UpdateFixture.launches.Length = 1 && UpdateFixture.operation = "Wait", "A job begun during download was interrupted")',
     "    SageSetup.setupPid := 0",
+    "    for dialog in [HotstringCreateDialog, FindReplaceDialog] {",
+    "        dialog.open := true",
+    "        UpdateFixture.Poll()",
+    '        Expect(UpdateFixture.launches.Length = 1, "Draft interrupted in " dialog.Prototype.__Class)',
+    "        dialog.open := false",
+    "    }",
+    "    NameInputDialog.activePromptState := {}",
+    "    UpdateFixture.Poll()",
+    '    Expect(UpdateFixture.launches.Length = 1, "Name draft interrupted")',
+    '    NameInputDialog.activePromptState := ""',
+    "    TranscriptionSetupDialog.promptActive := true",
+    "    UpdateFixture.Poll()",
+    '    Expect(UpdateFixture.launches.Length = 1, "Transcription setup interrupted")',
+    "    TranscriptionSetupDialog.promptActive := false",
     "    UpdateFixture.Poll()",
     '    Expect(UpdateFixture.launches[2] = "Apply", "A staged update did not resume with the original consent")',
     "    UpdateFixture.workerPid := pid",
@@ -247,6 +274,154 @@ test("one update approval waits for component installers and resumes if work del
   ].join("\r\n"), "utf8");
   const result = spawnSync(autoHotkey, ["/ErrorStdOut", script], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 10000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("playback cleanup preserves the transcript and never publishes partial audio or replaces an existing file", {
+  skip: process.platform !== "win32" || !fs.existsSync(autoHotkey),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-playback-copy-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "playback.ahk");
+  fs.writeFileSync(script, String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.join(root, "includes", "app_util.ahk")}
+#Include ${path.join(root, "includes", "media_actions.ahk")}
+class JobManager {
+    static JobById(id) => {mediaPath: A_ScriptDir "\source.mp4"}
+    static EnhancedPlaybackVideoPath(*) => A_ScriptDir "\clean.mp4"
+    static SubtitlePathForJob(*) => A_ScriptDir "\source.srt"
+    static SyncSubtitleSidecarForMedia(job, path, subs) => FileCopy(subs, path ".srt")
+}
+class HiddenProcess {
+    static RunWithOutput(command, dir, stdout, log, &pid) {
+        this.command := command
+        pid := 2147483647
+    }
+}
+class DesktopMedia extends MediaActions {
+    static WorkDir() => A_ScriptDir
+    static FindFfmpeg() => A_AhkPath
+    static ProbeDuration(*) => 30
+    static StartMonitor() => true
+    static UniqueOutputPath(*) => A_ScriptDir "\desktop.mp4"
+}
+source := JobManager.JobById("job").mediaPath
+FileAppend("source", source)
+for status in ["continue", "end"] {
+    if !DesktopMedia.StartCore("compressVlc", source, false).ok
+        ExitApp(6)
+    staged := DesktopMedia.activeStagedPath
+    final := DesktopMedia.activeOutputPath
+    if !staged || staged = final || !InStr(HiddenProcess.command, staged) || FileExist(final)
+        ExitApp(7)
+    FileAppend("progress=" status, DesktopMedia.activeProgressPath, "UTF-8-RAW")
+    FileAppend(Format("{:2050}", A_Index), staged, "UTF-8-RAW")
+    DesktopMedia.CheckActive()
+    if FileExist(staged) || (!!FileExist(final) != (status = "end"))
+        ExitApp(8)
+    Sleep(20)
+}
+if FileRead(source) != "source" || FileRead(final) != Format("{:2050}", 2)
+    ExitApp(9)
+MediaActions.activeDurationSeconds := 60
+MediaActions.activeStartedAt := DateAdd(A_Now,-30,"Seconds")
+if MediaActions.TimeFallbackProgressPercent() <= 1
+    ExitApp(2)
+path := JobManager.EnhancedPlaybackVideoPath()
+FileAppend("unchanged",JobManager.SubtitlePathForJob())
+for status in ["failed", "complete", "complete"] {
+    MediaActions.activePid := 2147483647
+    MediaActions.activeJobId := "job"
+    MediaActions.activeAction := "cleanVideo"
+    MediaActions.activeInputPath := JobManager.JobById("job").mediaPath
+    MediaActions.activeOutputPath := path
+    MediaActions.activeProgressPath := A_ScriptDir "\p" A_Index
+    MediaActions.activeStagedPath := A_ScriptDir "\stage" A_Index
+    FileAppend("status=" status, MediaActions.activeProgressPath)
+    FileAppend(Format("{:2050}", A_Index), MediaActions.activeStagedPath, "UTF-8-RAW")
+    MediaActions.CheckActive()
+    if MediaActions.activeJobId != "" || (MediaActions.lastOk != (A_Index = 2))
+        ExitApp(3)
+    if A_Index = 1 && FileExist(path)
+        ExitApp(4)
+}
+if FileRead(path) != Format("{:2050}", 2) || FileRead(path ".srt") !== "unchanged" || FileRead(JobManager.SubtitlePathForJob()) !== "unchanged"
+    ExitApp(5)
+ExitApp(0)
+`, "utf8");
+  const result = spawnSync(autoHotkey, ["/ErrorStdOut", script], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test("the Explorer shortcut submits one selected media file only while its window stays active", {
+  skip: process.platform !== "win32" || !fs.existsSync(autoHotkey),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-selection-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "selection.ahk");
+  const media = path.join(dir, "Проверка & [1].MP4");
+  fs.writeFileSync(media, "keep");
+  fs.mkdirSync(path.join(dir, "folder.mp4"));
+  fs.writeFileSync(script, String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.join(root, "includes", "app_util.ahk")}
+#Include ${path.join(root, "includes", "hotkeys_handlers.ahk")}
+class AppBootstrap {
+    static queued := []
+    static ScheduleTranscribeLaunch(path) => this.queued.Push(path)
+}
+class NotificationCenter {
+    static Show(*) => true
+}
+class TranscriptionSetupDialog {
+    static promptActive := false
+}
+class Choice extends ExplorerTranscription {
+    static hwnd := 1
+    static leave := false
+    static ActiveWindow() => this.hwnd
+    static SelectedItems(*) {
+        if this.leave
+            this.hwnd := 0
+        return Selection
+    }
+}
+class Selection {
+    static Count := 1
+    static path := A_Args[1]
+    static Item(index) {
+        if index != 0
+            throw Error("Unexpected selection index")
+        return { IsFileSystem: true, IsFolder: false, Path: this.path }
+    }
+}
+for count in [0,2] {
+    Selection.Count := count
+    Choice.Start()
+}
+Selection.Count := 1
+for selectedPath in [A_ScriptFullPath, A_ScriptDir "\folder.mp4", A_ScriptDir "\missing.wav"] {
+    Selection.path := selectedPath
+    Choice.Start()
+}
+Selection.path := A_Args[1]
+TranscriptionSetupDialog.promptActive := true
+Choice.Start()
+TranscriptionSetupDialog.promptActive := false
+Choice.leave := true
+Choice.Start()
+if AppBootstrap.queued.Length
+    ExitApp(2)
+Choice.hwnd := 2
+Choice.leave := false
+Choice.Start()
+ExitApp(AppBootstrap.queued.Length != 1 || AppBootstrap.queued[1] != A_Args[1])
+`, "utf8");
+  const result = spawnSync(autoHotkey, ["/ErrorStdOut", script, media], { cwd: dir, encoding: "utf8", windowsHide: true, timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(fs.readFileSync(media, "utf8"), "keep");
 });
 
 test("VLC rewind remains backward after a delay and overlapping hotkeys are rejected", {
@@ -346,7 +521,8 @@ test("TypeMate registers Explorer commands with native Windows separators", {
     "        throw Error(\"Could not isolate registry writes\")",
     "    exe := AppUtil.QuoteArg(StrReplace(A_AhkPath, \"/\", \"\\\"))",
     "    registered := 0",
-    "    for media, expected in Map(false, exe ' --profile \"Transcriber\" --locale ru --new-window \"%1\"', true, exe ' -- \"%1\"') {",
+    "    openText := exe ' \"' A_ScriptFullPath '\" --open-transcript \"%1\"'",
+    "    for media, expected in Map(false, openText, true, exe ' -- \"%1\"') {",
     "        id := IsolatedShellContextMenu.RegisterFileHandler(media)",
     "        if RegRead(\"HKCU\\Software\\Classes\\\" id \"\\shell\\open\\command\") != expected",
     "            throw Error(\"The Explorer command must use the native Windows executable path\")",
@@ -368,6 +544,40 @@ test("TypeMate registers Explorer commands with native Windows separators", {
   ].join("\r\n"), "utf8");
   const run = spawnSync(autoHotkey, ["/ErrorStdOut", script, path.basename(dir)], {
     cwd: dir, encoding: "utf8", windowsHide: true, timeout: 15000,
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("transcript tabs reuse the transcription window and isolate unrelated profiles", {
+  skip: process.platform !== "win32" || !fs.existsSync(autoHotkey),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-tabs-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "tabs.ahk");
+  fs.writeFileSync(script, "\uFEFF" + [
+    "#Requires AutoHotkey v2.0",
+    "#NoTrayIcon",
+    "#SingleInstance Off",
+    "#Warn VarUnset, Off",
+    "#Include " + path.join(root, "includes", "vscode_extension_setup.ahk"),
+    "class AppController {",
+    '    static transcriberWindowTitle := "(?:^| - )(?:Transcriber|TypeMate) - Visual Studio Code$"',
+    "}",
+    "DetectHiddenWindows(true)",
+    'editor := Gui("+ToolWindow")',
+    'for pair in [["Open", "--reuse-window"], ["project - Visual Studio Code", "--new-window"],',
+    '    ["Transcriber - Visual Studio Code", "--reuse-window"],',
+    '    ["• Файл.txt - Transcriber - Visual Studio Code", "--reuse-window"]] {',
+    "    editor.Title := pair[1]",
+    "    if (VSCodeExtensionSetup.TranscriptWindowMode(A_AhkPath) != pair[2]) {",
+    '        FileAppend(pair[1], "**")',
+    "        ExitApp(1)",
+    "    }",
+    "}",
+    "ExitApp(0)",
+  ].join("\r\n"), "utf8");
+  const run = spawnSync(autoHotkey, ["/ErrorStdOut", script], {
+    cwd: dir, encoding: "utf8", windowsHide: true, timeout: 12000,
   });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
@@ -420,6 +630,35 @@ test("the layout reader follows a live desktop publisher and rejects an old snap
   assert.match(buildRussianKeyboardLayoutScript(), /GetKeyboardLayout\(\$thread\)/u);
 });
 
+test("missing comma spaces include mixed scripts and keep each correction on its comma", () => {
+  const { collectDocumentProblems } = withMockVscode(() => require(lib + "problem-collection"));
+  const { sageCorrectionExceptionFromProblem } = withMockVscode(() => require(lib + "problem-navigation"));
+  const lines = [
+    "Лола: Даже взять, к примеру,Jony, DJ Smash, Анна Асти.",
+    "Ещё Jony,Асти,«Пицца»,Fly Project,Akon.",
+    "Порции 2,5 и 0,25. Время 01:22:56,000. Jony, DJ Smash.",
+    "Адрес https://example.org/a,b?q=да,нет или mail@example.com,тест. Файл C:\\docs\\я,ты.txt.",
+  ];
+  const document = { languageId: "plaintext", lineCount: lines.length, lineAt: (line) => ({ text: lines[line] }) };
+  const issues = collectDocumentProblems(document).filter(({ source }) => source === "Пунктуация TypeMate");
+  assert.equal(sageCorrectionExceptionFromProblem({ kind: "textCorrection", source: "Sage", fragment: "слово" }), "слово");
+  const fixed = lines.slice();
+  for (const issue of issues.reverse()) {
+    const { fragment, suggestions: [fix] } = issue;
+    assert.equal(fragment, ",");
+    assert.equal(sageCorrectionExceptionFromProblem(issue), "");
+    const { start, end } = fix.range;
+    assert.equal(start.line, end.line);
+    const line = fixed[start.line];
+    fixed[start.line] = line.slice(0, start.character) + fix.replacement + line.slice(end.character);
+  }
+  assert.deepEqual(fixed, [
+    "Лола: Даже взять, к примеру, Jony, DJ Smash, Анна Асти.",
+    "Ещё Jony, Асти, «Пицца», Fly Project, Akon.",
+    ...lines.slice(2),
+  ]);
+});
+
 test("sentence spacing appears in the regular problem list with concrete fixes", () => {
   const { collectDocumentProblems } = withMockVscode(() => require(lib + "problem-collection"));
   const testLines = [
@@ -445,6 +684,10 @@ test("sentence spacing appears in the regular problem list with concrete fixes",
 test("Tab keeps a verified comma inside the suggested phrase and skips an inferred leading comma", () => {
   const { createTypeMateInlineCompletionItem } = withMockVscode(() => require(lib + "inline-completion-provider"));
   for (const [before, offered, expected] of [
+    ["", "Если про идею, то это молодежь", "Если про идею, то это молодежь"],
+    ["Если про идею", ", то это молодежь", ", то это молодежь"],
+    ["Я за то", ", чтобы продолжить", ", чтобы продолжить"],
+    ["", "Белый, синий, красный", "Белый, синий, красный"],
     ["Мы ", "изменили дизайн, чтобы было удобнее", "изменили дизайн, чтобы было удобнее"],
     ["Мы изменили дизайн ", ", чтобы было удобнее", "чтобы было удобнее"],
     ["", "Я хочу,чтобы вы услышали", "Я хочу, чтобы вы услышали"],

@@ -2343,65 +2343,78 @@ class DashboardScriptTranscript {
                     marker.hidden = !show;
                 }
 
-                function positionTranscriptTopicsMenu(topicsRoot) {
-                    if (!topicsRoot) {
-                        return;
-                    }
-                    var menu = topicsRoot.querySelector('.transcript-autocorrect-topics-menu');
-                    if (!menu) {
-                        return;
-                    }
-                    menu.style.left = '';
-                    menu.style.right = '0';
-                    menu.style.maxWidth = '';
+                var openTranscriptTopics = null;
 
-                    var boundsEl = topicsRoot.closest('.vscode-settings-group')
-                        || topicsRoot.closest('.transcript-autocorrect-list')
-                        || topicsRoot.closest('.transcript-autocorrect-settings');
-                    if (!boundsEl) {
+                function positionTranscriptTopicsMenu() {
+                    var root = openTranscriptTopics;
+                    if (!root) return;
+                    if (!root.isConnected || !root.open) {
+                        openTranscriptTopics = null;
                         return;
                     }
-                    var margin = 8;
-                    var bounds = boundsEl.getBoundingClientRect();
-                    var menuRect = menu.getBoundingClientRect();
-                    var maxWidth = Math.max(160, bounds.right - bounds.left - margin * 2);
-                    menu.style.maxWidth = Math.min(320, maxWidth) + 'px';
-                    menuRect = menu.getBoundingClientRect();
+                    var menu = root.querySelector('.transcript-autocorrect-topics-menu');
+                    var group = root.closest('.vscode-settings-group, .transcript-autocorrect-list, .transcript-autocorrect-settings');
+                    if (!menu || !group) return;
+                    var anchor = root.getBoundingClientRect();
+                    var viewport = dashboardContent.getBoundingClientRect();
+                    var top = Math.max(0, viewport.top);
+                    var bottom = Math.min(window.innerHeight, viewport.bottom);
+                    if (anchor.bottom <= top || anchor.top >= bottom) {
+                        root.open = false;
+                        return;
+                    }
 
-                    if (menuRect.right > bounds.right - margin) {
-                        var shift = menuRect.right - (bounds.right - margin);
-                        menu.style.right = '0';
-                        menu.style.left = 'auto';
-                        menu.style.transform = 'translateX(-' + Math.max(0, shift) + 'px)';
-                    } else {
-                        menu.style.transform = '';
-                    }
-                    menuRect = menu.getBoundingClientRect();
-                    if (menuRect.left < bounds.left + margin) {
-                        var left = bounds.left + margin - topicsRoot.getBoundingClientRect().left;
-                        menu.style.left = left + 'px';
-                        menu.style.right = 'auto';
-                        menu.style.transform = '';
-                    }
+                    var bounds = group.getBoundingClientRect();
+                    var left = Math.max(bounds.left, viewport.left, 0) + 8;
+                    var right = Math.min(bounds.right, viewport.right, window.innerWidth) - 8;
+                    var width = Math.max(0, Math.min(320, right - left));
+                    menu.style.minWidth = Math.min(220, width) + 'px';
+                    menu.style.maxWidth = width + 'px';
+                    menu.style.right = 'auto';
+                    menu.style.left = Math.max(left, Math.min(anchor.right, right) - menu.offsetWidth) - anchor.left + 'px';
+
+                    // Leave a gap at both the trigger and the scrollable panel edge.
+                    var below = bottom - anchor.bottom - 12;
+                    var above = anchor.top - top - 12;
+                    var upwards = below < Math.min(260, menu.scrollHeight + 2) && above > below;
+                    menu.style.top = upwards ? 'auto' : '';
+                    menu.style.bottom = upwards ? 'calc(100% + 4px)' : '';
+                    menu.style.maxHeight = Math.max(0, Math.min(260, upwards ? above : below)) + 'px';
                 }
 
                 function onTranscriptAutocorrectTopicsToggle(event) {
-                    var topicsRoot = event.target;
-                    if (!topicsRoot || !topicsRoot.classList || !topicsRoot.classList.contains('transcript-autocorrect-topics')) {
+                    var root = event.target;
+                    if (!root.matches('.transcript-autocorrect-topics')) return;
+                    if (!root.open) {
+                        if (openTranscriptTopics === root) openTranscriptTopics = null;
                         return;
                     }
-                    if (topicsRoot.open) {
-                        requestAnimationFrame(function () {
-                            positionTranscriptTopicsMenu(topicsRoot);
-                        });
-                    } else {
-                        var menu = topicsRoot.querySelector('.transcript-autocorrect-topics-menu');
-                        if (menu) {
-                            menu.style.left = '';
-                            menu.style.right = '';
-                            menu.style.maxWidth = '';
-                            menu.style.transform = '';
-                        }
+                    if (openTranscriptTopics && openTranscriptTopics !== root) openTranscriptTopics.open = false;
+                    openTranscriptTopics = root;
+                    positionTranscriptTopicsMenu();
+                    var menu = root.querySelector('.transcript-autocorrect-topics-menu');
+                    if (menu) menu.scrollTop = 0;
+                }
+
+                function dismissTranscriptTopicsOutside(event) {
+                    if (openTranscriptTopics && !openTranscriptTopics.contains(event.target)) {
+                        openTranscriptTopics.open = false;
+                    }
+                }
+
+                function onTranscriptTopicsKeydown(event) {
+                    var root = event.target.closest('.transcript-autocorrect-topics[open]');
+                    if (!root || event.isComposing) return;
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        root.open = false;
+                        root.querySelector('summary').focus({ preventScroll: true });
+                    } else if (event.key === 'Enter' && event.target.matches('input[type=checkbox]')) {
+                        // A focused topic must never submit the rule or save another draft.
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.target.click();
                     }
                 }
 
@@ -2432,11 +2445,6 @@ class DashboardScriptTranscript {
                             if (topicsSummary) {
                                 event.preventDefault();
                                 topicsControl.open = !topicsControl.open;
-                                if (topicsControl.open) {
-                                    requestAnimationFrame(function () {
-                                        positionTranscriptTopicsMenu(topicsControl);
-                                    });
-                                }
                                 return;
                             }
                             // Menu checkboxes/clear must keep default click behavior.

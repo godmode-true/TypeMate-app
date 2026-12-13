@@ -5,6 +5,7 @@ const vscode = require("vscode");
 const { readTypeMateState } = require("./typemate-job-actions");
 const {
   TYPEMATE_APP_PROCESS_NAMES,
+  isProcessRunning,
   parseTasklistHasProcess,
   isTypeMateStateFresh,
   findExistingTypeMateExecutablePath,
@@ -129,9 +130,13 @@ function typeMateExecutableCandidates(includeDevelopment = true) {
 }
 
 function findTypeMateWordExportExecutable() {
+  return findInstalledTypeMateExecutable(readTypeMateState());
+}
+
+function findInstalledTypeMateExecutable(state) {
   // The editor snapshot is handed to the installed app, including a locally
   // rebuilt copy that published its executable path on launch.
-  const publishedPath = readTypeMateState()?.executablePath;
+  const publishedPath = state?.executablePath;
   const candidates = typeMateExecutableCandidates(false);
   if (typeof publishedPath === "string" && path.isAbsolute(publishedPath) &&
       path.basename(publishedPath).toLowerCase() === "typemate.exe") {
@@ -174,38 +179,30 @@ async function findTypeMateLaunchCommand() {
   return launch && { ...launch, args: launch.args.filter((arg) => arg !== "--windows-startup") };
 }
 
-function stopTypeMateApp() {
-  if (process.platform !== "win32") {
-    cacheTypeMateAppRunning(false);
-    return Promise.resolve(false);
-  }
-  return new Promise((resolve) => {
-    childProcess.execFile(
-      "taskkill",
-      ["/IM", TYPEMATE_APP_PROCESS_NAMES[0], "/T", "/F"],
-      {
-        windowsHide: true,
-        timeout: TYPEMATE_APP_PROCESS_CHECK_TIMEOUT_MS,
-        maxBuffer: 256 * 1024,
-      },
-      (error, stdout, stderr) => {
-        const output = `${stdout || ""}${stderr || ""}`;
-        if (!error) {
-          cacheTypeMateAppRunning(false);
-          resolve(true);
-          return;
-        }
-        const notRunning =
-          error.code === 128 || /(?:not found|не найден|no tasks|нет задач)/iu.test(output);
-        if (notRunning) {
-          cacheTypeMateAppRunning(false);
-          resolve(true);
-          return;
-        }
-        resolve(false);
-      },
-    );
+async function stopTypeMateApp() {
+  if (process.platform !== "win32") return false;
+  // Only the local app's state may select the executable, never a workspace setting.
+  const state = readTypeMateState();
+  const pid = state?.processId;
+  if (!isProcessRunning(pid)) return false;
+  const executable = findInstalledTypeMateExecutable(state);
+  if (!executable) return false;
+  const sent = await new Promise((resolve) => {
+    childProcess.execFile(executable, ["--shutdown"], {
+      cwd: path.dirname(executable),
+      windowsHide: true,
+      timeout: 5000,
+    }, (error) => resolve(!error));
   });
+  if (!sent) return false;
+  // The helper exits after signalling. Wait for the running app to flush VLC state.
+  const deadline = Date.now() + 5000;
+  while (isProcessRunning(pid)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  cacheTypeMateAppRunning(false);
+  return true;
 }
 
 module.exports = {

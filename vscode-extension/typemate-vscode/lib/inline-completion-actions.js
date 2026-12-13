@@ -1,4 +1,6 @@
 const vscode = require("vscode");
+const { rejectSpeakerInput } = require("./speaker-input-guard");
+const { placeCaretAfterEdit } = require("./transcript-view-state");
 const { logAutocompleteDebug } = require("./autocomplete-debug");
 const { normalizeSubtitleSuggestionSpacing } = require("./punctuation-spacing");
 const { INLINE_WORD_AT_CARET } = require("./text-normalize");
@@ -28,6 +30,7 @@ function queueAcceptPreferredInlineCompletion() {
 }
 
 function queueAcceptSkippedWordInlineCompletion() {
+  if (rejectSpeakerInput()) return;
   pendingTypeMateInlineActionPromise = pendingTypeMateInlineActionPromise
     .catch(() => {})
     .then(() => handleAcceptSkippedWordInlineCompletion());
@@ -35,11 +38,13 @@ function queueAcceptSkippedWordInlineCompletion() {
 }
 
 function handleAcceptPreferredInlineCompletion() {
+  if (rejectSpeakerInput()) return;
   // Keep the command for custom bindings. The default Tab is handled directly by VS Code.
   return vscode.commands.executeCommand("editor.action.inlineSuggest.commit");
 }
 
 function queueAcceptCurrentSubtitleCue() {
+  if (rejectSpeakerInput()) return;
   pendingTypeMateInlineActionPromise = pendingTypeMateInlineActionPromise.catch(() => {}).then(async () => {
     const editor = vscode.window.activeTextEditor;
     if (editor?.document.uri.scheme === "file" && editor.selections.length === 1 && editor.selection.isEmpty
@@ -240,7 +245,8 @@ async function insertInlineCompletionText(editor, offer, options = {}) {
   const replaceFrom = options.replaceFrom || null;
   const source = editor.document.lineAt(originalPosition.line).text;
   const insertText = normalizeSubtitleSuggestionSpacing(offer,
-    source.slice(0, (replaceFrom || originalPosition).character), source.slice(originalPosition.character));
+    source.slice(0, (replaceFrom || originalPosition).character), source.slice(originalPosition.character),
+    { keepSourceCommas: true });
   if (!insertText.trim()) return false;
   actionsConfig.clearInlineCompletionSignal();
   actionsConfig.clearVisibleInlineCompletion();
@@ -265,8 +271,7 @@ async function insertInlineCompletionText(editor, offer, options = {}) {
     }
     const anchor = replaceFrom || originalPosition;
     const cursor = positionAfterInsertedText(anchor, insertText);
-    editor.selection = new vscode.Selection(cursor, cursor);
-    editor.revealRange(new vscode.Range(cursor, cursor), vscode.TextEditorRevealType.Default);
+    placeCaretAfterEdit(editor, cursor);
     // Prime the next offer from the warm subtitle context before asking the editor to display it.
     try {
       actionsConfig.prearmNextVisibleInlineCompletionAfterAccept(editor.document, cursor);

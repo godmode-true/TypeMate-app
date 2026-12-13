@@ -45,6 +45,10 @@ class DashboardScriptRuntime {
                     });
                 });
 
+                document.querySelectorAll('#dashboardGuide, [data-close-guide]').forEach(function (button) {
+                    button.addEventListener('click', toggleDashboardGuide);
+                });
+
                 if (globalProgress) {
                     globalProgress.addEventListener('click', function () {
                         showPanel(globalProgress.dataset.panelTarget || 'jobPanel', true);
@@ -52,7 +56,6 @@ class DashboardScriptRuntime {
                 }
 
                 bindTopicControls();
-                bindFeatureToggles();
                 bindDashboardTooltips();
                 bindRespondentControls();
                 bindSpellingRules();
@@ -60,7 +63,7 @@ class DashboardScriptRuntime {
                 initializeWhitespaceVisualizers(document);
                 startWhitespaceVisualizerObserver();
                 applyHotstringBootstrap();
-                requestHotstringDashboard(true);
+                requestHotstringDashboard();
 
                 initHotstringOptionsGroups();
                 syncHotstringGlobalSelectWidths();
@@ -98,14 +101,18 @@ class DashboardScriptRuntime {
                 toolbarDismiss.addEventListener('click', function () {
                     var focusTarget = configActionButton && visibleElement(configActionButton)
                         ? configActionButton
-                        : document.querySelector('[data-user-config="import"]');
+                        : dashboardSearchInput;
                     focusTarget.focus({ preventScroll: true });
                     showToolbarFeedback('');
                 });
                 if (hotstringGlobalSearch) {
                     hotstringGlobalSearch.addEventListener('input', function () {
-                        clearTimeout(hotstringDashboardSearchTimer);
-                        updateHotstringSearchResults();
+                        updateHotstringSearchResults(true);
+                    });
+                }
+                if (hotstringSort) {
+                    hotstringSort.addEventListener('change', function () {
+                        updateHotstringSearchResults(true);
                     });
                 }
                 if (hotstringGlobalAddToggle) {
@@ -329,6 +336,7 @@ class DashboardScriptRuntime {
                     transcriptAutocorrectForm.addEventListener('change', onTranscriptAutocorrectTopicsChange);
                     transcriptAutocorrectForm.addEventListener('ui-paint-toggle-end', onTranscriptAutocorrectTopicsPaintEnd);
                     transcriptAutocorrectForm.addEventListener('toggle', onTranscriptAutocorrectTopicsToggle, true);
+                    transcriptAutocorrectForm.addEventListener('keydown', onTranscriptTopicsKeydown, true);
                 }
                 if (transcriptAutocorrectList) {
                     var autocorrectSection = transcriptAutocorrectList.closest('details');
@@ -345,6 +353,7 @@ class DashboardScriptRuntime {
                     transcriptAutocorrectList.addEventListener('change', onTranscriptAutocorrectTopicsChange);
                     transcriptAutocorrectList.addEventListener('ui-paint-toggle-end', onTranscriptAutocorrectTopicsPaintEnd);
                     transcriptAutocorrectList.addEventListener('toggle', onTranscriptAutocorrectTopicsToggle, true);
+                    transcriptAutocorrectList.addEventListener('keydown', onTranscriptTopicsKeydown, true);
                     Array.prototype.slice.call(transcriptAutocorrectList.querySelectorAll('.transcript-autocorrect-matrix')).forEach(syncTranscriptAutocorrectMatrixColumnWidths);
                     transcriptAutocorrectList.addEventListener('input', function (event) {
                         var matrixReplacement = event.target && event.target.closest
@@ -418,6 +427,12 @@ class DashboardScriptRuntime {
 
                 if (jobList) {
                     jobList.addEventListener('click', onJobActionClick);
+                    jobList.addEventListener('toggle', onJobMenuToggle, true);
+                    jobList.addEventListener('keydown', onJobMenuKeydown);
+                    jobList.addEventListener('focusout', function (event) {
+                        var details = event.target.closest('.job-card-more[open]');
+                        if (details && event.relatedTarget && !details.contains(event.relatedTarget)) details.open = false;
+                    });
                     jobList.addEventListener('dragstart', onJobQueueDragStart);
                     jobList.addEventListener('dragover', onJobQueueDragOver);
                     jobList.addEventListener('drop', onJobQueueDrop);
@@ -425,17 +440,14 @@ class DashboardScriptRuntime {
                 }
 
                 document.addEventListener('click', function (event) {
-                    var openMenus = document.querySelectorAll('.job-card-more[open]');
-                    if (!openMenus.length) {
-                        return;
-                    }
-                    openMenus.forEach(function (menu) {
-                        if (menu.contains(event.target)) {
-                            return;
-                        }
-                        menu.removeAttribute('open');
-                    });
+                    closeJobMenus(event.target.closest('.job-card-more'));
                 });
+                document.addEventListener('focusin', dismissTranscriptTopicsOutside);
+                document.addEventListener('click', dismissTranscriptTopicsOutside);
+                window.addEventListener('resize', positionTranscriptTopicsMenu);
+                dashboardContent.addEventListener('scroll', positionTranscriptTopicsMenu);
+                window.addEventListener('resize', refreshOpenJobMenu);
+                dashboardContent.addEventListener('scroll', refreshOpenJobMenu);
 
                 document.querySelectorAll('[data-client-action="openSettingsSection"]').forEach(function (button) {
                     button.addEventListener('click', function (event) {
@@ -584,11 +596,6 @@ class DashboardScriptRuntime {
                         return;
                     }
 
-                    if (data.type === 'hotstringDashboardEntryAdded') {
-                        handleHotstringDashboardEntryAdded(data);
-                        return;
-                    }
-
                     if (data.type === 'namesConfirmResult') {
                         handleNamesConfirmResult();
                         return;
@@ -614,16 +621,6 @@ class DashboardScriptRuntime {
                         if (select) {
                             select.value = data.value;
                             syncDashboardSelect(select);
-                        }
-                        return;
-                    }
-
-                    if (data.type === 'featureChanged') {
-                        if (data.id === 'hotstrings') {
-                            syncHotstringsFeatureState(!!data.enabled, false, false);
-                        }
-                        if (data.id === 'names' && typeof syncNamesFeatureState === 'function') {
-                            syncNamesFeatureState(!!data.enabled, false);
                         }
                         return;
                     }
@@ -907,6 +904,22 @@ class DashboardScriptRuntime {
                         return;
                     }
 
+                    if (event.key === 'F1' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+                        && !event.isComposing && !isDashboardModalOpen() && !dashboardSelectState.openSelect) {
+                        event.preventDefault();
+                        toggleDashboardGuide();
+                        return;
+                    }
+
+                    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyK'
+                        && !event.isComposing && !isDashboardModalOpen() && !dashboardSelectState.openSelect) {
+                        event.preventDefault();
+                        closeJobMenus();
+                        dashboardSearchInput.focus();
+                        dashboardSearchInput.select();
+                        return;
+                    }
+
                     if (isHotkeysPanelActive()
                         && !(event.target && (event.target.closest('input, textarea, select, [contenteditable="true"]')))) {
                         updateHotkeyPreviewFromEvent(event);
@@ -932,6 +945,13 @@ class DashboardScriptRuntime {
 
                     if (event.key === 'Escape' && closeActiveDashboardModal()) {
                         event.preventDefault();
+                        return;
+                    }
+
+                    if (event.key === 'Escape' && guideReturn && !event.defaultPrevented && !event.isComposing
+                        && !(event.target.type === 'search' && event.target.value)) {
+                        event.preventDefault();
+                        toggleDashboardGuide();
                         return;
                     }
 

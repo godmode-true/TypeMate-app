@@ -13,16 +13,6 @@ class DashboardAppCssHelp {
                     font-size: var(--text-body);
                 }
 
-                .quick-start-duration {
-                    align-self: start;
-                    padding: var(--space-1) var(--space-3);
-                    border: 1px solid var(--line);
-                    border-radius: var(--radius-control);
-                    color: var(--text-secondary);
-                    font-size: var(--text-body-secondary);
-                    white-space: nowrap;
-                }
-
                 .quick-start-overview {
                     display: grid;
                     gap: var(--space-4);

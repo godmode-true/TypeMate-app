@@ -3,15 +3,18 @@ const fs = require("fs/promises");
 const path = require("path");
 const vscode = require("vscode");
 const { getTypeMateDataDir } = require("./typemate-paths");
-const { editorStatusBarMetrics } = require("./editor-status-bar");
+const { editorStatusBarMetrics, sendCharacterCountFeedback } = require("./editor-status-bar");
 
 const CHARACTERS_PER_REWARD = 1000;
-const TENGE_PER_REWARD = 300;
+const DEFAULT_RATE_TIYN = 30000;
+const MAX_RATE_TIYN = 100000000;
+const RATE_SETTING = "transcriptRatePerThousand";
+const CONFIGURE_RATE_COMMAND = "typemate.configureTranscriptRate";
 const BOLD_DIGIT_ZERO = 0x1d7ec;
-const TENGE_TENTHS_PER_CHARACTER = (TENGE_PER_REWARD * 10) / CHARACTERS_PER_REWARD;
 const TRANSCRIPT_LANGUAGES = new Set(["plaintext", "markdown", "srt"]);
-const CHARACTER_COUNT_LANGUAGES = new Set(["plaintext", "markdown", "javascript", "typescript", "python", "html", "css", "json", "text"]);
+const CHARACTER_COUNT_LANGUAGES = new Set([...TRANSCRIPT_LANGUAGES, "javascript", "typescript", "python", "html", "css", "json", "text"]);
 const CHARACTER_COUNT_SETTING = "characterCountEnabled";
+const COPY_CHARACTER_COUNT_COMMAND = "typemate.copyCharacterCount";
 const TOGGLE_CHARACTER_COUNT_COMMAND = "typemate.toggleCharacterCount";
 
 function countRewardCharacters(text) {
@@ -59,11 +62,99 @@ function updateRewardCharacterIndex(index, document, contentChanges) {
   return index;
 }
 
-function formatRewardAmount(characterCount) {
-  const tenths = characterCount * TENGE_TENTHS_PER_CHARACTER;
-  const whole = Math.floor(tenths / 10);
-  const fraction = tenths % 10;
-  return fraction ? `${whole},${fraction}` : String(whole);
+function parseRateTiyn(value) {
+  const match = /^(\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[.,](\d{1,2}))?$/u.exec(value.trim());
+  if (!match) return;
+  const tiyn = Number(match[1].replace(/\s/gu, "")) * 100 + Number((match[2] || "").padEnd(2, "0"));
+  return tiyn > 0 && tiyn <= MAX_RATE_TIYN ? tiyn : undefined;
+}
+
+function readRateTiyn() {
+  const value = vscode.workspace.getConfiguration("typemate").get(RATE_SETTING);
+  return (typeof value === "number" && parseRateTiyn(String(value))) || DEFAULT_RATE_TIYN;
+}
+
+function amountTiyn(count, rate) {
+  // Round once for the entire document. Splitting off complete thousands keeps
+  // even large transcripts within safe integer precision before division.
+  return Math.floor(count / CHARACTERS_PER_REWARD) * rate
+    + Math.round((count % CHARACTERS_PER_REWARD) * rate / CHARACTERS_PER_REWARD);
+}
+
+function formatTenge(tiyn) {
+  const fraction = String(tiyn % 100).padStart(2, "0").replace(/0+$/u, "");
+  return String(Math.floor(tiyn / 100)) + (fraction ? `,${fraction}` : "");
+}
+
+function formatRewardAmount(characterCount, rate = DEFAULT_RATE_TIYN) {
+  return formatTenge(amountTiyn(characterCount, rate));
+}
+
+function setCharacterCountEnabled(enabled) {
+  const configuration = vscode.workspace.getConfiguration("typemate");
+  const setting = configuration.inspect(CHARACTER_COUNT_SETTING);
+  const target = setting?.workspaceValue === undefined
+    ? vscode.ConfigurationTarget.Global
+    : vscode.ConfigurationTarget.Workspace;
+  return configuration.update(CHARACTER_COUNT_SETTING, enabled, target);
+}
+
+function configureRate(rate, count, showCounter) {
+  const input = vscode.window.createInputBox();
+  const reset = { iconPath: new vscode.ThemeIcon("discard"), tooltip: "Вернуть 300 ₸ за 1 000 СБП" };
+  const restoreCount = { iconPath: new vscode.ThemeIcon("eye"), tooltip: "Показать счётчик СБП" };
+  input.title = "Ставка за 1 000 символов без пробелов, ₸";
+  input.placeholder = "Например, 350 или 425,50";
+  input.buttons = showCounter ? [restoreCount, reset] : [reset];
+  function preview(value) {
+    const next = parseRateTiyn(value);
+    input.validationMessage = next ? undefined : "Введите ставку от 0,01 до 1 000 000 ₸. До двух знаков после запятой.";
+    input.prompt = next && count !== undefined
+      ? `За весь документ · ${count.toLocaleString("ru-RU")} СБП → ${formatRewardAmount(count, next)} ₸`
+      : "Ставка применяется ко всем расшифровкам в этом профиле.";
+  }
+  function fill(value) {
+    input.value = formatTenge(value);
+    input.valueSelection = [0, input.value.length];
+    preview(input.value);
+  }
+  fill(rate);
+  return new Promise((resolve) => {
+    input.onDidHide(() => {
+      input.dispose();
+      resolve();
+    });
+    input.onDidChangeValue(preview);
+    input.onDidTriggerButton(async (button) => {
+      if (button === reset) fill(DEFAULT_RATE_TIYN);
+      if (button === restoreCount) {
+        try {
+          await setCharacterCountEnabled(true);
+          input.buttons = [reset];
+        } catch {
+          input.validationMessage = "Не удалось показать счётчик. Проверьте настройки VS Code.";
+        }
+      }
+    });
+    input.onDidAccept(async () => {
+      const next = parseRateTiyn(input.value);
+      if (!next || input.busy) return;
+      if (next === rate) return input.hide();
+      input.enabled = false;
+      input.busy = true;
+      try {
+        await vscode.workspace.getConfiguration("typemate").update(
+          RATE_SETTING, next === DEFAULT_RATE_TIYN ? undefined : next / 100, vscode.ConfigurationTarget.Global,
+        );
+        input.hide();
+      } catch {
+        input.busy = false;
+        input.enabled = true;
+        input.validationMessage = "Не удалось сохранить ставку. Проверьте настройки VS Code и повторите попытку.";
+      }
+    });
+    input.show();
+  });
 }
 
 async function rewardDirectory(dataDir, uri) {
@@ -139,13 +230,18 @@ async function recordRewardLevels(directory, nextLevel, announce) {
   return { level: nextLevel, earned };
 }
 
-async function publishReward(dataDir, earned, total, documentTenths, editorStatusBar) {
+async function publishReward(dataDir, levels, characterCount, rate, editorStatusBar) {
   const directory = path.join(dataDir, "transcript-reward-events");
   const file = path.join(directory, crypto.randomUUID() + ".signal");
   const temporary = file + ".tmp";
+  const documentTiyn = amountTiyn(characterCount, rate);
+  // Older desktop builds accept only 300 ₸ milestones and tenths of a tenge.
+  const amounts = rate === DEFAULT_RATE_TIYN
+    ? [levels * rate / 100, Math.floor(characterCount / CHARACTERS_PER_REWARD) * rate / 100, documentTiyn / 10]
+    : ["v2", rate, levels, documentTiyn];
   await fs.mkdir(directory, { recursive: true });
   try {
-    await fs.writeFile(temporary, [earned, total, documentTenths, ...editorStatusBar].join("\n"), { encoding: "utf8", flag: "wx" });
+    await fs.writeFile(temporary, [...amounts, ...editorStatusBar].join("\n"), { encoding: "utf8", flag: "wx" });
     await fs.rename(temporary, file);
   } finally {
     await fs.rm(temporary, { force: true });
@@ -163,13 +259,47 @@ function registerTranscriptRewards(context) {
   const dataDir = getTypeMateDataDir();
   const countItem = vscode.window.createStatusBarItem("typemate.transcriptCharacterCount", vscode.StatusBarAlignment.Left, 5.1);
   countItem.name = "TypeMate · СБП";
-  countItem.command = TOGGLE_CHARACTER_COUNT_COMMAND;
+  countItem.command = COPY_CHARACTER_COUNT_COMMAND;
   const incomeItem = vscode.window.createStatusBarItem("typemate.transcriptReward", vscode.StatusBarAlignment.Left, 5);
   incomeItem.name = "TypeMate · Доход";
   incomeItem.color = new vscode.ThemeColor("charts.green");
+  incomeItem.command = CONFIGURE_RATE_COMMAND;
   const states = new WeakMap();
   let characterCountEnabled = isCharacterCountEnabled();
+  let rateTiyn = readRateTiyn();
   let visibleStatistics;
+  let copyTimer;
+
+  function showCountFeedback(copied) {
+    clearTimeout(copyTimer);
+    if (visibleStatistics?.count === undefined) return;
+    const { countLabel } = visibleStatistics;
+    const hint = copied
+      ? "Количество СБП скопировано в буфер обмена."
+      : "Нажмите, чтобы скопировать количество СБП в буфер обмена.";
+    countItem.color = copied ? incomeItem.color : undefined;
+    countItem.tooltip = `${countLabel}\n${hint}`;
+    countItem.accessibilityInformation = { label: `${countLabel}. ${hint}`, role: "button" };
+    if (copied) copyTimer = setTimeout(() => showCountFeedback(false), 1100);
+  }
+
+  async function copyCharacterCount() {
+    // Copy the same snapshot the user clicked, including a zero or a sum of selections.
+    const snapshot = visibleStatistics;
+    if (snapshot?.count === undefined) return;
+    const document = vscode.window.activeTextEditor?.document;
+    try {
+      await vscode.env.clipboard.writeText(String(snapshot.count));
+    } catch {
+      if (snapshot === visibleStatistics) showCountFeedback(false);
+      vscode.window.setStatusBarMessage("Не удалось скопировать число СБП. Повторите попытку.", 2400);
+      return;
+    }
+    if (snapshot === visibleStatistics && document === vscode.window.activeTextEditor?.document) {
+      showCountFeedback(true);
+      void sendCharacterCountFeedback(document, snapshot.count);
+    }
+  }
 
   function getState(document) {
     let state = states.get(document);
@@ -205,37 +335,38 @@ function registerTranscriptRewards(context) {
     }
 
     const documentCount = getCurrentState(document).index.count;
-    const hasSelectionCount = showCount && !editor.selection.isEmpty;
-    const count = hasSelectionCount ? countRewardCharacters(document.getText(editor.selection)) : documentCount;
-    const key = `${showCount ? count : ""}|${showIncome ? documentCount : ""}|${hasSelectionCount}|${supportsCount}`;
-    if (key === visibleStatistics) {
+    const selections = showCount ? (editor.selections || [editor.selection]).filter((range) => !range.isEmpty) : [];
+    const hasSelectionCount = selections.length > 0;
+    const count = hasSelectionCount
+      ? selections.reduce((sum, range) => sum + countRewardCharacters(document.getText(range)), 0)
+      : documentCount;
+    const key = `${showCount ? count : ""}|${showIncome ? documentCount : ""}|${selections.length}|${supportsCount}|${rateTiyn}`;
+    if (key === visibleStatistics?.key) {
       return;
     }
-    visibleStatistics = key;
 
-    const amount = showIncome ? formatRewardAmount(documentCount) : "";
+    const amount = showIncome ? formatRewardAmount(documentCount, rateTiyn) : "";
     const boldAmount = amount.replace(/\d/g, (digit) => String.fromCodePoint(BOLD_DIGIT_ZERO + Number(digit)));
-    const countText = showCount ? `СБП${hasSelectionCount ? " выделения" : ""}: ${count}` : "";
+    const scope = selections.length > 1 ? " выделений" : hasSelectionCount ? " выделения" : "";
+    const countText = showCount ? `СБП${scope}: ${count}` : "";
     const incomeText = showIncome ? `+${boldAmount} $(typemate-bold-tenge)${hasSelectionCount ? " за документ" : ""}` : "";
-    const countLabel = showCount ? `Символов без пробелов ${hasSelectionCount ? "в выделении" : "в документе"} — ${count}` : "";
+    const countScope = selections.length > 1 ? "в выделенных фрагментах" : hasSelectionCount ? "в выделении" : "в документе";
+    const countLabel = showCount ? `Символов без пробелов ${countScope} — ${count}` : "";
     const incomeLabel = showIncome ? `Доход за документ — ${amount} тенге` : "";
-    const rate = showIncome ? "Ставка — 0,3 ₸ за символ без пробелов" : "";
-    const toggleHint = supportsCount ? `Нажмите, чтобы ${showCount ? "скрыть" : "показать"} счётчик.` : "";
-
-    const tooltip = [countLabel, incomeLabel, rate, toggleHint].filter(Boolean).join("\n");
+    visibleStatistics = { key, count: showCount ? count : undefined, countLabel };
     if (showCount) {
       countItem.text = countText;
-      countItem.tooltip = tooltip;
-      countItem.accessibilityInformation = { label: countLabel, role: "button" };
+      showCountFeedback(false);
       countItem.show();
     } else {
       countItem.hide();
     }
     if (showIncome) {
+      const rate = `Ставка — ${formatTenge(rateTiyn)} ₸ за 1 000 СБП`;
+      const hint = showCount ? "Нажмите, чтобы изменить ставку." : "Нажмите, чтобы изменить ставку или показать счётчик.";
       incomeItem.text = incomeText;
-      incomeItem.tooltip = tooltip;
-      incomeItem.command = supportsCount ? TOGGLE_CHARACTER_COUNT_COMMAND : undefined;
-      incomeItem.accessibilityInformation = { label: incomeLabel, role: supportsCount ? "button" : undefined };
+      incomeItem.tooltip = `${incomeLabel}\nСимволов без пробелов в документе — ${documentCount}\n${rate}\n${hint}`;
+      incomeItem.accessibilityInformation = { label: `${incomeLabel}. ${rate}. Изменить ставку`, role: "button" };
       incomeItem.show();
     } else {
       incomeItem.hide();
@@ -259,8 +390,7 @@ function registerTranscriptRewards(context) {
       state.level = Math.max(state.level, result.level);
       state.queuedLevel = Math.max(state.level, state.queuedLevel);
       if (result.earned > 0) {
-        await publishReward(dataDir, result.earned * TENGE_PER_REWARD, nextLevel * TENGE_PER_REWARD,
-          characterCount * TENGE_TENTHS_PER_CHARACTER, editorStatusBarMetrics(document));
+        await publishReward(dataDir, result.earned, characterCount, rateTiyn, editorStatusBarMetrics(document));
       }
     }).catch((error) => {
       if (state.queuedLevel === nextLevel) {
@@ -311,20 +441,22 @@ function registerTranscriptRewards(context) {
       }
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration(`typemate.${CHARACTER_COUNT_SETTING}`)
+      if (event.affectsConfiguration(`typemate.${RATE_SETTING}`)
+        || event.affectsConfiguration(`typemate.${CHARACTER_COUNT_SETTING}`)
         || event.affectsConfiguration("liveWordCount.enabled")) {
         characterCountEnabled = isCharacterCountEnabled();
+        rateTiyn = readRateTiyn();
         updateStatistics(vscode.window.activeTextEditor);
       }
     }),
-    vscode.commands.registerCommand(TOGGLE_CHARACTER_COUNT_COMMAND, () => {
-      const configuration = vscode.workspace.getConfiguration("typemate");
-      const setting = configuration.inspect(CHARACTER_COUNT_SETTING);
-      const target = setting?.workspaceValue === undefined
-        ? vscode.ConfigurationTarget.Global
-        : vscode.ConfigurationTarget.Workspace;
-      return configuration.update(CHARACTER_COUNT_SETTING, !characterCountEnabled, target);
+    vscode.commands.registerCommand(COPY_CHARACTER_COUNT_COMMAND, copyCharacterCount),
+    vscode.commands.registerCommand(TOGGLE_CHARACTER_COUNT_COMMAND, () => setCharacterCountEnabled(!characterCountEnabled)),
+    vscode.commands.registerCommand(CONFIGURE_RATE_COMMAND, () => {
+      const document = vscode.window.activeTextEditor?.document;
+      const count = isRewardDocument(document) ? getCurrentState(document).index.count : undefined;
+      return configureRate(rateTiyn, count, !characterCountEnabled);
     }),
+    { dispose() { visibleStatistics = undefined; clearTimeout(copyTimer); } },
     countItem,
     incomeItem,
   );

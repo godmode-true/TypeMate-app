@@ -40,11 +40,23 @@ suggestions.
   with at least 250 total registrations in the five annual snapshots of 1985,
   1995, 2005, 2015 and 2024. [SSA data](https://www.ssa.gov/oact/babynames/limits.html)
 
-Sources were retrieved on 11 December 2026. The pipeline normalizes Unicode
+The initial sources were retrieved on 11 December 2026. The pipeline normalizes Unicode
 and hyphens, filters metadata and mixed-script entries, collapses case and
 е/ё duplicates, and orders the result by the strongest available frequency
 signal. Only name spellings ship. Coverage follows the published sources.
 A missing entry means that the spelling deserves review.
+
+Additional registered spellings were checked on 13 December 2026 against
+[Astana](https://www.gov.kz/org/astana/press/news/details/89124?lang=ru),
+[Kazakhstan](https://www.inform.kz/ru/otzevsa-dosiori-nazvani-samie-neobichnie-imena-novorozhdennih-vkazahstane-425b7723),
+[Shymkent](https://kaz.inform.kz/news/2025-zhili-shimkenttkter-balalarina-kanday-erekshe-esm-koydi-f11a5e/),
+[Kyrgyzstan](https://ru.archive.kabar.kg/news/maksemus-dobrynia-i-marsiana-nuri-samye-neobychnye-imena-kotorymi-kyrgyzstantcy-nazvali-svoikh-detei/),
+[Yakutia](https://ysia.ru/nazvany-populyarnye-i-redkie-imena-novorozhdennyh-v-yakutii-s-nachala-goda/),
+[Arkhangelsk](https://arh.mk.ru/social/2024/01/19/arkhangelskiy-zags-prodolzhaet-znakomit-zhiteley-pomorya-s-redkimi-imenami-proshlogo-veka.html) and
+[Moscow](https://mel.fm/amp/novosti/2613504-nektariya-apreliya-blagodariya-rossiyana-i-semislav-nazvany-samyye-neobychnyye-imena-novorozhdennykh).
+These supplemental names are appended after the ranked entries. They
+support exact speaker labels and lookup without changing the priority of
+personal names or moving rare variants ahead of existing prefix matches.
 
 ## English keyboard correction vocabulary
 
@@ -193,6 +205,19 @@ python scripts/build-russian-case-government.py
   regional vocabulary with attested word forms. The Kazakhstan entries follow
   Russian-language usage, including published examples of
   [national cuisine](https://www.gov.kz/org/turkestan-sandyk-mem-kysmet/documents/details/983272?lang=ru).
+- `typemate-kz-terms.txt` is shared by TypeMate import and the local Sage
+  correction service. Each line gives a display name followed by explicit
+  Russian aliases separated by pipes. Do not add standalone generic words
+  as aliases. No abbreviation is registered. Disabled aliases stay excluded
+  from import. Capitalized names and ambiguous spellings belong in the
+  spelling list below. Regional sources for both lists include
+  [Visit Almaty](https://visitalmaty.kz/what-to-visit/),
+  [Visit Astana](https://visitastana.kz/ru/about-city/24-and-48-hours-in-the-capital/),
+  [Visit Shymkent](https://visit-shymkent.com/kulturno-istoricheskie-obekty/),
+  [Shymkent Plaza](https://www.shymkentplaza.kz/),
+  [MEGA](https://mega.kz/Tenant/MEGA-Silk-Way),
+  [abr](https://www.abr.kz/), [Galanz](https://galanz.kz/) and
+  [Halyk Market](https://hlb.halykbank.kz/market).
 - `typemate-kz-names.txt` adds Russian spellings and common inflections of
   regional names, including Almaty streets, venues and waterways. Reference
   sources include the

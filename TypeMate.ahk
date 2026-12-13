@@ -26,11 +26,13 @@
 #Include includes\subtitle_correction_suggestions.ahk
 #Include includes\media_actions.ahk
 #Include includes\transcript_media_duration.ahk
+#Include includes\social_profile.ahk
 #Include includes\word_export.ahk
 #Include includes\media_folder_watcher.ahk
 #Include includes\shell_context_menu.ahk
 #Include includes\app_controller.ahk
 #Include includes\app_launch.ahk
+#Include scripts\setup-diagnostics.ahk
 #Include includes\app_update.ahk
 #Include includes\window_bounds.ahk
 ; Dashboard WebView split: shell/css/script/panels must load before dashboard.ahk.
@@ -165,6 +167,15 @@ if (A_Args.Length > 0 && A_Args[1] = "--self-test") {
     ExitApp(selfTestCode)
 }
 
+TypeMateReportDeployment() => A_IsCompiled ? "__REPORT_DEPLOYMENT__" : ""
+
+if (A_Args.Length = 1 && A_Args[1] = "--retry-reports") {
+    A_IconHidden := true
+    if AppUpdate.IsManaged()
+        try AppUpdate.Diagnostics().Retry()
+    ExitApp()
+}
+
 if !AppUpdate.AllowStartup()
     ExitApp(0)
 
@@ -177,6 +188,19 @@ if (A_Args.Length = 2 && A_Args[1] = "--remember-transcript-duration") {
     media := AppController.LaunchArgumentMediaPath(A_Args[2])
     if (media != "")
         TranscriptMediaDuration.RememberMedia(media)
+    ExitApp(0)
+}
+if (A_Args.Length = 2 && A_Args[1] = "--open-transcript") {
+    A_IconHidden := true
+    try {
+        path := A_Args[2]
+        if !FileExist(path) || DirExist(path)
+            throw Error("Файл недоступен.")
+        VSCodeExtensionSetup.OpenTranscript(path)
+    } catch as err {
+        MsgBox("Не удалось открыть файл в VS Code.`n`n" err.Message, "TypeMate", 0x10)
+        ExitApp(1)
+    }
     ExitApp(0)
 }
 if (A_Args.Length = 2 && A_Args[1] = "--create-text") {
@@ -309,9 +333,15 @@ RunSelfTest(includeMorphology := false) {
     AddMissingFile(missing, "Russian morphology worker", AppPaths.RuntimeFile("scripts\russian-morph-cli.py"))
     AddMissingFile(missing, "Russian morphology library", AppPaths.RuntimeFile("scripts\russian_morph_lib.py"))
 
-    ; Установка расширения работает либо из source-каталога, либо из VSIX
-    ; (см. VSCodeExtensionSetup.EnsureInstalled), поэтому source-каталог
-    ; обязателен только когда VSIX тоже недоступен.
+    if A_IsCompiled {
+        worker := AppPaths.RuntimeFile("scripts\update-release.ps1")
+        AppAssets.InstallLiteralAsset("scripts\update-release.ps1", worker, true)
+        AddMissingFile(missing, "update worker", worker)
+        for file in ["typemate-vscode.vsix", "typemate-vscode\package.json", "setup-transcriber-profile.ps1", "transcriber-profile.json"]
+            AddMissingFile(missing, file, AppPaths.RuntimeFile("vscode-extension\" file))
+    }
+
+    ; A source checkout is optional for a packaged installation.
     sourceDir := VSCodeExtensionSetup.SourceDir()
     if (sourceDir != "") {
         AddMissingFile(missing, "VS Code extension package", sourceDir "\package.json")
@@ -422,7 +452,7 @@ RunSelfTest(includeMorphology := false) {
     )
     legacyFillerPhrases := fillerPhrases.Clone()
     legacyFillerPhrases.Push("да", "нет", "ага", "угу")
-    for reply in ["Да.", "Нет.", "Ага.", "Угу."] {
+    for reply in ["Да.", "Нет."] {
         AssertSelfTestEqual(
             missing,
             "transcript filler cleanup preserves short reply " reply,
@@ -430,17 +460,45 @@ RunSelfTest(includeMorphology := false) {
             reply
         )
     }
+    for reaction in ["Ага.", "Угу."] {
+        AssertSelfTestEqual(
+            missing,
+            "transcript filler cleanup drops an enabled reaction " reaction,
+            JobManager.RemoveTranscriptFillersFromList(reaction, legacyFillerPhrases),
+            ""
+        )
+    }
     AssertSelfTestEqual(
         missing,
-        "transcript filler cleanup preserves acknowledgements inside a sentence",
+        "transcript filler cleanup keeps the answer and removes a redundant acknowledgement",
         JobManager.RemoveTranscriptFillersFromList("Да, угу, это так.", legacyFillerPhrases),
-        "Да, угу, это так."
+        "Да, это так."
     )
     AssertSelfTestEqual(
         missing,
-        "transcript filler cleanup removes pryam parasite",
-        JobManager.RemoveTranscriptFillersFromList("прям отлично.", fillerPhrases),
-        "Отлично."
+        "transcript filler cleanup preserves quoted acknowledgements",
+        JobManager.RemoveTranscriptFillersFromList("Ответили «да, угу, это так».", legacyFillerPhrases),
+        "Ответили «да, угу, это так»."
+    )
+    AssertSelfTestEqual(
+        missing,
+        "transcript filler cleanup keeps a short answer between two pauses",
+        JobManager.RemoveTranscriptFillersFromList("Угу, игривое, угу.", legacyFillerPhrases),
+        "Игривое."
+    )
+    particleContext := { fillerPatterns: JobManager.TranscriptFillerPatterns(fillerPhrases),
+        autocorrectRules: [], punctuationCommaRules: [], russianHyphenatedRules: [] }
+    AssertSelfTestEqual(
+        missing,
+        "transcript polish expands the conjunction and preserves emphasis",
+        JobManager.ApplyTranscriptTextRules("Хочу, чтоб было прям отлично.", particleContext),
+        "Хочу, чтобы было прямо отлично."
+    )
+    AssertSelfTestEqual(
+        missing,
+        "transcript polish keeps emphasis between pause commas",
+        JobManager.ApplyTranscriptTextRules("Я, прям, устал.", particleContext),
+        "Я прямо устал."
     )
     tipaCommaOnly := [JobManager.TranscriptFillerEntry("типа", { comma: true, word: false })]
     AssertSelfTestEqual(
@@ -453,14 +511,20 @@ RunSelfTest(includeMorphology := false) {
         missing,
         "transcript filler comma mode removes parenthetical tipa",
         JobManager.RemoveTranscriptFillersFromList("Я, типа, думаю.", tipaCommaOnly),
-        "Я, думаю."
+        "Я думаю."
     )
     tipaWordOnly := [JobManager.TranscriptFillerEntry("типа", { comma: false, word: true })]
     AssertSelfTestEqual(
         missing,
-        "transcript filler word mode removes embedded tipa",
+        "transcript filler word mode preserves a meaningful noun",
         JobManager.RemoveTranscriptFillersFromList("У него диабет второго типа.", tipaWordOnly),
-        "У него диабет второго."
+        "У него диабет второго типа."
+    )
+    AssertSelfTestEqual(
+        missing,
+        "transcript filler word mode still removes parenthetical tipa",
+        JobManager.RemoveTranscriptFillersFromList("Типа, говорю.", tipaWordOnly),
+        "Говорю."
     )
     tipaDisabled := [JobManager.TranscriptFillerEntry("типа", { comma: false, word: false })]
     AssertSelfTestEqual(
@@ -1645,7 +1709,6 @@ TypeMateCleanupOnExit(*) {
     ; Remove the live icon before any cleanup that can hang (force-kill otherwise leaves ghosts).
     TypeMateCleanupSafeCall(() => AppController.HideTrayIcon())
     TypeMateCleanupSafeCall(() => AppController.Shutdown())
-    TypeMateCleanupSafeCall(() => HotstringGuard.Shutdown())
     TypeMateCleanupSafeCall(() => ThemedDialog.CloseActive("cancel"))
     TypeMateCleanupSafeCall(() => GoogleWindow.Shutdown())
     TypeMateCleanupSafeCall(() => Dashboard.ResetWindowState())

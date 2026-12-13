@@ -126,10 +126,20 @@ function findRepeatedWordRanges(document, options = {}) {
     options.ignorePairs instanceof Set ? options.ignorePairs : createRepeatedWordIgnoreSet(options.ignorePairs || []);
   const result = [];
   let previousToken = null;
-  let separator = "";
 
   for (let line = 0; line < document.lineCount; line += 1) {
-    const lineText = String(document.lineAt(line).text || "");
+    // A repeat can cross any number of blank lines. Only a word followed
+    // entirely by whitespace can affect the first match on the next line.
+    const incoming = previousToken?.word;
+    const cached = options.lineCache?.[line];
+    if (cached?.repeats && cached.incoming === incoming) {
+      for (const match of cached.repeats) result.push(match);
+      previousToken = cached.outgoing;
+      continue;
+    }
+    const first = result.length;
+    const lineText = cached?.text ?? String(document.lineAt(line).text || "");
+    let separator = line ? "\n" : "";
     const tokenPattern = /[\p{L}]+(?:[’'`-][\p{L}]+)*/gu;
     let cursor = 0;
     let match;
@@ -170,9 +180,11 @@ function findRepeatedWordRanges(document, options = {}) {
       cursor = endCharacter;
     }
 
-    separator += lineText.slice(cursor);
-    if (line < document.lineCount - 1) {
-      separator += "\n";
+    if (lineText.slice(cursor).trim()) previousToken = null;
+    if (cached) {
+      cached.incoming = incoming;
+      cached.outgoing = previousToken;
+      cached.repeats = result.slice(first);
     }
   }
 

@@ -17,12 +17,6 @@ const TYPED_DOUBLE_QUOTE_CHARACTERS = new Set([
   CURLY_CLOSING_DOUBLE_QUOTE,
 ]);
 
-const STRAIGHT_INNER_QUOTE_CHARACTERS = new Set([
-  ENGLISH_DOUBLE_QUOTE,
-  CURLY_OPENING_DOUBLE_QUOTE,
-  CURLY_CLOSING_DOUBLE_QUOTE,
-]);
-
 const OPEN_BEFORE_PATTERN = /(?:^|[\s([{«—\-:;,])$/u;
 const CLOSE_AFTER_CHAR_PATTERN = /^[\s.,;:!?…)\]»—\-]/u;
 
@@ -75,7 +69,7 @@ function analyzeRussianQuoteNesting(prefix) {
         innerQuoteCount = Math.max(0, innerQuoteCount - 1);
         continue;
       }
-      if (STRAIGHT_INNER_QUOTE_CHARACTERS.has(char)) {
+      if (TYPED_DOUBLE_QUOTE_CHARACTERS.has(char)) {
         innerQuoteCount += 1;
       }
       continue;
@@ -364,8 +358,12 @@ function normalizeRussianQuotesInText(text) {
       continue;
     }
 
-    const before = output.join("");
-    const after = chars.slice(index + 1).join("");
+    // Only the last non-space glyph, trailing whitespace and next glyph
+    // affect the role. Each run of whitespace is visited at most once.
+    let previous = output.length - 1;
+    while (previous >= 0 && /\s/u.test(output[previous])) previous -= 1;
+    const before = output.slice(Math.max(previous, 0)).join("");
+    const after = chars[index + 1] || "";
     let role = forcedQuoteRole(char);
 
     if (role === "close" && depth === 0) {

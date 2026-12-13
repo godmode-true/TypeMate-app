@@ -564,6 +564,7 @@ ExitApp(0)
     try {
       fs.writeFileSync(harnessPath, harness, "utf8");
       const result = spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        windowsHide: true,
         encoding: "utf8",
         timeout: 30_000,
       });

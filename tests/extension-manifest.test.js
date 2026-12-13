@@ -1,24 +1,8 @@
 const { test } = require("node:test");
 const {
-  api,
   packageJson,
   assert,
-  childProcess,
-  config,
   duplicates,
-  escapeRegExp,
-  fs,
-  hyphenPlan,
-  hyphenSuffixRules,
-  os,
-  parseJsonc,
-  path,
-  repeatedWords,
-  sourceHasStatusBarCommand,
-  textDocument,
-  insertionChange,
-  capitalizationPlan,
-  assertCapPlan,
 } = require("./helpers");
 
 

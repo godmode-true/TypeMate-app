@@ -1,4 +1,5 @@
 const vscode = require("vscode");
+const { rejectSpeakerInput } = require("./speaker-input-guard");
 const { DEFAULT_NAMES } = require("./participant-names");
 const { exportFinishedTranscript } = require("./typemate-job-actions");
 const { listenToNextUnclearMark, listenToTranscriptMarks } = require("./vlc-timecode-links");
@@ -53,10 +54,6 @@ function buildTypeMateCommandRegistrations(handlers) {
       handler: () => handlers.handleParticipantNamesActions(),
     },
     {
-      command: "typemate.addParticipantNamesFromDocument",
-      handler: () => handlers.addParticipantNamesFromDocument(),
-    },
-    {
       command: "typemate.openParticipantNamesFile",
       handler: () => handlers.openParticipantNamesFile(),
     },
@@ -79,6 +76,10 @@ function buildTypeMateCommandRegistrations(handlers) {
     {
       command: "typemate.deleteSpeakerParagraph",
       handler: () => handlers.handleDeleteSpeakerParagraph(),
+    },
+    {
+      command: "typemate.blockSpeakerInput",
+      handler: () => rejectSpeakerInput(),
     },
     {
       command: "typemate.speakerDraftBackspace",

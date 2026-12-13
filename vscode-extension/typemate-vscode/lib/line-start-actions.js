@@ -1,4 +1,6 @@
 const vscode = require("vscode");
+const { rejectSpeakerInput } = require("./speaker-input-guard");
+const { placeCaretAfterEdit } = require("./transcript-view-state");
 const { DEFAULT_NAMES, PARTICIPANT_KEYS } = require("./participant-names");
 const { createLineStartReplacementPlan, isAtExpandableLineStart } = require("./line-start-utils");
 
@@ -12,6 +14,7 @@ function configureLineStartActions(config = {}) {
 }
 
 async function typeText(text) {
+  if (rejectSpeakerInput()) return;
   await vscode.commands.executeCommand("default:type", { text });
 }
 
@@ -41,8 +44,7 @@ async function replaceLineStartWithText(text) {
   if (!replaced) {
     return false;
   }
-  editor.selection = new vscode.Selection(cursor, cursor);
-  editor.revealRange(new vscode.Range(cursor, cursor), vscode.TextEditorRevealType.Default);
+  placeCaretAfterEdit(editor, cursor);
   actionsConfig.scheduleInlineCompletionTrigger(editor.document, { immediate: true });
   return true;
 }

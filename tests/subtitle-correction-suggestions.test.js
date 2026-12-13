@@ -313,7 +313,7 @@ ExitApp(0)
 `;
     const scriptPath = path.join(directory, "approve.ahk");
     await fs.writeFile(scriptPath, "\uFEFF" + script, "utf8");
-    const result = spawnSync(ahkExe, ["/ErrorStdOut", scriptPath, directory], { encoding: "utf8", timeout: 15000 });
+    const result = spawnSync(ahkExe, ["/ErrorStdOut", scriptPath, directory], { windowsHide: true, encoding: "utf8", timeout: 15000 });
     assert.equal(result.status, 0, result.stderr || result.stdout || String(result.error || "Approval failed"));
     const updated = (await fs.readFile(job.subtitlePath, "utf8")).replace(/^\uFEFF/u, "");
     assert.equal(updated, srt.replace("Вайп", "Вайб").replace("ВАЙП", "ВАЙБ"));

@@ -27,6 +27,11 @@ class DashboardAppCssModals {
                     box-shadow: var(--modal-shadow);
                 }
 
+                #confirmModal .confirm-modal {
+                    width: min(460px, 100%);
+                    overflow-wrap: anywhere;
+                }
+
                 .confirm-modal {
                     width: fit-content;
                     justify-items: stretch;
@@ -66,7 +71,7 @@ class DashboardAppCssModals {
                     display: flex;
                     align-items: center;
                     min-height: calc(2 * var(--space-3) + 1em);
-                    white-space: normal;
+                    white-space: pre-line;
                     overflow-wrap: anywhere;
                 }
 
@@ -438,23 +443,7 @@ class DashboardAppCssModals {
                 .hotstring-add-modal .hotstring-global-abbr-field,
                 .hotstring-add-modal .hotstring-global-replacement-field {
                     position: relative;
-                    gap: 0;
-                }
-
-                .hotstring-add-modal .hotstring-global-abbr-field > span:first-child,
-                .hotstring-add-modal .hotstring-global-replacement-field > span:first-child {
-                    position: absolute;
-                    width: 1px;
-                    height: 1px;
-                    margin: -1px;
-                    border: 0;
-                    padding: 0;
-                    overflow: hidden;
-                    clip: rect(0, 0, 0, 0);
-                    clip-path: inset(50%);
-                    white-space: nowrap;
-                    opacity: 0;
-                    pointer-events: none;
+                    gap: var(--space-1);
                 }
 
                 .hotstring-add-modal .hotstring-global-abbr-field,
@@ -854,18 +843,38 @@ class DashboardAppCssModals {
 
                 .name-collection-personal {
                     display: flex;
+                    justify-self: start;
+                    min-height: 24px;
+                    cursor: pointer;
                     align-items: center;
                     gap: var(--space-2);
                     color: var(--muted);
                 }
 
+                .name-collection-personal input {
+                    margin: 0;
+                    width: var(--space-4);
+                    height: var(--space-4);
+                    accent-color: var(--accent);
+                }
+
                 .name-collection-pages:not([hidden]) {
-                    display: flex;
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
                     align-items: center;
-                    justify-content: space-between;
-                    flex: 0 0 auto;
                     gap: var(--space-2);
+                    text-align: center;
+                    font-variant-numeric: tabular-nums;
                     color: var(--muted);
+                }
+
+                .name-collection-pages > button {
+                    width: auto;
+                    justify-self: start;
+                }
+
+                .name-collection-pages > button:last-child {
+                    justify-self: end;
                 }
 
                 .hotstring-modal.name-collection-modal > .hotstring-modal-search-row,
@@ -873,18 +882,6 @@ class DashboardAppCssModals {
                     width: 100%;
                     min-width: 0;
                     max-width: none;
-                }
-
-                .hotstring-modal.name-collection-modal > .name-collection-form.is-hidden {
-                    display: none;
-                }
-
-                .hotstring-modal.name-collection-modal > .name-collection-results.is-hidden {
-                    display: none;
-                }
-
-                .hotstring-modal.name-collection-modal > .name-collection-form:not(.is-hidden) {
-                    margin: 0 var(--card-padding);
                 }
 
                 .hotstring-modal > .hotstring-category-results {

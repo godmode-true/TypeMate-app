@@ -120,6 +120,15 @@ test("subtitle context reuses the matched job and refreshes on media, subtitle o
     assert.equal(context.getCurrentSubtitleContextForVlcStatus(laterStatus).words[0].text, "Исправленный");
     assert.equal(resolveCalls, 1, "a new VLC time or SRT revision must not repeat the job search");
 
+    fs.writeFileSync(firstSubtitle, "1\n00:00:01,000 --> 00:00:03,000\nДо задания.\n\n2\n00:01:03,000 --> 00:01:10,000\nПосле задания.\n");
+    for (const state of ["paused", "playing"]) {
+      const gap = context.getCurrentSubtitleContextForVlcStatus({ ...laterStatus, state, time: 10 });
+      assert.equal(gap.contextStatus, "subtitle-gap");
+      assert.deepEqual(gap.words, []);
+      assert.deepEqual(gap.chainWords, []);
+    }
+    assert.equal(context.getCurrentSubtitleContextForVlcStatus({ ...laterStatus, time: 63 }).words[0].text, "После");
+
     const secondStatus = { ...laterStatus, mediaPath: secondMedia, playlistId: "2", observationRevision: 3 };
     assert.equal(context.getCurrentSubtitleContextForVlcStatus(secondStatus).words[0].text, "Второй");
 
@@ -688,10 +697,10 @@ test("problem navigation re-exports split problem modules", () => {
   const statusBarSource = readSource("lib/problem-status-bar.js");
   assert.match(statusBarSource, /function updateProblemStatusBars\(/u);
   assert.match(statusBarSource, /function registerProblemStatusBars\(/u);
-  assert.match(statusBarSource, /\$\(debug-pause\) ИИ-проверка на паузе/u);
-  assert.match(statusBarSource, /\$\(sync~spin\) ИИ-проверка: подготовка…/u);
-  assert.match(statusBarSource, /ИИ-проверка:/u);
-  assert.match(statusBarSource, /по абзацам/u);
+  const statusBar = loadModule(path.join(libDir, "problem-status-bar.js"));
+  assert.equal(typeof statusBar.updateSageScanStatusBar, "function");
+  assert.match(statusBar.formatSageScanTooltip({ active: true, scope: "paragraph" }), /по абзацам/u);
+  assert.match(statusBar.formatSageScanTooltip({ active: true, scope: "sentence" }), /по предложениям/u);
   assert.match(statusBarSource, /command:\s*"typemate\.clearSageDocumentProblems"/u);
   assert.match(statusBarSource, /text:\s*"\$\(debug-restart\)"/u);
   assert.doesNotMatch(statusBarSource, /typeMateRescanStatusBar/u);
@@ -766,8 +775,22 @@ test("a document skip persists across edits and reopening while another file kee
   }
 });
 
-test("review opens the displayed remark and wraps on a separate action after the last remark", async () => {
+test("review selects the displayed remark for typing, opens fixes only on request and wraps separately", async (t) => {
   const vscode = createMockVscode();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const menus = [];
+  vscode.CodeActionKind = { QuickFix: { value: "quickfix" } };
+  vscode.CodeAction = class { constructor(title, kind) { Object.assign(this, { title, kind }); } };
+  vscode.CancellationTokenSource = class {
+    token = { isCancellationRequested: false };
+    cancel() { this.token.isCancellationRequested = true; }
+    dispose() {}
+  };
+  const commands = [];
+  vscode.commands.executeCommand = async (...args) => { commands.push(args); };
+  vscode.window.showQuickPick = (items, options, token) => new Promise((resolve) => {
+    menus.push({ line: editor.selection.active.line, items, options, token, resolve });
+  });
   vscode.Selection = class {
     constructor(start, end) {
       this.start = start;
@@ -780,6 +803,7 @@ test("review opens the displayed remark and wraps on a separate action after the
   const document = {
     languageId: "plaintext",
     uri: { scheme: "untitled", toString: () => "untitled:review-counter" },
+    validatePosition: (position) => position,
     version: 1,
     lineCount: lines.length,
     lineAt: (line) => ({ text: lines[line] }),
@@ -791,6 +815,7 @@ test("review opens the displayed remark and wraps on a separate action after the
   const editor = {
     document,
     selection: new vscode.Selection(caret, caret),
+    get selections() { return [this.selection]; },
     revealRange: (range) => { revealed = range.start.line; },
   };
   vscode.window.activeTextEditor = editor;
@@ -842,6 +867,39 @@ test("review opens the displayed remark and wraps on a separate action after the
     assert.equal(await nav.navigateToNextProblem(), true);
     assert.equal(revealed, 2);
 
+    t.mock.timers.tick(350);
+    assert.deepEqual(menus, []);
+    assert.deepEqual({ ...editor.selection.start }, { ...selected.start });
+    assert.deepEqual({ ...editor.selection.end }, { ...selected.end });
+    const explicit = nav.showCurrentProblemActions();
+    assert.equal(menus.length, 1);
+    const last = menus.pop();
+    assert.equal(last.line, 2);
+    assert.equal(last.options.ignoreFocusOut, false);
+    assert.ok(last.items.some(({ command }) => command.command === "typemate.fixProblem"));
+    assert.equal(last.token.isCancellationRequested, false);
+    editor.visibleRanges = [{ contains: () => true }];
+    revealed = undefined;
+    nav.navigateToPrevProblem();
+    t.mock.timers.tick(350);
+    assert.equal(last.token.isCancellationRequested, true);
+    last.resolve(last.items[0]);
+    await explicit;
+    assert.ok(commands.every(([command]) => command === "setContext"));
+    assert.deepEqual(menus, []);
+    assert.equal(editor.selection.isEmpty, false);
+    assert.equal(revealed, undefined);
+    await nav.navigateToNextProblem();
+    editor.selection = new vscode.Selection(caret, caret);
+    t.mock.timers.tick(350);
+    assert.deepEqual(menus, []);
+    await nav.navigateToNextProblem();
+    document.version++;
+    t.mock.timers.tick(350);
+    assert.deepEqual(menus, []);
+    editor.selection = new vscode.Selection(selected.start, selected.end);
+    await nav.navigateToNextProblem();
+    delete editor.visibleRanges;
     revealed = undefined;
     assert.equal(await nav.advanceProblemReview("displayed", {
       documentId: document.uri.toString(), version: document.version, problemKey: selected.key, skip: true,
@@ -849,6 +907,8 @@ test("review opens the displayed remark and wraps on a separate action after the
     assert.equal(revealed, undefined);
     assert.equal(editor.selection.active.line, 2);
     assert.equal(nav.getNavigableDocumentProblems(document, editor, settings).length, 1);
+    t.mock.timers.tick(350);
+    assert.deepEqual(menus, []);
 
     assert.equal(await nav.navigateToNextProblem(), true);
     assert.equal(revealed, 0);
@@ -1029,6 +1089,8 @@ test("Ctrl+Backspace clears a reopened speaker label and keeps the line", async 
   vscode.commands.executeCommand = (...args) => calls.push(args);
   const disposable = () => ({ dispose() {} });
   vscode.workspace.onDidChangeTextDocument = disposable;
+  vscode.workspace.onDidChangeConfiguration = disposable;
+  vscode.window.onDidChangeWindowState = disposable;
   vscode.window.onDidChangeTextEditorSelection = disposable;
   vscode.window.onDidChangeActiveTextEditor = disposable;
 
@@ -1037,6 +1099,7 @@ test("Ctrl+Backspace clears a reopened speaker label and keeps the line", async 
   try {
     Module._load = (name, ...args) => name === "vscode" ? vscode : originalLoad.call(Module, name, ...args);
     const modulePath = path.join(libDir, "speaker-paragraph-handlers.js");
+    delete require.cache[require.resolve(path.join(libDir, "transcript-view-state.js"))];
     delete require.cache[require.resolve(modulePath)];
     handlers = require(modulePath);
   } finally {
@@ -1255,4 +1318,39 @@ test("inline completion actions stay in dedicated module", () => {
   assert.match(readActivateSource(), /d\.configureInlineCompletionActions\(/u);
   assert.match(readActivateSource(), /d\.configureEditorCommandRequest\(/u);
   assert.match(readActivateSource(), /d\.startEditorCommandRequestWatcher\(context\)/u);
+});
+
+test("closing TypeMate signals the installed app and waits for the published process to exit", {
+  skip: process.platform !== "win32",
+}, async (t) => {
+  const app = loadModule(path.join(libDir, "typemate-app-lifecycle.js"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "TypeMate lifecycle "));
+  const original = process.env.APPDATA;
+  process.env.APPDATA = root;
+  t.after(() => {
+    process.env.APPDATA = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const executable = path.join(root, "TypeMate.exe");
+  fs.writeFileSync(executable, "");
+  fs.mkdirSync(path.join(root, "TypeMate"));
+  fs.writeFileSync(path.join(root, "TypeMate", "state.json"), JSON.stringify({
+    processId: 238, executablePath: executable,
+  }));
+  let running = true;
+  t.mock.method(process, "kill", (pid, signal) => {
+    assert.equal(pid, 238);
+    assert.equal(signal, 0);
+    if (!running) throw Object.assign(new Error("exited"), { code: "ESRCH" });
+  });
+  const sent = t.mock.method(require("node:child_process"), "execFile", (file, args, options, callback) => {
+    assert.equal(file, executable);
+    assert.deepEqual(args, ["--shutdown"]);
+    callback(null);
+    setImmediate(() => { running = false; });
+  });
+  assert.equal(await app.stopTypeMateApp(), true);
+  assert.equal(running, false);
+  assert.equal(await app.stopTypeMateApp(), false);
+  assert.equal(sent.mock.callCount(), 1);
 });

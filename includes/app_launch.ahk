@@ -16,6 +16,7 @@ class AppLaunch {
     static jobActionSignalLast := ""
     static shutdownSignalLast := ""
     static editorFeedbackLastStamp := 0
+    static editorFeedbackTimer := (*) => AppLaunch.ConsumeEditorFeedbackSignals()
     static participantResetPromptActive := false
     static startedTick := 0
     static setupComponents := false
@@ -49,8 +50,9 @@ class AppLaunch {
             }
         }
         this.mode := this.LaunchMode()
-        EnvSet("TYPEMATE_LAUNCH_MODE", (this.mediaPath != "" || this.mediaToolAction != "") ? "background" : this.mode)
-        this.openDashboardOnStart := this.mode = "open" && this.mediaPath = "" && this.mediaToolAction = ""
+        backgroundAction := this.mediaPath != "" || this.mediaToolAction != "" || this.transcribePath != ""
+        EnvSet("TYPEMATE_LAUNCH_MODE", backgroundAction ? "background" : this.mode)
+        this.openDashboardOnStart := this.mode = "open" && !backgroundAction
         this.startedTick := A_TickCount
         TYPEMATE_STARTED_TICK := this.startedTick
     }
@@ -271,7 +273,7 @@ class AppLaunch {
         SetTimer(ObjBindMethod(this, "ConsumeDeleteJobSignal"), 400)
         SetTimer(ObjBindMethod(this, "ConsumeJobActionSignal"), 400)
         SetTimer(ObjBindMethod(this, "ConsumeTranscriptRewardSignals"), 400)
-        SetTimer(ObjBindMethod(this, "ConsumeEditorFeedbackSignals"), 100)
+        SetTimer(this.editorFeedbackTimer, 100)
         SetTimer(ObjBindMethod(this, "ConsumeParticipantResetPrompts"), 400)
         SetTimer(ObjBindMethod(this, "ConsumeShutdownSignal"), 400)
     }
@@ -585,7 +587,7 @@ class AppLaunch {
             this.participantResetPromptActive := true
             try {
                 NamesManager.RefreshExternalChanges(false)
-                if !NamesManager.IsFeatureEnabled() || !NamesManager.CustomCount() || Dashboard.HasUnsavedNames() {
+                if !NamesManager.CustomCount() || Dashboard.HasUnsavedNames() {
                     AppUtil.WriteTextAtomic(reply, "keep", "UTF-8-RAW")
                     return
                 }
@@ -623,19 +625,35 @@ class AppLaunch {
             catch
                 continue
 
-            if !RegExMatch(payload, "^([1-9][0-9]{0,8})\r?\n([1-9][0-9]{0,8})(?:\r?\n([1-9][0-9]{0,9})(?:\r?\n([1-9][0-9]{2,3})\r?\n(22|26|28))?)?$", &amounts)
-                continue
-            earned := Integer(amounts[1])
-            total := Integer(amounts[2])
-            if (earned <= total && Mod(earned, 300) = 0 && Mod(total, 300) = 0) {
-                tenths := amounts[3] != "" ? Integer(amounts[3]) : total * 10
-                if (tenths < total * 10 || tenths >= total * 10 + 3000)
-                    tenths := total * 10
-                bar := amounts[4] != "" ? { zoom: Integer(amounts[4]), height: Integer(amounts[5]) } : ""
-                NotificationCenter.Show("+" NotificationCenter.FormatTenge(earned * 10),
-                    NotificationCenter.FormatTenge(tenths), "reward", 2700, bar)
-            }
+            reward := this.ParseTranscriptReward(payload)
+            if IsObject(reward)
+                NotificationCenter.Show("+" NotificationCenter.FormatTenge(reward.earnedTiyn),
+                    NotificationCenter.FormatTenge(reward.documentTiyn), "reward", 2700, reward.bar)
         }
+    }
+
+    static ParseTranscriptReward(payload) {
+        if RegExMatch(payload, "^v2\r?\n([1-9][0-9]{0,8})\r?\n([1-9][0-9]{0,6})\r?\n([1-9][0-9]{0,14})(?:\r?\n([1-9][0-9]{2,3})\r?\n(22|26|28))?$", &amounts) {
+            ; Rate in tiyn, newly crossed thresholds and the rounded document amount.
+            rate := Integer(amounts[1])
+            earned := rate * Integer(amounts[2])
+            document := Integer(amounts[3])
+            if (rate > 100000000 || document < earned)
+                return false
+        } else {
+            ; Original format: full tenge for milestones, tenths for the document.
+            if !RegExMatch(payload, "^([1-9][0-9]{0,8})\r?\n([1-9][0-9]{0,8})(?:\r?\n([1-9][0-9]{0,9})(?:\r?\n([1-9][0-9]{2,3})\r?\n(22|26|28))?)?$", &amounts)
+                return false
+            earned := Integer(amounts[1]) * 100
+            total := Integer(amounts[2]) * 100
+            if (earned > total || Mod(earned, 30000) || Mod(total, 30000))
+                return false
+            document := amounts[3] != "" ? Integer(amounts[3]) * 10 : total
+            if (document < total || document >= total + 30000)
+                document := total
+        }
+        bar := amounts[4] != "" ? { zoom: Integer(amounts[4]), height: Integer(amounts[5]) } : ""
+        return { earnedTiyn: earned, documentTiyn: document, bar: bar }
     }
 
     static ConsumeShutdownSignal(*) {
@@ -668,7 +686,28 @@ class AppLaunch {
             return
         hwnd := 0
         title := ""
+        ; Stay responsive to the first key after a pause without scanning
+        ; the mailbox at keyboard rate while the editor sits idle.
+        static fast := false, lastScan := 0, prepared := false
+        card := NotificationCenter.editorFeedback
+        blocked := IsObject(card) && card.item.kind = "speaker-block"
+        interactive := blocked || VscodeIpc.editorInForeground
+        if fast != interactive {
+            fast := interactive
+            SetTimer(this.editorFeedbackTimer, fast ? 10 : 100)
+        }
+        ; Windows can take a while to open the audio endpoint for the first time.
+        ; Warm it once during an idle spell, or as soon as a block is visible.
+        if !prepared && fast && (blocked || A_TimeIdle > 1500) && NotificationSettings.TaskSoundsEnabled() {
+            prepared := true
+            SpeakerBlockSound.Prepare(AppPaths.TaskSoundPath("speaker-blocked"))
+        }
+        if fast && !blocked && A_TimeIdle > 1000 && A_TickCount - lastScan < 90
+            return
+        lastScan := A_TickCount
+        latestFix := 0
         latest := this.editorFeedbackLastStamp
+        latestPriority := 0
         latestPath := ""
         Loop Files, AppPaths.PersistentUserDataDir() "\editor-feedback-events\*.signal", "F" {
             if !hwnd {
@@ -681,32 +720,54 @@ class AppLaunch {
             if (title != "" && A_LoopFileSize <= 2048 && !this.SignalFileIsExpired(signalPath, 1))
                 try payload := FileRead(signalPath, "UTF-8")
             fields := StrSplit(payload, "`n", "`r")
+            if (fields.Length = 3 && (fields[3] = "manual-fix" || fields[3] = "speaker-blocked")) {
+                try FileDelete(signalPath)
+                catch
+                    continue
+                if (RegExMatch(fields[1], "^[1-9][0-9]{12}$") && fields[2] != "" && InStr(title, fields[2])) {
+                    if fields[3] = "manual-fix"
+                        latestFix := Max(latestFix, Integer(fields[1]))
+                    else if DllCall("GetForegroundWindow", "Ptr") = hwnd
+                        TaskNotificationSound.TryPlaySpeakerBlock(Integer(fields[1]), VscodeIpc.UnixTimeMillis())
+                }
+                continue
+            }
             if (fields.Length != 7 || !RegExMatch(fields[1], "^[1-9][0-9]{12}$")
                 || !RegExMatch(fields[2], "^[1-9][0-9]{2,3}$") || !RegExMatch(fields[3], "^(22|26|28)$")
-                || fields[4] = "" || !InStr(title, fields[4]) || !RegExMatch(fields[5], "^(hotstring-preview|correction)$")
-                || fields[6] = "" || fields[7] = "" || Integer(fields[1]) <= latest) {
+                || fields[4] = "" || !InStr(title, fields[4]) || !RegExMatch(fields[5], "^(hotstring-preview|correction|speaker-block|count-copy)$")
+                || fields[6] = "" || fields[7] = "" || Integer(fields[1]) <= this.editorFeedbackLastStamp) {
                 try FileDelete(signalPath)
                 continue
             }
+            ; Keep pending warnings and previews ahead of copy confirmations, regardless of directory order.
+            priority := fields[5] = "count-copy" ? 0 : 1
+            if priority < latestPriority || (priority = latestPriority && Integer(fields[1]) <= latest) {
+                try FileDelete(signalPath)
+                continue
+            }
+            latestPriority := priority
             if latestPath != ""
                 try FileDelete(latestPath)
             latestPath := signalPath
             latest := Integer(fields[1])
             feedback := fields
         }
+        if (latestFix && DllCall("GetForegroundWindow", "Ptr") = hwnd)
+            TaskNotificationSound.TryPlayManualFix(latestFix, VscodeIpc.UnixTimeMillis())
         if latestPath = ""
             return
         zoom := Integer(feedback[2])
         height := Integer(feedback[3])
-        if (feedback[5] = "hotstring-preview") {
-            if NotificationCenter.ShowEditorFeedback(hwnd, zoom, height, "hotstring", feedback[6], feedback[7], latestPath)
+        if (feedback[5] = "speaker-block" || feedback[5] = "hotstring-preview") {
+            kind := feedback[5] = "speaker-block" ? "speaker-block" : "hotstring"
+            if NotificationCenter.ShowEditorFeedback(hwnd, zoom, height, kind, feedback[6], feedback[7], latestPath)
                 this.editorFeedbackLastStamp := latest
         } else {
             try FileDelete(latestPath)
             catch
                 return
             this.editorFeedbackLastStamp := latest
-            NotificationCenter.ShowEditorFeedback(hwnd, zoom, height, "correction", feedback[6], feedback[7])
+            NotificationCenter.ShowEditorFeedback(hwnd, zoom, height, feedback[5], feedback[6], feedback[7])
         }
     }
 
@@ -794,14 +855,12 @@ class AppBootstrap {
     }
 
     static OpenDashboardIfNeeded() {
-        if !AppLaunch.openDashboardOnStart
-            return
-
         if AppLaunch.setupComponents && !WebView2Runtime.IsInstalled() {
             WebView2Runtime.installPromptShown := true
-            SafeCall("WebView2Runtime.Install", (*) => WebView2Runtime.Install())
+            SafeCall("WebView2Runtime.Install", (*) => WebView2Runtime.Install(!AppLaunch.openDashboardOnStart))
         }
-        SafeCall("Dashboard.OpenOnStartup", (*) => Dashboard.OpenOnStartup())
+        if AppLaunch.openDashboardOnStart
+            SafeCall("Dashboard.OpenOnStartup", (*) => Dashboard.OpenOnStartup())
     }
 
     static ScheduleDeferredInit() {
@@ -824,11 +883,12 @@ class AppBootstrap {
             SafeCall("SageSetup.StartSetup", (*) => SageSetup.StartSetup())
             if !VlcSetup.FindInstallation().found {
                 VlcSetup.installPromptShownThisRun := true
-                SafeCall("VlcSetup.Install", (*) => VlcSetup.Install())
+                SafeCall("VlcSetup.Install", (*) => VlcSetup.Install(!AppLaunch.openDashboardOnStart))
             }
-            try Dashboard.OpenWorkflowPanel("dependenciesPanel")
+            if AppLaunch.openDashboardOnStart
+                try Dashboard.OpenWorkflowPanel("dependenciesPanel")
         }
-        SafeCall("VlcSetup.Init", (*) => VlcSetup.Init())
+        SafeCall("VlcSetup.Init", (*) => VlcSetup.Init(!AppLaunch.openDashboardOnStart))
         ; Audio/device defaults must apply even while an old VLC is still running;
         ; they take effect on the next VLC process start.
         SafeCall("VlcSetup.ApplyConfig", (*) => VlcSetup.ApplyConfig(true))
@@ -882,7 +942,6 @@ class AppBootstrap {
     }
 
     static InitHotstrings() {
-        SafeCall("HotstringRuntime.ApplyUserOverrides", (*) => HotstringRuntime.ApplyUserOverrides())
         SafeCall("HotstringGuard.Init", (*) => HotstringGuard.Init())
     }
 
@@ -988,12 +1047,8 @@ class AppBootstrap {
             return
         }
 
-        ; Open the dashboard first so setup/confirm dialogs can parent to TypeMate
-        ; instead of Explorer (context-menu focus otherwise hides the prompt).
-        try Dashboard.Open()
-
         result := ""
-        try result := JobManager.CreateFromPath(mediaPath, false, "Контекстное меню")
+        try result := JobManager.CreateFromPath(mediaPath, true)
         catch as err {
             AppErrorHandler.Report("AppBootstrap.ScheduleTranscribeLaunch", err)
             try NotificationCenter.Show("Авторасшифровка", "Не удалось начать: " err.Message, "error", 5500)

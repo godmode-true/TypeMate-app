@@ -56,8 +56,31 @@ function Copy-DurableFile([string] $Source, [string] $Destination) {
     } finally { $inputStream.Dispose() }
 }
 
-function Write-UpdateStatus([string] $State, [string] $Version = "", [string] $Message = "") {
+function Write-UpdateStatus([string] $State, [string] $Version = "", [string] $Message = "", $Failure = $null) {
     $text = "[Update]`r`nState=$State`r`nVersion=$Version`r`nMessage=$Message`r`nWorkerPid=$PID`r`n"
+    if ($State -eq "error") {
+        try {
+            $facts = @("stage=update-$($updateTrace.Stage)", "powershell=$($PSVersionTable.PSVersion)")
+            if ($updateTrace.Target) { $facts += "target=$($updateTrace.Target)" }
+            if ($null -ne $Failure) {
+                for ($cause = $Failure.Exception; $null -ne $cause; $cause = $cause.InnerException) {
+                    $facts += "exception={0}:0x{1:X8}" -f $cause.GetType().FullName, $cause.HResult
+                    if ($cause -is [Net.WebException]) {
+                        $facts += "network=$($cause.Status)"
+                        if ($cause.Response -is [Net.HttpWebResponse]) { $facts += "http=$([int]$cause.Response.StatusCode)" }
+                    }
+                }
+                foreach ($frame in ($Failure.ScriptStackTrace -split '\r?\n')) {
+                    if ($frame -match 'update-release\.ps1:\D*(\d+)\s*$') { $facts += "frame=update-release.ps1:$($Matches[1])" }
+                }
+                $details = ($Failure.Exception.ToString(), $Failure.ScriptStackTrace -join ' ') -replace '[\x00-\x1f\x7f]', ' '
+                $text += "LocalDetails=$($details.Substring(0, [Math]::Min(4096, $details.Length)))`r`n"
+            }
+            $text += "Mode=$Mode`r`nFacts=$($facts -join '|')`r`n"
+        } catch {
+            # Reporting cannot prevent status publication or recovery.
+        }
+    }
     # AutoHotkey's IniRead uses the Windows profile API, which recognizes UTF-16LE BOM.
     $bytes = [Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes($text)
     Write-DurableBytes $statusPath $bytes
@@ -212,6 +235,7 @@ function Invoke-Check {
             }
             throw "Не удалось проверить обновления на GitHub."
         }
+        $updateTrace.Stage = "signature"
         $offer = Read-VerifiedOffer $download
         if ($null -ne $cached -and $cached.Version -gt $offer.Version) {
             $offer = $cached
@@ -261,19 +285,26 @@ function Test-Candidate([string] $Path) {
 }
 
 function Invoke-Prepare {
+    $updateTrace.Stage = "signature"
     $offer = Read-VerifiedOffer $offerPath
+    $updateTrace.Target = $offer.Version
+    $updateTrace.Stage = "verify"
     if ($offer.Version -le (Get-InstalledVersion)) { throw "Эта версия TypeMate уже установлена или устарела." }
     $download = Join-Path $updateDir "download-$([Guid]::NewGuid().ToString('N')).exe"
     try {
         $package = $packagePath
         try { Assert-MatchingPackage $package $offer }
         catch {
+            $updateTrace.Stage = "download"
             Receive-GitHubAsset "https://github.com/$releaseRepository/releases/download/v$($offer.Version)/$packageName" `
                 $download $offer.Size 180000
+            $updateTrace.Stage = "verify"
             Assert-MatchingPackage $download $offer
             $package = $download
         }
+        $updateTrace.Stage = "test"
         Test-Candidate $package
+        $updateTrace.Stage = "prepare"
         if ($package -eq $download) {
             if (Test-PlainFile $packagePath) { [IO.File]::Replace($download, $packagePath, [NullString]::Value) }
             else { [IO.File]::Move($download, $packagePath) }
@@ -333,6 +364,8 @@ function Restore-Transaction {
     }
     $oldVersion = Convert-ReleaseVersion $journal.previousVersion
     $newVersion = Convert-ReleaseVersion $journal.version
+    $updateTrace.Target = $newVersion
+    $updateTrace.Stage = "rollback"
     $currentHash = if (Test-PlainFile $executablePath) { Get-FileSha256 $executablePath } else { "" }
     $commit = Join-Path $updateDir "committed-$($journal.nonce).txt"
     $committed = (Test-PlainFile $commit) -and ([IO.FileInfo]::new($commit)).Length -eq 64 -and
@@ -406,11 +439,15 @@ function Wait-ForReadiness($Process, [string] $ReadyPath) {
 
 function Invoke-Apply {
     if (-not $ParentPid) { throw "Для обновления нужен запущенный TypeMate." }
+    $updateTrace.Stage = "signature"
     $offer = Read-VerifiedOffer $offerPath
+    $updateTrace.Target = $offer.Version
+    $updateTrace.Stage = "verify"
     $installed = Get-ExecutableVersion $executablePath
     if ($offer.Version -le $installed) { throw "Эта версия TypeMate уже установлена или устарела." }
     Assert-MatchingPackage $packagePath $offer
 
+    $updateTrace.Stage = "apply"
     $nonce = [Guid]::NewGuid().ToString('N')
     $journal = @{
         schema = 1
@@ -434,6 +471,7 @@ function Invoke-Apply {
         Register-Recovery
 
         [IO.File]::Replace($packagePath, $executablePath, [NullString]::Value)
+        $updateTrace.Stage = "restart"
         $candidate = Start-TypeMateProcess $executablePath "--update-boot=$nonce --background"
         Wait-ForReadiness $candidate (Join-Path $updateDir "ready-$nonce.txt")
         Write-DurableBytes (Join-Path $updateDir "committed-$nonce.txt") ($utf8.GetBytes($offer.Hash))
@@ -472,6 +510,7 @@ function Invoke-ReleaseWorker {
     $runOnceName = '!TypeMateUpdateRecovery'
     $managedRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "Programs\TypeMate"))
 
+    $updateTrace = @{ Stage = $Mode.ToLowerInvariant(); Target = "" }
     $mutex = $null
     $ownsMutex = $false
     $lock = $null
@@ -498,7 +537,7 @@ function Invoke-ReleaseWorker {
                     finally { if ($null -ne $parentProcess) { $parentProcess.Dispose() } }
                     $status = Restore-Transaction
                     try { Write-UpdateStatus @status }
-                    finally { if ($ParentPid) { (Start-TypeMateProcess $executablePath "").Dispose() } }
+                    finally { if ($ParentPid) { (Start-TypeMateProcess $executablePath "--background").Dispose() } }
                 }
             } elseif ($pending) {
                 throw "Сначала завершите восстановление предыдущего обновления TypeMate."
@@ -513,7 +552,7 @@ function Invoke-ReleaseWorker {
         } catch {
             $message = $_.Exception.Message -replace '[\x00-\x1f\x7f]', ' '
             if ($message.Length -gt 400) { $message = $message.Substring(0, 400) }
-            Write-UpdateStatus "error" "" $message
+            Write-UpdateStatus "error" "" $message $_
             return 1
         }
     } finally {

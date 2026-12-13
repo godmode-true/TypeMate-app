@@ -1,6 +1,7 @@
 const http = require("http");
 const https = require("https");
 const vscode = require("vscode");
+const { RIGHT_STATUS_PRIORITY } = require("./status-bar-order");
 const { parseSrtTime, isSubtitleGapPlaceholderText, stripSubtitleMarkup } = require("./srt-parse");
 const { hasExactVlcMediaIdentity, mediaIdentityForVlcStatus } = require("./typemate-status");
 const { exactSelectedProblem } = require("./problem-document-problems");
@@ -17,7 +18,7 @@ const DEFAULT_VLC_STATUS_URL = "http://127.0.0.1:8080/requests/status.xml";
 const DEFAULT_VLC_AUTH_HEADER = "Basic OjAwMDA=";
 const VLC_COMMAND_TIMEOUT_MS = 450;
 const VLC_TIMECODE_MOUSE_DEDUP_MS = 250;
-const VLC_SELECTION_SEEK_STATUS_BAR_PRIORITY = 10013;
+const VLC_SELECTION_SEEK_STATUS_BAR_PRIORITY = RIGHT_STATUS_PRIORITY.vlcSeek;
 const VLC_SELECTION_SEEK_MIN_CHARS = 2;
 const VLC_SELECTION_SEEK_UPDATE_DEBOUNCE_MS = 50;
 const VLC_SELECTION_SEEK_PARTIAL_MIN_WORDS = 3;

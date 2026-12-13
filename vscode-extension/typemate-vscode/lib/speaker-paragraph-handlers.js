@@ -1,8 +1,11 @@
 const vscode = require("vscode");
+const { placeCaretAfterEdit } = require("./transcript-view-state");
+const { updateSpeakerInputGuard, clearSpeakerInputGuard } = require("./speaker-input-guard");
 const {
   createClearSpeakerParagraphPlan,
   createDeleteSpeakerParagraphPlan,
   createSpeakerDraftBackspacePlan,
+  isRepeatedSpeakerDraft,
 } = require("./speaker-paragraph");
 
 let handlersConfig = {
@@ -21,13 +24,19 @@ function activeDraftPlan(editor = vscode.window.activeTextEditor) {
   if (document.languageId !== "plaintext" || !["file", "untitled"].includes(document.uri.scheme)) return null;
 
   const caret = editor.selection.active;
+  if (document.isClosed || caret.line >= document.lineCount) return null;
   const allowRepeatedSpeaker = draft?.document === document && draft.line === caret.line;
   if (!allowRepeatedSpeaker && !/:\s*$/u.test(document.lineAt(caret.line).text)) return null;
   return createSpeakerDraftBackspacePlan(document, caret, handlersConfig.readParticipantNames(), { allowRepeatedSpeaker });
 }
 
 function updateDraftContext() {
-  const enabled = Boolean(activeDraftPlan());
+  const editor = vscode.window.activeTextEditor;
+  const plan = activeDraftPlan(editor);
+  const enabled = Boolean(plan);
+  const blocked = enabled && isRepeatedSpeakerDraft(editor.document, plan) &&
+    vscode.workspace.getConfiguration("typemate", editor.document.uri).get("blockRepeatedSpeakerInput", true);
+  updateSpeakerInputGuard(blocked && vscode.window.state.focused ? editor : null);
   if (draftContext !== enabled) {
     draftContext = enabled;
     void vscode.commands.executeCommand("setContext", "typemate.speakerDraftBackspace", enabled);
@@ -60,6 +69,11 @@ function registerSpeakerDraftBackspace(context) {
   draftContext = null;
   updateDraftContext();
   context.subscriptions.push(
+    { dispose: clearSpeakerInputGuard },
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("typemate.blockRepeatedSpeakerInput")) updateDraftContext();
+    }),
+    vscode.window.onDidChangeWindowState(updateDraftContext),
     vscode.workspace.onDidChangeTextDocument(trackSpeakerDraft),
     vscode.window.onDidChangeTextEditorSelection((event) => {
       if (event.textEditor !== vscode.window.activeTextEditor) return;
@@ -106,8 +120,7 @@ async function applySpeakerParagraphEdit(createPlan) {
   if (!changed) {
     return;
   }
-  editor.selection = new vscode.Selection(cursor, cursor);
-  editor.revealRange(new vscode.Range(cursor, cursor), vscode.TextEditorRevealType.Default);
+  placeCaretAfterEdit(editor, cursor);
 }
 
 async function handleClearSpeakerParagraph() {

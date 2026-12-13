@@ -1,5 +1,5 @@
 class TranscriptMediaDuration {
-    static Read(mediaPath) {
+    static Read(mediaPath, timeoutMs := 8000) {
         attributes := FileExist(mediaPath)
         if (attributes = "" || InStr(attributes, "D"))
             return 0
@@ -15,7 +15,7 @@ class TranscriptMediaDuration {
         try {
             ffmpeg := MediaActions.FindFfmpeg()
             if (ffmpeg != "")
-                return MediaActions.ProbeDuration(mediaPath, ffmpeg, 8000)
+                return MediaActions.ProbeDuration(mediaPath, ffmpeg, timeoutMs)
         }
         return 0
     }

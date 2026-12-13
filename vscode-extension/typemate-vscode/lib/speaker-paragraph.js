@@ -3,6 +3,7 @@ const { isBlankLine } = require("./problem-shared");
 const { parseSpeakerLabelCandidateInLine } = require("./local-text-problems");
 const { speakerLabelKeySet } = require("./subtitle-speaker-labels");
 const { normalizeWord } = require("./text-normalize");
+const { extractSpeakerNameFromLine, normalizeSpeakerName } = require("./duplicate-speaker-problems");
 
 function participantLabels(names) {
   const labels = new Set();
@@ -157,6 +158,15 @@ function createSpeakerDraftBackspacePlan(document, caret, names, { allowRepeated
   return null;
 }
 
+// A same-line draft plan already verifies the speaker, the caret after
+// the colon and an empty reply. Never protect a completed transcript line.
+function isRepeatedSpeakerDraft(document, plan) {
+  if (!plan || plan.start.line === 0 || plan.start.line !== plan.end.line) return false;
+  const line = plan.start.line;
+  const previous = extractSpeakerNameFromLine(document.lineAt(line - 1).text);
+  return Boolean(previous) && normalizeSpeakerName(previous) === normalizeSpeakerName(document.lineAt(line).text);
+}
+
 function findContainingTranscriptParagraphLineRange(document, activeLine, names) {
   if (!document || activeLine < 0 || activeLine >= document.lineCount) {
     return null;
@@ -201,4 +211,5 @@ module.exports = {
   createClearSpeakerParagraphPlan,
   createDeleteSpeakerParagraphPlan,
   createSpeakerDraftBackspacePlan,
+  isRepeatedSpeakerDraft,
 };

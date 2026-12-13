@@ -16,21 +16,17 @@ class DashboardAppCssResponsive {
                 }
 
                 @media (max-width: 1180px) {
-                    :root {
-                        --brand-mark-size: 36px;
-                    }
-
                     .app {
-                        grid-template-columns: clamp(240px, 22vw, 300px) minmax(0, 1fr);
-                    }
-
-                    .sidebar {
-                        padding: var(--sidebar-pad-y) var(--sidebar-pad-x);
+                        grid-template-columns: clamp(240px, 22vw, 248px) minmax(0, 1fr);
+                        --page-gap: var(--space-3);
                     }
 
                     .brand {
                         gap: var(--space-2);
-                        margin-bottom: var(--section-gap);
+                    }
+
+                    .nav-group-label {
+                        padding-inline: var(--space-2);
                     }
 
                     .brand-mark {
@@ -47,12 +43,8 @@ class DashboardAppCssResponsive {
                     .nav-extras-toggle {
                         min-height: 36px;
                         padding-block: var(--sidebar-tab-pad-y);
-                        padding-inline: var(--sidebar-tab-pad-x);
+                        padding-inline: var(--space-2);
                         gap: var(--space-2);
-                    }
-
-                    .content {
-                        padding-bottom: var(--space-6);
                     }
 
                     .hotstring-conflict-entry-header {
@@ -77,23 +69,6 @@ class DashboardAppCssResponsive {
                         grid-template-columns: minmax(84px, .24fr) minmax(0, 1fr) minmax(96px, auto) 32px;
                         gap: var(--space-2);
                         padding: var(--space-3);
-                    }
-
-                    .hotstring-global-results-header:not(.name-dictionary-results-header),
-                    .hotstring-result-row:not(.name-dictionary-result-row),
-                    .hotstring-category-results-header,
-                    .hotstring-category-result-row {
-                        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(160px, max-content);
-                        gap: var(--space-2);
-                    }
-
-                    .hotstring-category-results-header,
-                    .hotstring-category-result-row {
-                        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(160px, max-content);
-                    }
-
-                    .hotstring-result-trailing {
-                        display: contents;
                     }
 
                     .dependency-row,
@@ -200,42 +175,15 @@ class DashboardAppCssResponsive {
                         overflow-wrap: anywhere;
                     }
 
-                    .hotstring-category-result-row,
                     .hotstring-conflict-entry,
-                    .hotstring-category-results-header,
                     .hotstring-conflict-entry-header,
                     .archive-row,
                     .hotkey-row {
                         grid-template-columns: 1fr;
                     }
 
-                    .hotstring-category-results-header,
                     .hotstring-conflict-entry-header {
                         display: none;
-                    }
-
-                    .hotstring-category-results .hotstring-category-result-row {
-                        grid-template-columns: minmax(0, 1fr) auto;
-                        gap: var(--space-1) var(--space-3);
-                    }
-
-                    .hotstring-category-result-row :is(.hotstring-result-abbr, .hotstring-result-replacement, .hotstring-result-mode) {
-                        grid-column: 1;
-                        min-height: 0;
-                        justify-content: start;
-                        text-align: start;
-                        line-height: var(--leading-ui);
-                    }
-
-                    .hotstring-category-result-row .hotstring-result-replacement {
-                        white-space: normal;
-                        overflow-wrap: anywhere;
-                    }
-
-                    .hotstring-category-result-row .hotstring-result-actions {
-                        grid-column: 2;
-                        grid-row: 1 / span 3;
-                        width: auto;
                     }
 
                     .hotstring-form {
@@ -313,8 +261,7 @@ class DashboardAppCssResponsive {
                     }
 
                     .job-card-preview {
-                        min-width: 128px;
-                        max-width: 180px;
+                        width: 128px;
                     }
 
                     .job-card-title-line {
@@ -362,6 +309,7 @@ class DashboardAppCssResponsive {
 
                 @media (max-width: 760px) {
                     .app {
+                        --sidebar-pad-y: var(--space-2);
                         grid-template-columns: 1fr;
                         grid-template-rows: auto minmax(0, 1fr);
                     }
@@ -373,13 +321,28 @@ class DashboardAppCssResponsive {
                         gap: var(--space-2);
                         border-right: 0;
                         border-bottom: 1px solid var(--line);
-                        padding: var(--space-3) var(--content-pad-x);
-                        max-height: clamp(112px, 40vh, 280px);
+                        padding: var(--sidebar-pad-y) var(--content-pad-x);
+                        max-height: clamp(100px, 34vh, 248px);
                         overflow-y: auto;
                     }
 
                     .brand {
-                        margin-bottom: 0;
+                        display: none;
+                    }
+
+                    .tabs {
+                        display: grid;
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: var(--space-1) var(--space-2);
+                    }
+
+                    .nav-primary,
+                    .nav-extras[open] {
+                        grid-column: 1 / -1;
+                    }
+
+                    .nav-extras[open] + .nav-utility {
+                        grid-column: 1 / -1;
                     }
 
                     .global-progress {
@@ -387,7 +350,7 @@ class DashboardAppCssResponsive {
                     }
 
                     .nav-primary {
-                        grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
                     }
 
                     .nav-group-label {
@@ -402,11 +365,12 @@ class DashboardAppCssResponsive {
                     }
 
                     .nav-utility {
-                        grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+                        grid-column: span 2;
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
 
                     .nav-extras-toggle {
-                        width: fit-content;
+                        width: 100%;
                         max-width: 100%;
                         gap: var(--space-2);
                     }
@@ -452,8 +416,8 @@ class DashboardAppCssResponsive {
                         font-size: var(--text-page-title);
                     }
 
-                    .content {
-                        padding-bottom: var(--space-5);
+                    .app {
+                        --content-pad-x: var(--space-3);
                     }
 
                     .dashboard-toolbar-row {
@@ -471,11 +435,20 @@ class DashboardAppCssResponsive {
                         white-space: normal;
                     }
 
+                    #hotstringsPanel .page-actions {
+                        display: grid;
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+
+                    #hotstringGlobalAddToggle {
+                        grid-column: 1 / -1;
+                    }
+
                     .page-header,
                     .hotkeys-toolbar,
                     .hotstring-toolbar,
                     .hotstring-modal-toolbar,
-                    .hotstring-dashboard-toolbar {
+                    .hotstring-dashboard > .hotstring-dashboard-toolbar {
                         display: grid;
                         grid-template-columns: 1fr;
                         gap: var(--row-gap);
@@ -507,6 +480,7 @@ class DashboardAppCssResponsive {
 
                     .hotstring-modal > .hotstring-modal-header .modal-header-actions .primary-button {
                         flex: 1 1 auto;
+                        width: auto;
                     }
 
                     .modal-header h2,
@@ -534,21 +508,12 @@ class DashboardAppCssResponsive {
 
                     .hotstring-conflict-entry,
                     .hotstring-duplicate-row,
-                    .hotstring-global-results-header:not(.name-dictionary-results-header),
-                    .hotstring-result-row:not(.name-dictionary-result-row),
-                    .hotstring-category-results-header,
-                    .hotstring-category-result-row,
                     .transcript-style-form,
                     .transcript-style-automatic-item,
                     .transcript-style-manual-item,
                     .transcript-autocorrect-form,
                     .topic-row {
                         grid-template-columns: 1fr;
-                    }
-
-                    .hotstring-global-results-header:not(.name-dictionary-results-header),
-                    .hotstring-category-results-header {
-                        display: none;
                     }
 
                     .transcript-style-rule-context {
@@ -559,27 +524,6 @@ class DashboardAppCssResponsive {
                     .transcript-style-match-options {
                         margin-left: 0;
                         flex-wrap: wrap;
-                    }
-
-                    .hotstring-result-row,
-                    .hotstring-category-result-row {
-                        gap: var(--space-2);
-                    }
-
-                    .hotstring-result-trailing {
-                        grid-template-columns: 1fr;
-                        gap: var(--space-2);
-                    }
-
-                    .hotstring-result-mode {
-                        text-align: left;
-                        padding-inline-end: 0;
-                    }
-
-                    .hotstring-result-category {
-                        justify-self: start;
-                        text-align: left;
-                        padding-inline: 0;
                     }
 
                     .hotstring-result-actions {
@@ -640,19 +584,25 @@ class DashboardAppCssResponsive {
                     }
                 }
 
-                @media (max-width: 520px) {
-                    .hotstring-category-results .hotstring-category-result-row {
-                        grid-template-columns: minmax(0, 1fr);
-                    }
-
-                    .hotstring-category-result-row .hotstring-result-actions {
-                        grid-column: 1;
-                        grid-row: auto;
-                        justify-self: start;
-                    }
-
+                @container (max-width: 550px) {
                     #namesPanel {
                         --names-columns: 1;
+                    }
+                }
+
+                @media (max-width: 520px) {
+                    #jobPanel .page-actions {
+                        display: grid;
+                        grid-template-columns: minmax(0, 1fr) auto;
+                        width: 100%;
+                    }
+
+                    #jobPanel [data-action="newJobFromFile"] {
+                        grid-column: 1 / -1;
+                    }
+
+                    #jobPanel [data-action="openJobsDir"] {
+                        width: 100%;
                     }
 
                     .respondent-reset {
@@ -660,16 +610,7 @@ class DashboardAppCssResponsive {
                     }
                 }
 
-                @media (max-width: 420px) {
-                    .nav-group-label,
-                    .tab kbd {
-                        display: none;
-                    }
-
-                    .tab {
-                        min-width: 92px;
-                    }
-
+                @media (max-width: 580px) {
                     .job-card {
                         grid-template-columns: minmax(0, 1fr);
                     }
@@ -678,8 +619,7 @@ class DashboardAppCssResponsive {
                         width: 100%;
                         height: auto;
                         min-width: 0;
-                        min-height: 0;
-                        max-width: none;
+                        min-height: calc(var(--control-height) * 2);
                         max-height: calc(var(--control-height) * 3);
                         border-radius: calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px) 0 0;
                     }
@@ -692,6 +632,29 @@ class DashboardAppCssResponsive {
                     .job-card-more {
                         margin-inline-start: auto;
                     }
+                }
+
+                @media (max-width: 470px) {
+                    .tabs {
+                        grid-template-columns: min(132px, 42%) minmax(0, 1fr);
+                    }
+
+                    .nav-utility {
+                        grid-column: span 1;
+                    }
+
+                    .nav-extras-toggle {
+                        padding-inline: var(--space-1);
+                    }
+
+                    .nav-group-label,
+                    .tab kbd {
+                        display: none;
+                    }
+
+                    .tab {
+                        min-width: 0;
+                    }
 
                     .primary-button,
                     .secondary-button,
@@ -700,7 +663,7 @@ class DashboardAppCssResponsive {
                     .hotstring-action,
                     .hotkey-reset,
                     .hotkey-capture,
-                    .setting-action,
+                    .setting-action:not(.settings-group-reset),
                     .names-action,
                     .job-action {
                         min-width: 0;

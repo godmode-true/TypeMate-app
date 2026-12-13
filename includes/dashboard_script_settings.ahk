@@ -87,26 +87,13 @@ class DashboardScriptSettings {
                     });
                 }
 
-                function topicRowName(row) {
-                    var title = row && row.querySelector ? row.querySelector('.topic-title') : null;
-                    var text = title ? title.textContent.trim() : '';
-                    return text || (row && row.dataset ? row.dataset.id : 'категория');
-                }
-
                 function toggleTopicRow(row) {
                     if (!row || !row.dataset.id) {
                         return;
                     }
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
-
                     var enabled = row.dataset.enabled !== 'true';
                     syncTopicRow(row, enabled);
-                    setHotstringWindowMessage('Категория «' + topicRowName(row) + '» ' + (enabled ? 'включена.' : 'отключена.'), false, false);
                     chrome.webview.postMessage('set|' + row.dataset.id + '|' + (enabled ? '1' : '0'));
-                    requestHotstringDashboard(true);
                 }
 
                 function onSettingCheckboxChange(event) {
@@ -175,7 +162,8 @@ class DashboardScriptSettings {
                     pendingConfirmAction = typeof onAccept === 'function' ? onAccept : null;
                     pendingConfirmCancel = typeof onCancel === 'function' ? onCancel : null;
                     confirmModalTitle.textContent = options.title || 'Выполнение операции';
-                    confirmModalSubtitle.textContent = options.subtitle || 'Последствия выбранной операции для данных приложения.';
+                    confirmModalSubtitle.textContent = options.subtitle || '';
+                    confirmModalSubtitle.classList.toggle('is-hidden', !options.subtitle);
                     confirmModalMessage.textContent = options.message || '';
                     confirmModalAccept.textContent = options.acceptText || 'Подтвердить';
                     confirmModalCancel.textContent = options.cancelText || 'Отменить';
@@ -228,9 +216,9 @@ class DashboardScriptSettings {
                 function settingConfirmation(action, job) {
                     if (action === 'deleteJob') {
                         return {
-                            title: 'Удаление записи',
-                            subtitle: 'Удаление выбранной записи и связанных файлов из хранилища TypeMate.',
-                            message: 'Файл «' + ((job && job.name) || 'этот файл') + '» и связанные файлы в папке TypeMate будут удалены.',
+                            title: 'Удалить запись?',
+                            subtitle: 'Из хранилища TypeMate будут удалены запись и связанные с ней файлы.',
+                            message: (job && job.name) || 'Выбранная запись',
                             acceptText: 'Удалить',
                             danger: true
                         };
@@ -246,9 +234,9 @@ class DashboardScriptSettings {
                     }
                     if (action === 'deleteAllJobs') {
                         return {
-                            title: 'Удаление всех записей',
-                            subtitle: 'Очистка списка работ, расшифровок и служебных файлов.',
-                            message: 'Все записи, расшифровки и служебные файлы из папки TypeMate будут удалены. Сокращения и настройки останутся.',
+                            title: 'Удалить все записи?',
+                            subtitle: 'Сокращения и настройки останутся.',
+                            message: 'Все записи, расшифровки и служебные файлы из папки TypeMate будут удалены.',
                             acceptText: 'Удалить',
                             danger: true
                         };

@@ -177,7 +177,7 @@ class WordExport {
             document.TrackRevisions := false
             this.FillHeaders(document, name, FormatTime(A_Now, "dd.MM.yyyy"))
             content := document.Content
-            document.Range(content.Start, content.End - 1).Text := text
+            document.Range(content.Start, content.End - 1).Text := SocialProfile.Annotate(text)
             this.FormatTranscript(document)
             document.Repaginate()
             this.UpdatePageNumbers(document)
@@ -239,6 +239,36 @@ class WordExport {
         this.StyleMatches(document, text, "(*ANYCRLF)(?m)^[A-ZА-ЯЁ][^:\r\n]*:", "bold")
         this.StyleMatches(document, text, "\[[^\[\]\r\n]*\]", "italic")
         this.StyleMatches(document, text, "i)\(НРЗБ[ \t\x{00A0}]+\d{2,}:[0-5]\d:[0-5]\d\)", "unclear")
+        if InStr(text, "[@")
+            this.LinkProfiles(document, text)
+    }
+
+    static LinkProfiles(document, text) {
+        links := []
+        sites := Map()
+        try sites := SocialProfile.ReadIndex()
+        catch as err
+            AppErrorHandler.Report("WordExport.ReadProfileSites", err)
+        position := 1
+        while RegExMatch(text, "(?<!\[)\[@(" SocialProfile.handle ")\](?![\](])", &match, position) {
+            position := match.Pos(0) + match.Len(0)
+            start := match.Pos(0)  ; zero-based Word offset of @, just after [
+            from := Max(1, start - 160)
+            prefix := SubStr(text, from, start - from)
+            address := SocialProfile.Address(prefix, match[1], sites)
+            if address != ""
+                links.Push({ start: start, label: "@" match[1], address: address })
+        }
+        ; Hyperlink field codes shift all subsequent Word ranges. Link only
+        ; the handle, after other formatting and working from right to left.
+        loop links.Length {
+            item := links.Pop()
+            anchor := document.Range(item.start, item.start + StrLen(item.label))
+            if !(anchor.Text == item.label)
+                continue
+            link := document.Hyperlinks.Add(anchor, item.address)
+            link.Range.Font.Italic := true
+        }
     }
 
     static StyleMatches(document, text, pattern, style) {

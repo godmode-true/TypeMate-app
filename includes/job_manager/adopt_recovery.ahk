@@ -10,6 +10,8 @@
 
     static AdoptAnyExistingMediaPreparation() {
         for job in this.Jobs() {
+            if (job.status != "transcribing" && job.status != "preparing" && !this.JobMediaPreparationPid(job.id))
+                continue
             if this.AdoptExistingMediaPreparation(job)
                 return true
         }
@@ -80,15 +82,8 @@
         if !IsObject(job)
             return false
 
-        storedPid := this.JobTranscriptionPid(job.id)
-        if storedPid && ProcessExist(storedPid) {
-            this.transcriptionPid := storedPid
-            this.transcriptionJobId := job.id
-            this.StartTranscriptionMonitor()
-            return true
-        }
-
-        foundPid := this.FindExistingTranscriptionPid(job)
+        pids := this.FindExistingTranscriptionPids(job)
+        foundPid := pids.Length ? pids[1] : 0
         if foundPid {
             this.transcriptionPid := foundPid
             this.transcriptionJobId := job.id
@@ -104,15 +99,8 @@
         if !IsObject(job)
             return false
 
-        storedPid := this.JobMediaPreparationPid(job.id)
-        if storedPid && ProcessExist(storedPid) {
-            this.mediaPreparationPid := storedPid
-            this.mediaPreparationJobId := job.id
-            this.StartMediaPreparationMonitor()
-            return true
-        }
-
-        foundPid := this.FindExistingMediaPreparationPid(job)
+        pids := this.FindExistingMediaPreparationPids(job)
+        foundPid := pids.Length ? pids[1] : 0
         if foundPid {
             this.mediaPreparationPid := foundPid
             this.mediaPreparationJobId := job.id
@@ -186,7 +174,12 @@
             return true
 
         pid := this.JobTranscriptionPid(jobId)
-        return pid && ProcessExist(pid)
+        if !pid || !ProcessExist(pid)
+            return false
+        for worker in this.FindExistingTranscriptionPids({ dir: this.JobDir(jobId) })
+            if (pid = worker)
+                return true
+        return false
     }
 
     static IsMediaPreparationRunning(jobId) {
@@ -197,7 +190,12 @@
             return true
 
         pid := this.JobMediaPreparationPid(jobId)
-        return pid && ProcessExist(pid)
+        if !pid || !ProcessExist(pid)
+            return false
+        for worker in this.FindExistingMediaPreparationPids({ dir: this.JobDir(jobId) })
+            if (pid = worker)
+                return true
+        return false
     }
 
 

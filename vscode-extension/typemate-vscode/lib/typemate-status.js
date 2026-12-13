@@ -3,13 +3,15 @@ const { sanitizeStatusBarText, truncateStatusBarText } = require("./hotstring-hi
 
 const MEDIA_OUTPUT_SUFFIXES = ["-vlc-video", "-vlc-light", "-speech-clean", "_enhanced"];
 
-function formatTypeMateAppStatusText() {
-  return "TypeMate ●";
+function formatTypeMateAppStatusText(isRunning = true, action) {
+  if (isRunning && action === "stopJob") return "TypeMate $(debug-stop)";
+  if (isRunning && action === "pausePolishJob") return "TypeMate $(debug-pause)";
+  return isRunning ? "TypeMate ●" : "$(play) Запустить TypeMate";
 }
 
 function formatTypeMateAppStatusTooltip(isRunning) {
   return isRunning
-    ? "TypeMate запущен. Нажмите для действий или отключения."
+    ? "TypeMate запущен. Нажмите, чтобы открыть меню."
     : "TypeMate не запущен. Нажмите, чтобы запустить.";
 }
 
@@ -126,16 +128,20 @@ function statusBarTooltip(job, readiness = {}) {
     const progressLine = job.progressText || statusBarProgressText(job).replace(/^\$\([^)]+\)\s*/u, "");
     return `${title}\n${progressLine}\nКлик: ${primary.label.toLowerCase()} (как в дашборде).`;
   }
+  if (job.status === "failed" || job.status === "cancelled") {
+    const outcome = job.status === "failed" ? "Ошибка распознавания." : "Распознавание остановлено.";
+    return [title, outcome, job.progressText, "Нажмите, чтобы открыть действия по файлу."].filter(Boolean).join("\n");
+  }
   if (readiness.autocompleteReady) {
-    return `${title}\nРасшифровка готова. Подсказки следующего слова включены.\n«ИИ-проверка» в TypeMate необязательна.\nНажмите, чтобы открыть действия по файлу.`;
+    return `${title}\nСубтитры готовы для автодополнения.\nНажмите, чтобы открыть действия по файлу.`;
   }
   if (readiness.hasSubtitle) {
-    return `${title}\nРасшифровка готова.\nНажмите, чтобы открыть действия по файлу.`;
+    return `${title}\nСубтитры готовы.\nНажмите, чтобы открыть действия по файлу.`;
   }
   if (job.progressText) {
     return `${title}\n${job.progressText}\nНажмите, чтобы открыть действия по файлу.`;
   }
-  return `${title}\nTypeMate готовит автодополнения в фоне.\nНажмите, чтобы открыть действия по файлу.`;
+  return `${title}\nНажмите, чтобы открыть действия по файлу.`;
 }
 
 function resolveStatusBarPrimaryJobAction(job) {
@@ -409,12 +415,10 @@ function describeVlcMedia(value) {
   const pathCandidates = status
     ? [status.mediaPath, status.mediaUri, status.uri]
     : [String(value || "")];
-  let mediaValue = "";
   let pathKey = "";
   for (const candidate of pathCandidates) {
     const normalized = normalizeMediaPath(candidate);
     if (normalized) {
-      mediaValue = String(candidate || "");
       pathKey = normalized;
       break;
     }

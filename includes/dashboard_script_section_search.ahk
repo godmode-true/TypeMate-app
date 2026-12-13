@@ -12,10 +12,11 @@ class DashboardScriptSectionSearch {
                     { id: 'hotkeysPanel', rows: '.hotkey-row', title: 'h3', input: 'hotkeySearch' },
                     { id: 'dependenciesPanel', rows: '.dependency-row', title: '.setting-title', placeholder: 'Плеер, модель или другой компонент' },
                     { id: 'settingsPanel', rows: '.settings-row', title: '.setting-title', placeholder: 'Название или описание настройки', groups: '.vscode-settings-group' },
-                    { id: 'quickStartPanel', rows: '.quick-start-chapter', title: 'h2' },
-                    { id: 'helpPanel', rows: '.help-card', title: '.help-summary-title', placeholder: 'Поиск по шагам и подсказкам' },
+                    { id: 'quickStartPanel', guide: true, rows: '.quick-start-chapter', title: 'h2' },
+                    { id: 'helpPanel', guide: true, rows: '.help-card', title: '.help-summary-title', placeholder: 'Поиск по шагам и подсказкам' },
                     { id: 'archivePanel', rows: '.archive-row', title: '.archive-title', placeholder: 'Название или описание категории' }
                 ];
+                var dashboardWorkSections = dashboardSearchSections.filter(section => !section.guide);
                 var dashboardSearchRoot = document.getElementById('dashboardWideSearch');
                 var dashboardSearchInput = document.getElementById('dashboardSearch');
                 var dashboardSearchResults = document.getElementById('dashboardSearchResults');
@@ -61,8 +62,12 @@ class DashboardScriptSectionSearch {
 
                 function filterDashboardSection(section) {
                     var panel = document.getElementById(section.id);
-                    var query = normalizeDashboardSearch(sectionSearchInput(section).value);
+                    var field = sectionSearchInput(section);
+                    var query = normalizeDashboardSearch(field.value);
                     var rows = Array.from(panel.querySelectorAll(section.rows));
+                    if (section.id === 'jobPanel' || section.id === 'archivePanel') {
+                        field.closest('.dashboard-section-toolbar').hidden = !query && rows.length < 2 && document.activeElement !== field;
+                    }
                     var matches = rows.filter(function (row) {
                         var match = !query || sectionSearchRowMatches(section, row, query);
                         row.classList.toggle('is-dashboard-search-hidden', !match);
@@ -88,7 +93,7 @@ class DashboardScriptSectionSearch {
                 function refreshDashboardSearchPanel(panelId) {
                     var section = dashboardSearchSections.find(function (item) { return item.id === panelId; });
                     var field = section && sectionSearchInput(section);
-                    if (field && section.placeholder && field.value.trim()) {
+                    if (field && section.placeholder && (field.value.trim() || panelId === 'jobPanel' || panelId === 'archivePanel')) {
                         filterDashboardSection(section);
                     }
                     if (document.activeElement === dashboardSearchInput && dashboardSearchInput.value.trim()) {
@@ -162,7 +167,7 @@ class DashboardScriptSectionSearch {
                     }
 
                     var items = document.createDocumentFragment();
-                    dashboardSearchSections.forEach(function (section) {
+                    dashboardWorkSections.forEach(function (section) {
                         var results = dashboardSearchSectionResults(section, rawQuery, query);
                         var rows = sectionSearchInput(section) ? results.matches.slice(0, 6) : results.matches;
                         if (results.matches.length > rows.length) {
@@ -244,7 +249,11 @@ class DashboardScriptSectionSearch {
                         empty.setAttribute('role', 'status');
                         empty.textContent = 'Ничего не найдено.';
                         panel.querySelector('.page-header').after(toolbar, empty);
-                        sectionSearchInput(section).addEventListener('input', function () { filterDashboardSection(section); });
+                        var input = sectionSearchInput(section);
+                        input.addEventListener('input', function () { filterDashboardSection(section); });
+                        if (section.id === 'jobPanel' || section.id === 'archivePanel') {
+                            toolbar.hidden = panel.querySelectorAll(section.rows).length < 2;
+                        }
                     });
 
                     document.addEventListener('click', function (event) {

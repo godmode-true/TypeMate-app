@@ -12,6 +12,7 @@ class AppUpdate {
     static workerStartedAt := ""
     static progress := ""
     static completedUpdate := false
+    static reportPid := 0
     static trayLabel := "Проверить обновления TypeMate"
 
     static IsManaged() {
@@ -27,6 +28,85 @@ class AppUpdate {
 
     static StatePath(leaf) {
         return A_ScriptDir "\updates\" leaf
+    }
+
+    static Diagnostics() {
+        return SetupDiagnostics(this.Version(), TypeMateReportDeployment(), AppPaths.LocalAppDataDir() "\TypeMate\Setup")
+    }
+
+    static ReporterRunning() {
+        if this.reportPid {
+            try return ProcessGetPath(this.reportPid) = A_ScriptFullPath
+            this.reportPid := 0
+        }
+        return false
+    }
+
+    static SendReports() {
+        reports := this.Diagnostics()
+        if !reports.Enabled() || !FileExist(reports.directory "\*.pending")
+            return
+        if this.ReporterRunning()
+            return
+        pid := 0
+        HiddenProcess.Run(AppUtil.QuoteArg(A_ScriptFullPath) " --retry-reports", A_ScriptDir, &pid)
+        this.reportPid := pid
+    }
+
+    static ReportFailure(mode, message, facts := [], err := "", details := "") {
+        if !this.IsManaged()
+            return
+        reports := this.Diagnostics()
+        if !facts.Length && this.acceptedVersion != ""
+            facts.Push("target=" this.acceptedVersion)
+        return reports.Failure("", "update-" StrLower(mode), 1, message, err, facts, details,
+            ObjBindMethod(this, "SendReports"))
+    }
+
+    ; Apply may finish after the original process exits. Read the last worker result
+    ; before a new check replaces it, including on installations with an older worker.
+    static ReviewResult(mode := "", workerPid := 0, deferred := false) {
+        if !this.IsManaged()
+            return
+        file := this.StatePath("status.ini")
+        state := this.ReadStatus()
+        if state.name != "error"
+            return
+        pid := IniRead(file, "Update", "WorkerPid", "")
+        if !IsInteger(pid) || (workerPid && pid != workerPid)
+            return
+        reports := this.Diagnostics()
+        stamp := pid "-" FileGetTime(file, "M")
+        if IniRead(reports.settings, "Reports", "LastUpdate", "") = stamp
+            return
+        DirCreate(reports.directory)
+        IniWrite(stamp, reports.settings, "Reports", "LastUpdate")
+        if deferred
+            return
+        raw := IniRead(file, "Update", "Facts", "")
+        if mode = "" {
+            mode := IniRead(file, "Update", "Mode", "")
+            previous := IniRead(reports.settings, "Reports", "PreviousWorker", "")
+            if mode = "" && RegExMatch(previous, "^(\d+)-(Apply|Recover)-([0-9.]*)$", &worker) && worker[1] = pid {
+                mode := worker[2]
+                if worker[3] != ""
+                    raw := "target=" worker[3]
+            }
+            if mode = "" && InStr(state.message, "восстановлена после прерванного обновления")
+                mode := "Recover"
+        }
+        if !RegExMatch(mode, "^(Check|Prepare|Apply|Recover)$")
+            return
+        if mode = "Check" && !this.manualCheck {
+            if state.message = "Не удалось проверить обновления на GitHub."
+                return
+            ; Repeated background checks of one bad release should not flood the inbox.
+            last := IniRead(reports.settings, "Reports", "BackgroundCheck", "")
+            if last != "" && DateDiff(A_NowUTC, last, "Hours") < 24
+                return
+            IniWrite(A_NowUTC, reports.settings, "Reports", "BackgroundCheck")
+        }
+        return this.ReportFailure(mode, state.message, StrSplit(raw, "|"), , IniRead(file, "Update", "LocalDetails", ""))
     }
 
     static AllowStartup() {
@@ -49,10 +129,13 @@ class AppUpdate {
 
         A_IconHidden := true
         EnvSet("TYPEMATE_LAUNCH_MODE", AppLaunch.LaunchMode())
+        try this.ReviewResult()
         pid := 0
         try this.LaunchWorker("Recover", DllCall("GetCurrentProcessId", "UInt"), &pid)
-        catch as err
+        catch as err {
             AppErrorHandler.Report("AppUpdate.Recover", err)
+            try this.ReportFailure("Recover", err.Message, , err)
+        }
         return false
     }
 
@@ -80,7 +163,14 @@ class AppUpdate {
         if !this.IsManaged()
             return
 
+        ; An in-app upgrade replaces only the EXE. Keep the previous recovery
+        ; worker until ConfirmBoot has committed the new executable.
+        AppAssets.InstallLiteralAsset("scripts\update-release.ps1", A_ScriptDir "\update-release.ps1", true)
         A_TrayMenu.Add(this.trayLabel, (*) => this.OnAction())
+        if TypeMateReportDeployment() != ""
+            A_TrayMenu.Add("Отчёты о сбоях установки и обновлений…", (*) => this.ReportSettings())
+        try this.Diagnostics().Clean()
+        try this.SendReports()
         if this.completedUpdate {
             NotificationCenter.FinishProgress()
             this.Notify("TypeMate обновлён", "Установлена версия " this.Version() ".", "success")
@@ -93,9 +183,16 @@ class AppUpdate {
         SetTimer(() => this.Check(), 30 * 60 * 1000)
     }
 
+    static ReportSettings() {
+        try this.Diagnostics().Choose()
+        catch
+            this.Notify("Отчёты TypeMate", "Не удалось сохранить выбор.", "error")
+    }
+
     static Check(manual := false) {
         if this.workerPid || this.acceptedVersion != ""
             return
+        try this.ReviewResult()
         this.manualCheck := manual
         this.BeginWorker("Check")
     }
@@ -145,6 +242,8 @@ class AppUpdate {
     }
 
     static HasActiveWork() {
+        if this.ReporterRunning()
+            return true
         for pid in [VibeSetup.installPid, VibeSetup.modelDownloadPid, DeepFilterSetup.downloadPid, SageSetup.setupPid] {
             if pid && ProcessExist(pid)
                 return true
@@ -153,6 +252,8 @@ class AppUpdate {
             || IsObject(JobManager.RunningJob()) || JobManager.mediaPreparationPid
             || JobManager.transcriptionPid || JobManager.polishRunningJobId != ""
             || MediaActions.IsActive() || Dashboard.HasUnsavedNames() || Dashboard.nativeDialogActive
+            || HotstringCreateDialog.IsOpen() || FindReplaceDialog.IsOpen()
+            || IsObject(NameInputDialog.activePromptState) || TranscriptionSetupDialog.promptActive
             || DashboardBridge.userConfigBusy || ShellContextMenu.win11Registering || IsObject(ThemedDialog.activeState)
     }
 
@@ -174,8 +275,12 @@ class AppUpdate {
             return true
         } catch as err {
             AppErrorHandler.Report("AppUpdate." mode, err)
-            if mode != "Check" || this.manualCheck
-                this.Notify("Обновление TypeMate", "Не удалось запустить проверку или установку.", "error")
+            if mode != "Check" || this.manualCheck {
+                shown := false
+                try shown := this.ReportFailure(mode, err.Message, , err)
+                if !shown
+                    this.Notify("Обновление TypeMate", "Не удалось запустить проверку или установку.", "error")
+            }
             return false
         }
     }
@@ -196,6 +301,13 @@ class AppUpdate {
         if parentPid
             command .= " -ParentPid " parentPid
         HiddenProcess.Run(command, A_ScriptDir, &pid)
+        if mode = "Apply" || mode = "Recover" {
+            try {
+                reports := this.Diagnostics()
+                DirCreate(reports.directory)
+                IniWrite(pid "-" mode "-" this.acceptedVersion, reports.settings, "Reports", "PreviousWorker")
+            }
+        }
     }
 
     static Poll(*) {
@@ -216,6 +328,7 @@ class AppUpdate {
         }
 
         mode := this.operation
+        finishedPid := this.workerPid
         SetTimer(this.workerPoll, 0)
         this.workerPid := 0
         this.operation := ""
@@ -236,6 +349,9 @@ class AppUpdate {
         ; Apply cannot replace the executable until this process exits. If work
         ; delayed shutdown past the worker's timeout, keep the accepted request.
         applyTimedOut := mode = "Apply" && this.applyBlockedByWork && state.name = "error"
+        shown := false
+        if state.name = "error"
+            try shown := this.ReviewResult(mode, finishedPid, applyTimedOut)
         if this.acceptedVersion != "" && (prepared || applyTimedOut) {
             this.ContinueAcceptedUpdate()
             return
@@ -246,7 +362,7 @@ class AppUpdate {
             this.SetTray("")
             if this.manualCheck
                 this.Notify("TypeMate обновлён", "Установлена актуальная версия " this.Version() ".")
-        } else if (mode != "Check" || this.manualCheck) {
+        } else if !shown && (mode != "Check" || this.manualCheck) {
             this.Notify("Обновление TypeMate", state.message != "" ? state.message : "Попробуйте ещё раз.", "error")
         }
     }

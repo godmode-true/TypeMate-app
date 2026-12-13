@@ -12,6 +12,7 @@ const {
   normalizeMediaPath,
 } = require("./typemate-status");
 const { findSubtitleBlockIndex, prepareSubtitleCommasForTyping } = require("./srt-parse");
+const { isSubtitleGap } = require("./subtitle-word-timing");
 
 const VLC_STATUS_CACHE_MS = 350;
 const VLC_STATUS_PAUSED_CACHE_MS = 750;
@@ -545,10 +546,13 @@ function getCurrentSubtitleContextForVlcStatus(vlcStatus, token) {
     };
   }
   const isPaused = statusState.toLowerCase() === "paused";
-  const activeCue = subtitle.blocks[findSubtitleBlockIndex(subtitle.blocks, currentTime)];
+  const blockIndex = findSubtitleBlockIndex(subtitle.blocks, currentTime);
+  const activeCue = subtitle.blocks[blockIndex];
   const activeCueWords = activeCue && activeCue.start <= currentTime ? activeCue.words : [];
   let result;
-  if (isPaused) {
+  if (isSubtitleGap(subtitle.blocks, blockIndex, currentTime)) {
+    result = { ...baseContext, job, subtitleKey, currentTime, activeCueWords, contextStatus: "subtitle-gap" };
+  } else if (isPaused) {
     const words = contextConfig.getSubtitleWordsNearTimeWithAdjacentBlocksOnPause(subtitle.blocks, currentTime);
     result = {
       ...baseContext,

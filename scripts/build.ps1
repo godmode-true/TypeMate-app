@@ -1,9 +1,10 @@
 param(
     [switch] $DesktopShortcut,
     [switch] $RestartRunningExe,
-    [switch] $BackgroundRestart,
+    [switch] $BackgroundRestart = $true,
     [switch] $SkipSelfTest,
-    [switch] $PackageOnly
+    [switch] $PackageOnly,
+    [string] $ReportDeploymentId = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,6 +12,7 @@ Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot "build-cache.ps1")
 . (Join-Path $PSScriptRoot "ahk-build-runtime.ps1")
+$ReportDeploymentId = Get-TypeMateReportDeployment $ReportDeploymentId
 . (Join-Path $PSScriptRoot "typemate-shortcuts.ps1")
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -311,16 +313,7 @@ if ((Test-Path -LiteralPath $hyphenEngineBuilder) -and (Test-Path -LiteralPath $
 }
 
 $extensionSourceDir = Join-Path $repoRoot "vscode-extension\typemate-vscode"
-$vsixInputs = @(
-    (Join-Path $extensionSourceDir "package.json")
-    (Join-Path $extensionSourceDir "extension.js")
-    (Join-Path $extensionSourceDir "README.md")
-    (Join-Path $extensionSourceDir "tenge.woff")
-    (Join-Path $extensionSourceDir "icon.png")
-    (Join-Path $extensionSourceDir "lib")
-    (Join-Path $extensionSourceDir "dictionaries")
-    $vscodeVsixBuilder
-)
+$vsixInputs = @(& $vscodeVsixBuilder -ListInputs) + $vscodeVsixBuilder
 if (Test-BuildStepFresh -RepoRoot $repoRoot -CacheKey "vscode-vsix" -InputPaths $vsixInputs -OutputPaths @($vscodeVsixResource)) {
     Write-Host "VS Code extension VSIX up to date (cache hit)."
 } else {
@@ -427,6 +420,7 @@ if ($validateExitCode -ne 0) {
 $versionedSource = Join-Path $repoRoot (".typemate-build-" + [guid]::NewGuid().ToString("N") + ".ahk")
 try {
     $buildText = ";@Ahk2Exe-SetVersion $releaseVersion.0`r`n" + [IO.File]::ReadAllText($source)
+    $buildText = $buildText.Replace("__REPORT_DEPLOYMENT__", $ReportDeploymentId)
     [IO.File]::WriteAllText($versionedSource, $buildText, [Text.UTF8Encoding]::new($true))
     $compilerArguments = '/in "{0}" /out "{1}" /base "{2}" /icon "{3}" /silent' -f $versionedSource, $output, $base, $icon
     $compiler = Start-Process -FilePath $ahk2Exe -ArgumentList $compilerArguments -WindowStyle Hidden -Wait -PassThru
@@ -463,6 +457,14 @@ if (-not $SkipSelfTest) {
         $info.RedirectStandardError = $true
         foreach ($mode in @("install", "morphology")) {
             $testRoot = Join-Path $smokeDir $mode
+            if ($mode -eq "morphology") {
+                # Simulate an interrupted asset update in the isolated second install.
+                $runtimeDir = Join-Path $testRoot "Local\TypeMate\Runtime"
+                [IO.Directory]::CreateDirectory($runtimeDir) | Out-Null
+                $asset = Join-Path $runtimeDir "hyphen_engine.json"
+                [IO.File]::WriteAllText($asset, "previous")
+                [IO.File]::WriteAllText("$asset.pending", "interrupted")
+            }
             $info.Arguments = if ($mode -eq "install") { "--self-test" } else { "--self-test --with-morphology" }
             $info.EnvironmentVariables["TYPEMATE_SELF_TEST_ROOT"] = $testRoot
             $selfTest = [System.Diagnostics.Process]::Start($info)
@@ -480,11 +482,16 @@ if (-not $SkipSelfTest) {
                     throw "Compiled exe $mode self-test failed with exit code $($selfTest.ExitCode)."
                 }
             } finally { $selfTest.Dispose() }
+            if ($mode -eq "morphology" -and
+                ((Test-Path -LiteralPath "$asset.pending") -or
+                 (Get-FileHash -LiteralPath $asset).Hash -ne (Get-FileHash -LiteralPath (Join-Path $resourcesDir "hyphen_engine.json")).Hash)) {
+                throw "Compiled exe reused a partial runtime asset."
+            }
             if ($mode -eq "install" -and (Test-Path -LiteralPath (Join-Path $testRoot "Roaming\TypeMate\morph-temp"))) {
                 throw "Installation self-test started the optional Russian morphology worker."
             }
         }
-        Write-Host "Compiled exe passed installation and morphology self-tests from clean directories."
+        Write-Host "Compiled exe passed clean installation, interrupted asset recovery and morphology self-tests."
     } finally {
         $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
         $resolvedSmoke = (Resolve-Path -LiteralPath $smokeDir).Path

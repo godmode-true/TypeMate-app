@@ -97,20 +97,6 @@ function participantNameInSpeakerLabel(lineText, exceptionKeys = new Set()) {
     : null;
 }
 
-function collectNewParticipantNames(document, names, exceptionKeys) {
-  const seen = new Set(names.map(normalizeWord));
-  const candidates = [];
-  for (let line = 0; line < document.lineCount; line += 1) {
-    const label = participantNameInSpeakerLabel(documentLineText(document, line), exceptionKeys);
-    const key = label && normalizeWord(label.name);
-    if (key && !seen.has(key)) {
-      seen.add(key);
-      candidates.push(label.name);
-    }
-  }
-  return candidates;
-}
-
 function firstNaturalSpeakerNameWord(value) {
   const candidate = speakerNameCandidateFromLabel(value);
   const match = candidate.match(/^[\p{L}\p{M}]+(?:[-‐‑’'][\p{L}\p{M}]+)*/u);
@@ -391,7 +377,13 @@ function findSingleLetterWordRanges(document, options = {}) {
   const result = [];
 
   for (let line = 0; line < document.lineCount; line += 1) {
-    const lineText = documentLineText(document, line);
+    const cached = options.lineCache?.[line];
+    if (cached?.singleLetters) {
+      for (const match of cached.singleLetters) result.push(match);
+      continue;
+    }
+    const first = result.length;
+    const lineText = cached?.text ?? documentLineText(document, line);
     const speakerLabel = parseSpeakerLabelCandidateInLine(lineText);
     const pattern = new RegExp(WORD_TOKEN_PATTERN.source, WORD_TOKEN_PATTERN.flags);
     let match;
@@ -420,6 +412,7 @@ function findSingleLetterWordRanges(document, options = {}) {
         word,
       });
     }
+    if (cached) cached.singleLetters = result.slice(first);
   }
 
   return result;
@@ -519,7 +512,6 @@ module.exports = {
   firstNaturalSpeakerNameWord,
   speakerNameCandidateFromLabel,
   participantNameInSpeakerLabel,
-  collectNewParticipantNames,
   isBuiltInTechnicalSpeakerLabel,
   isKnownSpeakerName,
   findUnknownSpeakerNameRanges,

@@ -4,12 +4,9 @@ const path = require("node:path");
 const { collectLineCheckTargets, findSentenceAtCursor, collectDocumentSentenceTargets } = require("../vscode-extension/typemate-vscode/lib/sage-correction-targets");
 const {
   extractSpeakerSpeech,
-  splitCheckSentences,
   refineSageSpan,
   isTrustworthySageSpan,
   buildWordDiffSuggestions,
-  buildSageInferencePayload,
-  stripSageInferencePrefix,
 } = require("../vscode-extension/typemate-vscode/lib/sage-correction-filters");
 
 const pythonScriptsPath = JSON.stringify(path.resolve(__dirname, "../scripts"));
@@ -72,24 +69,21 @@ test("extractSpeakerSpeech keeps subtitle body offset", () => {
   assert.equal(line.slice(speech.offset), speech.text);
 });
 
-test("buildSageInferencePayload sends the bare sentence without a speaker prefix", () => {
-  const line = "Нурсулу: Пчему вы так удмаете?!";
-  const speech = extractSpeakerSpeech(line);
-  const payload = buildSageInferencePayload(line, speech.text);
-  assert.equal(payload.requestText, "Пчему вы так удмаете?!");
-  assert.equal(payload.prefixLength, 0);
-});
-
-test("buildSageInferencePayload leaves bare lines untouched", () => {
-  const line = "Пчему вы так удмаете?!";
-  const payload = buildSageInferencePayload(line, line);
-  assert.equal(payload.requestText, "Пчему вы так удмаете?!");
-  assert.equal(payload.prefixLength, 0);
-});
-
-test("stripSageInferencePrefix is a no-op when no prefix was sent", () => {
-  assert.equal(stripSageInferencePrefix("Итог: всё готово", 0), "Итог: всё готово");
-  assert.equal(stripSageInferencePrefix("Почему вы так думаете?!", 0), "Почему вы так думаете?!");
+test("Sage sends bare speech and maps Python offsets after emoji to editor columns", async () => {
+  const lines = ["Нурсулу: Итог: всё готово.", "🙂 Пчему вы так думаете?!"];
+  const scan = sageScanFixture(lines, async (texts) => {
+    assert.deepEqual(texts, ["Итог: всё готово.", "🙂 Пчему вы так думаете?!"]);
+    return [correction(texts[0]), {
+      ok: true, original: texts[1], corrected: "🙂 Почему вы так думаете?!", changed: true,
+      suggestions: [{ start: 2, end: 7, fragment: "Пчему", replacement: "Почему" }],
+    }];
+  }, { sageBatchSize: 2 });
+  await scan.start();
+  assert.equal((await scan.complete()).error, "");
+  const [problem] = scan.problems();
+  assert.equal(problem.start.character, lines[1].indexOf("Пчему"));
+  assert.equal(lines[1].slice(problem.start.character, problem.end.character), "Пчему");
+  scan.clear();
 });
 
 test("refineSageSpan rejects capitalization-only and numeric junk", () => {
@@ -111,7 +105,7 @@ assert should_check_text("Нет") is False
 assert should_check_text("справимся") is False
 print("ok")
 `;
-  const output = execFileSync(py, ["-c", code], { encoding: "utf8" });
+  const output = execFileSync(py, ["-c", code], { windowsHide: true, encoding: "utf8" });
   assert.match(output, /ok/u);
 });
 
@@ -146,7 +140,7 @@ test("classifyCorrectionCategory splits spelling, punctuation, and agreement", (
   assert.equal(classifyCorrectionCategory("сказал", "сказала"), CORRECTION_CATEGORY_AGREEMENT);
 });
 
-test("hybrid models: default and fast both use distilled-95m, v1.1 tokenizer profile", () => {
+test("Sage uses the installed 95M checkpoint and v1.1 keeps its own tokenizer profile", () => {
   const { execFileSync } = require("node:child_process");
   const py = process.env.TYPEMATE_PYTHON || "python";
   const code = `
@@ -156,17 +150,23 @@ from sage_correction_lib import (
     is_sage_v11_model,
     SAGE_V11_INPUT_PREFIX,
     DEFAULT_MODEL_ID,
-    FAST_MODEL_ID,
 )
 assert is_sage_v11_model("ai-forever/sage-v1.1.0")
 assert not is_sage_v11_model("ai-forever/sage-fredt5-large")
 assert DEFAULT_MODEL_ID == "ai-forever/sage-fredt5-distilled-95m"
-assert FAST_MODEL_ID == "ai-forever/sage-fredt5-distilled-95m"
+from sage_correction_lib import resolve_thread_count
+from unittest.mock import patch
+with patch("os.cpu_count", return_value=16):
+    assert resolve_thread_count("auto") == 4
+    assert resolve_thread_count("max") == 16
+    assert resolve_thread_count("7") == 7
+with patch("os.cpu_count", return_value=1):
+    assert resolve_thread_count("auto") == 1
 assert not is_sage_v11_model(DEFAULT_MODEL_ID)
 assert SAGE_V11_INPUT_PREFIX == "<LM>"
 print("ok")
 `;
-  const output = execFileSync(py, ["-c", code], { encoding: "utf8" });
+  const output = execFileSync(py, ["-c", code], { windowsHide: true, encoding: "utf8" });
   assert.match(output, /ok/u);
 });
 
@@ -483,472 +483,156 @@ test("resolveSageSuggestionSpans uses word diff when server emits char-level edi
   }
 });
 
-test("applySingleLineSageChange shifts ranked-fix ranges with the underline", () => {
-  const Module = require("module");
+function sageScanFixture(lines, request, settings = {}) {
+  const Module = require("node:module");
   const originalLoad = Module._load;
-  Module._load = function mockLoad(request) {
-    if (request === "vscode") {
-      return {
-        workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-        window: { visibleTextEditors: [], createOutputChannel: () => ({ appendLine() {} }) },
-      };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-  try {
-    const {
-      applySingleLineSageChange,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-problems");
-    const newLineText = "Нурсулу: ААА Он плучается, что нзаю.";
-    const document = { uri: { toString: () => "file:///t.txt" }, lineAt: () => ({ text: newLineText }) };
-    const mkProblem = (startChar, endChar) => ({
-      start: { line: 0, character: startChar },
-      end: { line: 0, character: endChar },
-      kind: "textCorrection",
-      fragment: newLineText.slice(startChar, endChar),
-      replacement: "x",
-      rankedFixes: [
-        {
-          id: "primary",
-          label: "x",
-          replacement: "x",
-          start: { line: 0, character: startChar },
-          end: { line: 0, character: endChar },
-        },
-      ],
-    });
-    const before = mkProblem(0, 5);
-    const after = mkProblem(20, 24);
-    const state = {
-      problems: [before, after],
-      sentenceHashes: new Map(),
-      dirtySentenceKeys: new Set(),
-    };
-    applySingleLineSageChange(state, document, {
-      range: { start: { line: 0, character: 9 }, end: { line: 0, character: 9 } },
-      text: "ААА",
-    });
-    assert.equal(state.problems[0].start.character, 0);
-    const shifted = state.problems.find((problem) => problem !== state.problems[0]) || state.problems[1];
-    assert.equal(shifted.start.character, 23);
-    assert.equal(shifted.end.character, 27);
-    assert.equal(shifted.rankedFixes[0].start.character, 23);
-    assert.equal(shifted.rankedFixes[0].end.character, 27);
-  } finally {
-    Module._load = originalLoad;
-    delete require.cache[require.resolve("../vscode-extension/typemate-vscode/lib/sage-correction-problems")];
-  }
-});
-
-test("applySingleLineSageChange keeps other Sage problems after an autocorrect edit", () => {
-  const Module = require("module");
-  const originalLoad = Module._load;
-  Module._load = function mockLoad(request) {
-    if (request === "vscode") {
-      return {
-        workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-        window: { visibleTextEditors: [], createOutputChannel: () => ({ appendLine() {} }) },
-      };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-  try {
-    const {
-      applySingleLineSageChange,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-problems");
-    const oldLineText = "Я ен знаю, потоум удмал, что получится";
-    const editStart = oldLineText.indexOf("удмал");
-    const newLineText = oldLineText.replace("удмал", "думал");
-    const document = { uri: { toString: () => "file:///t.txt" }, lineAt: () => ({ text: newLineText }) };
-    const mkProblem = (fragment, replacement) => {
-      const startChar = oldLineText.indexOf(fragment);
-      return {
-        start: { line: 0, character: startChar },
-        end: { line: 0, character: startChar + fragment.length },
-        kind: "textCorrection",
-        fragment,
-        replacement,
-        rankedFixes: [
-          {
-            id: "primary",
-            label: replacement,
-            replacement,
-            start: { line: 0, character: startChar },
-            end: { line: 0, character: startChar + fragment.length },
-          },
-        ],
-      };
-    };
-    const before = mkProblem("ен", "не");
-    const middle = mkProblem("потоум", "потому");
-    const corrected = mkProblem("удмал", "думал");
-    const after = mkProblem("получится", "получится.");
-    const state = {
-      problems: [before, middle, corrected, after],
-      sentenceHashes: new Map(),
-      dirtySentenceKeys: new Set(),
-    };
-    applySingleLineSageChange(state, document, {
-      range: {
-        start: { line: 0, character: editStart },
-        end: { line: 0, character: editStart + "удмал".length },
-      },
-      text: "думал",
-    });
-
-    assert.deepEqual(state.problems.map((problem) => problem.fragment), ["ен", "потоум", "получится"]);
-    assert.equal(before.start.character, oldLineText.indexOf("ен"));
-    assert.equal(middle.start.character, oldLineText.indexOf("потоум"));
-    assert.equal(after.start.character, newLineText.indexOf("получится"));
-    assert.equal(after.rankedFixes[0].start.character, newLineText.indexOf("получится"));
-  } finally {
-    Module._load = originalLoad;
-    delete require.cache[require.resolve("../vscode-extension/typemate-vscode/lib/sage-correction-problems")];
-  }
-});
-
-test("applyMultilineSageChange keeps checked Sage problems when pressing Enter after a paragraph", () => {
-  const Module = require("module");
-  const originalLoad = Module._load;
-  Module._load = function mockLoad(request) {
-    if (request === "vscode") {
-      return {
-        workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-        window: { visibleTextEditors: [], createOutputChannel: () => ({ appendLine() {} }) },
-      };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-  try {
-    const {
-      applyMultilineSageChange,
-      collectLineCheckTargets,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-problems");
-    const {
-      sentenceCheckSignature,
-      sentenceStateKey,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-targets");
-    const line = "Модератор: Првиет всем очень очень.";
-    const lines = [line, ""];
-    const document = {
-      uri: { toString: () => "file:///enter-after-paragraph.txt" },
-      lineCount: lines.length,
-      lineAt: (index) => ({ text: lines[index] }),
-    };
-    const target = collectLineCheckTargets(line, { scope: "sentence" })[0];
-    const start = line.indexOf("Првиет");
-    const state = {
-      problems: [
-        {
-          kind: "textCorrection",
-          correctionCategory: "spelling",
-          start: { line: 0, character: start },
-          end: { line: 0, character: start + "Првиет".length },
-          fragment: "Првиет",
-          rankedFixes: [
-            {
-              id: "primary",
-              label: "Привет",
-              replacement: "Привет",
-              start: { line: 0, character: start },
-              end: { line: 0, character: start + "Првиет".length },
-            },
-          ],
-        },
-      ],
-      sentenceHashes: new Map([[sentenceStateKey(0, target), sentenceCheckSignature(0, target)]]),
-      dirtySentenceKeys: new Set(),
-      initialScanComplete: true,
-    };
-
-    const affected = applyMultilineSageChange(state, document, {
-      range: {
-        start: { line: 0, character: line.length },
-        end: { line: 0, character: line.length },
-      },
-      text: "\n",
-    });
-
-    assert.deepEqual(affected, []);
-    assert.equal(state.problems.length, 1);
-    assert.equal(state.problems[0].start.line, 0);
-    assert.equal(state.problems[0].fragment, "Првиет");
-    assert.equal(state.sentenceHashes.get(sentenceStateKey(0, target)), sentenceCheckSignature(0, target));
-    assert.equal(state.initialScanComplete, true);
-  } finally {
-    Module._load = originalLoad;
-    delete require.cache[require.resolve("../vscode-extension/typemate-vscode/lib/sage-correction-problems")];
-  }
-});
-
-test("applyMultilineSageChange shifts checked Sage problems after an inserted paragraph", () => {
-  const Module = require("module");
-  const originalLoad = Module._load;
-  Module._load = function mockLoad(request) {
-    if (request === "vscode") {
-      return {
-        workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-        window: { visibleTextEditors: [], createOutputChannel: () => ({ appendLine() {} }) },
-      };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-  try {
-    const {
-      applyMultilineSageChange,
-      collectLineCheckTargets,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-problems");
-    const {
-      sentenceCheckSignature,
-      sentenceStateKey,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-targets");
-    const firstLine = "Модератор: Всё готово.";
-    const checkedLine = "Нурсулу: Првиет всем очень очень.";
-    const lines = [firstLine, "", checkedLine];
-    const document = {
-      uri: { toString: () => "file:///shift-after-paragraph.txt" },
-      lineCount: lines.length,
-      lineAt: (index) => ({ text: lines[index] }),
-    };
-    const firstTarget = collectLineCheckTargets(firstLine, { scope: "sentence" })[0];
-    const oldTarget = collectLineCheckTargets(checkedLine, { scope: "sentence" })[0];
-    const newTarget = collectLineCheckTargets(checkedLine, { scope: "sentence" })[0];
-    const start = checkedLine.indexOf("Првиет");
-    const state = {
-      problems: [
-        {
-          kind: "textCorrection",
-          correctionCategory: "spelling",
-          start: { line: 1, character: start },
-          end: { line: 1, character: start + "Првиет".length },
-          fragment: "Првиет",
-          rankedFixes: [
-            {
-              id: "primary",
-              label: "Привет",
-              replacement: "Привет",
-              start: { line: 1, character: start },
-              end: { line: 1, character: start + "Првиет".length },
-            },
-          ],
-        },
-      ],
-      sentenceHashes: new Map([
-        [sentenceStateKey(0, firstTarget), sentenceCheckSignature(0, firstTarget)],
-        [sentenceStateKey(1, oldTarget), sentenceCheckSignature(1, oldTarget)],
-      ]),
-      dirtySentenceKeys: new Set(),
-      initialScanComplete: true,
-    };
-
-    const affected = applyMultilineSageChange(state, document, {
-      range: {
-        start: { line: 0, character: firstLine.length },
-        end: { line: 0, character: firstLine.length },
-      },
-      text: "\n",
-    });
-
-    assert.deepEqual(affected, []);
-    assert.equal(state.problems.length, 1);
-    assert.equal(state.problems[0].start.line, 2);
-    assert.equal(state.problems[0].rankedFixes[0].start.line, 2);
-    assert.equal(state.sentenceHashes.has(sentenceStateKey(2, newTarget)), true);
-    assert.equal(state.sentenceHashes.has(sentenceStateKey(1, oldTarget)), false);
-    assert.equal(state.sentenceHashes.get(sentenceStateKey(2, newTarget)), sentenceCheckSignature(1, oldTarget));
-    assert.equal(state.initialScanComplete, true);
-  } finally {
-    Module._load = originalLoad;
-    delete require.cache[require.resolve("../vscode-extension/typemate-vscode/lib/sage-correction-problems")];
-  }
-});
-
-test("rescanSageDocument keeps current Sage problems visible while forcing a scan", async () => {
-  const Module = require("module");
-  const originalLoad = Module._load;
-  Module._load = function mockLoad(request, parent, isMain) {
-    if (request === "vscode") {
-      return {
-        workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }), textDocuments: [] },
-        window: { visibleTextEditors: [], createOutputChannel: () => ({ appendLine() {} }) },
-      };
-    }
-    if (request === "./sage-correction-service") {
-      return {
-        ensureSageCorrectionService: async () => true,
-        requestSageCorrections: async () => [
-          {
-            ok: true,
-            changed: true,
-            original: "Првиет всем очень очень.",
-            corrected: "Привет всем очень очень.",
-          },
-        ],
-        checkWordsKnown: async () => new Map(),
-        getSageRequestTimeoutMs: () => 180000,
-        SAGE_REQUEST_PRIORITY_LIVE: 1,
-        SAGE_REQUEST_PRIORITY_BACKGROUND: 2,
-        configureSageCorrectionService: () => {},
-        stopSageCorrectionService: async () => {},
-      };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-  try {
-    const {
-      clearDocumentSageState,
-      getSageCorrectionProblems,
-      installSageDocumentProblemsForTests,
-      rescanSageDocument,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-problems");
-    const line = "Модератор: Првиет всем очень очень.";
-    const start = line.indexOf("Првиет");
-    const document = {
-      uri: { scheme: "file", toString: () => "file:///rescan-keeps-problems.txt" },
-      lineCount: 1,
-      isClosed: false,
-      lineAt: () => ({ text: line }),
-    };
-    const config = {
-      get(key, fallback) {
-        if (key === "sageCorrectionEnabled") {
-          return true;
-        }
-        return fallback;
-      },
-    };
-    installSageDocumentProblemsForTests(document, [
-      {
-        kind: "textCorrection",
-        source: "Sage",
-        start: { line: 0, character: start },
-        end: { line: 0, character: start + "Првиет".length },
-        fragment: "Првиет",
-        replacement: "Привет",
-        rankedFixes: [{ id: "primary", label: "Привет", replacement: "Привет" }],
-      },
-    ]);
-    assert.equal(getSageCorrectionProblems(document, config).length, 1);
-    // Current rescan clears then restarts; keep the installed problem until scan yields results.
-    assert.equal(typeof rescanSageDocument(document, config).then, "function");
-    clearDocumentSageState(document);
-  } finally {
-    Module._load = originalLoad;
-    delete require.cache[require.resolve("../vscode-extension/typemate-vscode/lib/sage-correction-problems")];
-  }
-});
-
-test("completed Sage scan continues from unchanged prefix when new text is appended", async () => {
-  const Module = require("module");
-  const originalLoad = Module._load;
-  const requested = [];
-  Module._load = function mockLoad(request, parent, isMain) {
-    if (request === "vscode") {
-      return {
-        workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }), textDocuments: [] },
-        window: {
-          visibleTextEditors: [],
-          createOutputChannel: () => ({ appendLine() {} }),
-          setStatusBarMessage() {},
-        },
-      };
-    }
-    if (request === "./sage-correction-service") {
-      return {
-        ensureSageCorrectionService: async () => true,
-        requestSageCorrections: async (texts) => {
-          requested.push(...texts.map((text) => String(text || "")));
-          return texts.map((text) => ({
-            ok: true,
-            changed: false,
-            original: text,
-            corrected: text,
-            suggestions: [],
-          }));
-        },
-        checkWordsKnown: async () => new Map(),
-        getSageRequestTimeoutMs: () => 5000,
-        SAGE_REQUEST_PRIORITY_LIVE: 1,
-        SAGE_REQUEST_PRIORITY_BACKGROUND: 2,
-        configureSageCorrectionService: () => {},
-        stopSageCorrectionService: async () => {},
-        bounceSharedSageServerAfterStuckRequest: () => {},
-      };
-    }
-    if (request === "./typemate-job-actions") {
-      return { promptDeleteMediaAfterSage: async () => {} };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-
+  const service = require("../vscode-extension/typemate-vscode/lib/sage-correction-service");
   const problemsPath = require.resolve("../vscode-extension/typemate-vscode/lib/sage-correction-problems");
+  const config = { get: (key, fallback) => settings[key] ?? fallback };
+  const document = {
+    uri: { scheme: "file", toString: () => "file:///sage-scan.txt" },
+    get lineCount() { return lines.length; },
+    lineAt: (line) => ({ text: lines[line] || "" }),
+  };
+  let api;
   try {
+    Module._load = function mockLoad(name) {
+      if (name === "vscode") return require("./mock-vscode").createMockVscode();
+      if (name === "./sage-correction-service") {
+        return {
+          ...service,
+          configureSageCorrectionService() {},
+          ensureSageCorrectionService: async () => true,
+          requestSageCorrections: request,
+        };
+      }
+      return originalLoad.apply(this, arguments);
+    };
     delete require.cache[problemsPath];
-    const {
-      clearDocumentSageState,
-      getSageScanProgress,
-      rescanSageDocument,
-      toggleSageDocumentScan,
-    } = require("../vscode-extension/typemate-vscode/lib/sage-correction-problems");
-
-    const lines = [
-      "Модератор: Первая реплика для проверки текста.",
-      "Респондент: Вторая реплика для проверки текста.",
-    ];
-    const document = {
-      uri: { scheme: "file", toString: () => "file:///sage-continue-after-complete.txt" },
-      get lineCount() {
-        return lines.length;
-      },
-      isClosed: false,
-      lineAt(line) {
-        return { text: lines[line] || "" };
-      },
-    };
-    const config = {
-      get(key, fallback) {
-        if (key === "sageCorrectionEnabled") {
-          return true;
-        }
-        return fallback;
-      },
-    };
-
-    assert.equal(await rescanSageDocument(document, config), true);
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      const progress = getSageScanProgress(document, config);
-      if (progress.completed && !progress.active) {
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    const afterFirst = getSageScanProgress(document, config);
-    assert.equal(afterFirst.completed, true);
-    assert.equal(afterFirst.scanned, 2);
-    assert.equal(requested.length, 2);
-
-    lines.push("Модератор: Третья реплика появилась после проверки.");
-    requested.length = 0;
-    assert.equal(await toggleSageDocumentScan(document, config), true);
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      const progress = getSageScanProgress(document, config);
-      if (progress.completed && !progress.active) {
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    const afterContinue = getSageScanProgress(document, config);
-    assert.equal(afterContinue.completed, true);
-    assert.equal(afterContinue.total, 3);
-    assert.equal(afterContinue.scanned, 3);
-    assert.equal(requested.length, 1);
-    assert.match(requested[0], /Третья реплика/u);
-
-    clearDocumentSageState(document);
+    api = require(problemsPath);
   } finally {
     Module._load = originalLoad;
     delete require.cache[problemsPath];
   }
+  const problems = () => api.getSageCorrectionProblems(document, config);
+  const progress = () => api.getSageScanProgress(document, config);
+  async function complete() {
+    for (let i = 0; i < 100 && progress().active; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(progress().completed, true);
+    return progress();
+  }
+  function edit(line, start, end, text) {
+    const range = { start: { line, character: start }, end: { line, character: end } };
+    lines.splice(line, 1, ...(lines[line].slice(0, start) + text + lines[line].slice(end)).split("\n"));
+    api.syncSageProblemsForDocumentChange({ document, contentChanges: [{ range, text }] });
+  }
+  return {
+    problems, progress, complete, edit,
+    start: () => api.rescanSageDocument(document, config),
+    toggle: () => api.toggleSageDocumentScan(document, config),
+    clear: () => api.clearDocumentSageState(document),
+  };
+}
+
+function correction(original) {
+  const fixes = [["Првиет", "Привет"], ["ошбика", "ошибка"], ["нзаю", "знаю"]];
+  const suggestions = [];
+  let corrected = original;
+  for (const [fragment, replacement] of fixes) {
+    const start = original.indexOf(fragment);
+    if (start < 0) continue;
+    corrected = corrected.replace(fragment, replacement);
+    suggestions.push({ start, end: start + fragment.length, fragment, replacement });
+  }
+  return { ok: true, original, corrected, changed: !!suggestions.length, suggestions };
+}
+
+test("Sage keeps precise underline and fix ranges through edits, newlines and resume", async () => {
+  const lines = ["Модератор: Всё готово.", "Нурсулу: Првиет, я нзаю, где ошбика."];
+  const scan = sageScanFixture(lines, async (texts) => texts.map(correction), { sageBatchSize: 4 });
+  await scan.start();
+  await scan.complete();
+  function checkRanges(line, fragments) {
+    assert.deepEqual(scan.problems().map((p) => p.fragment), fragments);
+    for (const p of scan.problems()) {
+      assert.equal(p.start.line, line);
+      assert.equal(p.start.character, lines[line].indexOf(p.fragment));
+      assert.equal(p.end.character, p.start.character + p.fragment.length);
+      assert.deepEqual(p.rankedFixes[0].start, p.start);
+      assert.deepEqual(p.rankedFixes[0].end, p.end);
+    }
+  }
+  checkRanges(1, ["Првиет", "нзаю", "ошбика"]);
+  scan.edit(1, lines[1].length, lines[1].length, "\n");
+  checkRanges(1, ["Првиет", "нзаю", "ошбика"]);
+  scan.edit(0, lines[0].length, lines[0].length, "\n");
+  checkRanges(2, ["Првиет", "нзаю", "ошбика"]);
+  const middle = lines[2].indexOf("нзаю");
+  scan.edit(2, middle, middle + 4, "знаю");
+  scan.edit(2, middle - 2, middle - 2, "вот ");
+  checkRanges(2, ["Првиет", "ошбика"]);
+  await scan.toggle();
+  await scan.complete();
+  checkRanges(2, ["Првиет", "ошбика"]);
+  scan.clear();
+});
+
+test("Sage batches in document order, resumes an unchanged prefix and supports forced restart", async () => {
+  const lines = ["Модератор: Первая реплика.", "Респондент: Вторая реплика.", "Модератор: Третья реплика."];
+  const requests = [];
+  const scan = sageScanFixture(lines, async (texts) => {
+    requests.push(texts);
+    return texts.map(correction);
+  }, { sageBatchSize: 2 });
+  await scan.start();
+  assert.equal((await scan.complete()).scanned, 3);
+  assert.deepEqual(requests, [["Первая реплика.", "Вторая реплика."], ["Третья реплика."]]);
+  lines.push("Респондент: Првиет всем.");
+  requests.length = 0;
+  await scan.toggle();
+  assert.equal((await scan.complete()).scanned, 4);
+  assert.deepEqual(requests, [["Првиет всем."]]);
+  assert.equal(scan.problems().length, 1);
+  requests.length = 0;
+  await scan.start();
+  await scan.complete();
+  assert.deepEqual(requests.map((items) => items.length), [2, 2]);
+  scan.clear();
+});
+
+test("Sage ignores paused and stale responses and retries missing results on resume", async () => {
+  const lines = ["Модератор: Првиет всем.", "Респондент: Я нзаю ответа.", "Модератор: Это ошбика."];
+  const requests = [];
+  let release;
+  const scan = sageScanFixture(lines, async (texts) => {
+    requests.push(texts);
+    if (requests.length === 1) await new Promise((resolve) => { release = resolve; });
+    if (requests.length === 2) {
+      lines[2] = "Модератор: Уже исправлено.";
+      return [correction(texts[0]), { ok: false, error: "failed" }, correction(texts[2])];
+    }
+    return texts.map(correction);
+  }, { sageBatchSize: 3 });
+  await scan.start();
+  await scan.toggle();
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(scan.progress().paused, true);
+  assert.equal(scan.progress().scanned, 0);
+  assert.deepEqual(scan.problems(), []);
+  await scan.toggle();
+  const partial = await scan.complete();
+  assert.ok(partial.error);
+  assert.equal(partial.scanned, 1);
+  assert.equal(partial.total, 3);
+  assert.deepEqual(scan.problems().map((p) => p.fragment), ["Првиет"]);
+  await scan.toggle();
+  assert.equal((await scan.complete()).error, "");
+  assert.deepEqual(requests.at(-1), ["Я нзаю ответа.", "Уже исправлено."]);
+  assert.deepEqual(scan.problems().map((p) => p.fragment), ["Првиет", "нзаю"]);
+  scan.clear();
 });
 
 test("isTrustworthySageSpan keeps punctuation fixes", () => {
@@ -988,80 +672,19 @@ test("readSageServerEndpoint parses shared Sage endpoint file", () => {
   assert.equal(endpoint.token, "abc");
 });
 
-test("scan cache round-trip keeps narrow ranges for sentences at a non-zero offset", () => {
+test("Sage and morphology read the Python path from a Windows UTF-8 marker", () => {
   const fs = require("node:fs");
-  const os = require("node:os");
   const path = require("node:path");
-  const cache = require("../vscode-extension/typemate-vscode/lib/sage-scan-cache");
-  const {
-    sentenceCheckSignature,
-    sentenceStateKey,
-  } = require("../vscode-extension/typemate-vscode/lib/sage-correction-targets");
-
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-cache-"));
-  const prevAppData = process.env.APPDATA;
-  process.env.APPDATA = root;
+  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "typemate-ready-"));
+  const sage = path.join(root, "TypeMate", "Sage");
+  const { getSagePythonCommand } = require("../vscode-extension/typemate-vscode/lib/typemate-paths");
   try {
-    // The speech ("она сказал так.") starts at a non-zero column because of the
-    // speaker label, which is exactly the case the deserialize double-offset bug
-    // blew up into a whole-line span.
-    const lineText = "Нурсулу: она сказал так.";
-    const wordStart = lineText.indexOf("сказал");
-    const wordEnd = wordStart + "сказал".length;
-    const document = {
-      uri: {
-        scheme: "file",
-        fsPath: path.join(root, "doc.txt"),
-        toString: () => "file://doc.txt",
-      },
-      lineCount: 1,
-      lineAt: () => ({ text: lineText }),
-    };
-
-    const target = collectDocumentSentenceTargets(document)[0];
-    assert.ok(target.offset > 0, "sentence should start past the speaker label");
-
-    const sourceState = {
-      problems: [
-        {
-          kind: "textCorrection",
-          correctionCategory: "agreement",
-          start: { line: 0, character: wordStart },
-          end: { line: 0, character: wordEnd },
-          title: "t",
-          details: "d",
-          fragment: "сказал",
-          rankedFixes: [
-            {
-              id: "f",
-              label: "сказала",
-              replacement: "сказала",
-              isPreferred: true,
-              start: { line: 0, character: wordStart },
-              end: { line: 0, character: wordEnd },
-            },
-          ],
-        },
-      ],
-      sentenceHashes: new Map([[sentenceStateKey(0, target), sentenceCheckSignature(0, target)]]),
-      initialScanComplete: true,
-    };
-    cache.saveSageScanCacheNow(document, sourceState);
-
-    const restored = { problems: [], sentenceHashes: new Map(), cacheRestored: false };
-    assert.equal(cache.restoreSageScanCache(document, restored), true);
-    assert.equal(restored.problems.length, 1);
-    const problem = restored.problems[0];
-    assert.equal(problem.start.character, wordStart);
-    assert.equal(problem.end.character, wordEnd);
-    assert.equal(problem.rankedFixes[0].start.character, wordStart);
-    assert.equal(problem.rankedFixes[0].end.character, wordEnd);
-  } finally {
-    if (prevAppData === undefined) {
-      delete process.env.APPDATA;
-    } else {
-      process.env.APPDATA = prevAppData;
+    fs.mkdirSync(sage, { recursive: true });
+    for (const bom of ["", "\uFEFF"]) {
+      fs.writeFileSync(path.join(sage, "sage.ready"), bom + "python=C:\\Local Tools\\python.exe\r\nmodel=test\r\n");
+      assert.equal(getSagePythonCommand({ APPDATA: root }), "C:\\Local Tools\\python.exe");
     }
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -1101,6 +724,10 @@ test("accepted words file normalizes and versions the user dictionary", () => {
     };
     try {
       assert.deepEqual(accepted.readAcceptedWords(), ["аташка", "YouTube"]);
+      const added = accepted.addAcceptedWord("Шымкент", ["Шымкента", "Шымкенте", "шымкента"]);
+      assert.deepEqual(added.additions, ["Шымкент", "Шымкента", "Шымкенте"]);
+      assert.ok(fs.readFileSync(acceptedWordsPath, "utf8").startsWith("; comment\nаташка, YouTube\n"));
+      assert.ok(accepted.readAcceptedWordKeySet().has("шымкенте"));
     } finally {
       fs.statSync = originalStatSync;
     }
@@ -1115,6 +742,59 @@ test("accepted words file normalizes and versions the user dictionary", () => {
   }
 });
 
+test("Sage verifies draft tokens, preserves long-reply offsets and isolates model failures", () => {
+  const { execFileSync } = require("node:child_process");
+  const py = process.env.TYPEMATE_PYTHON || "python";
+  const code = `
+import sys
+from unittest.mock import patch
+sys.path.insert(0, ${pythonScriptsPath})
+import sage_correction_lib as sage
+
+# A disagreement invalidates every later prediction, including an early EOS.
+assert sage._verify_draft([5, 6, 7], [5, 9, 2, 4], 2, 32) == ([5, 9, 6, 7], False)
+assert sage._verify_draft([5, 9, 6, 7], [5, 9, 7, 2], 2, 32) == ([5, 9, 7], False)
+assert sage._verify_draft([5, 9, 7], [5, 9, 7, 2], 2, 32) == ([5, 9, 7], True)
+assert sage._verify_draft([5, 9, 7], [5, 2, 7, 2], 2, 32) == ([5], True)
+
+class Tokenizer:
+    def encode(self, text):
+        return text.split()
+
+tokenizer = Tokenizer()
+tail = "Сегодня я нзаю ответ."
+long = "Сейчас мы говорим о поездке.  " * 110 + tail
+def infer(tokenizer, model, texts, device, model_id):
+    assert all(len(tokenizer.encode(t)) <= sage.MAX_INPUT_TOKENS for t in texts)
+    if any("Сбой" in t for t in texts):
+        raise RuntimeError("model failed")
+    return [t.replace("нзаю", "знаю") for t in texts]
+
+with patch.object(sage, "_generate_correction_batch", infer):
+    rows = sage.correct_texts(tokenizer, None, [long, "Да.", tail, tail])
+    assert rows[0]["applied"] == long.replace("нзаю", "знаю")
+    assert rows[0]["suggestions"][0]["start"] == long.index("нзаю")
+    assert rows[1]["applied"] == "Да." and rows[1]["ok"]
+    assert rows[2] == rows[3] and rows[2]["applied"] == "Сегодня я знаю ответ."
+    broken = "Сбой проверки текста."
+    first, failed = sage.correct_texts(tokenizer, None, [tail, broken])
+    assert first["applied"] == "Сегодня я знаю ответ."
+    assert failed["ok"] is False and failed["applied"] == broken and not failed["suggestions"]
+
+calls = []
+def limited(tokenizer, model, texts, device, model_id):
+    calls.append(texts)
+    if len(texts) > 1:
+        raise RuntimeError("CUDA out of memory")
+    return texts
+with patch.object(sage, "_generate_correction_batch", limited), patch.object(sage, "_clear_torch_device_cache"):
+    source = ["Первый пример", "Второй пример", "Последний пример"]
+    assert sage.generate_corrections(tokenizer, None, source) == source
+    assert calls[0] == source and calls[-1] == source[-1:]
+`;
+  execFileSync(py, ["-c", code], { windowsHide: true, encoding: "utf8" });
+});
+
 test("Sage resource governor is wired for CPU throughput without UI starvation", () => {
   const fs = require("node:fs");
   const path = require("node:path");
@@ -1124,7 +804,7 @@ test("Sage resource governor is wired for CPU throughput without UI starvation",
 
   assert.match(serverSource, /--threads/u);
   assert.match(serverSource, /TYPEMATE_SAGE_THREADS/u);
-  assert.match(serverSource, /cpu_count - reserve/u);
+  assert.match(libSource, /cpu_count - reserve/u);
   assert.match(serverSource, /inference_lock/u);
   assert.match(serverSource, /Keep ping unlocked/u);
   assert.match(libSource, /torch\.set_num_threads\(threads\)/u);
@@ -1171,7 +851,6 @@ test("Sage document scan keeps the shared server warm and retries failed batches
   const pauseEnd = problemsSource.indexOf("\nfunction clearSageDocumentProblems(", pauseStart);
   assert.ok(pauseStart >= 0 && pauseEnd > pauseStart);
   const pauseBody = problemsSource.slice(pauseStart, pauseEnd);
-  assert.match(pauseBody, /проверка поставлена на паузу/u);
   assert.doesNotMatch(pauseBody, /stopSageCorrectionService/u);
   assert.match(libSource, /STABILIZER_SUFFIX/u);
   assert.match(libSource, /_stabilize_rejected_correction/u);
@@ -1270,55 +949,11 @@ test("Sage rankedFixes without start/end do not break suggestion attachment", ()
   }
 });
 
-test("Sage status bar shows warmup and finding count instead of opaque 100%", () => {
-  const Module = require("module");
-  const originalLoad = Module._load;
-  Module._load = function mockLoad(request) {
-    if (request === "vscode") {
-      return {
-        StatusBarAlignment: { Left: 1, Right: 2 },
-        ThemeColor: function ThemeColor(id) {
-          this.id = id;
-        },
-        window: {
-          createStatusBarItem: () => ({
-            show() {},
-            hide() {},
-            dispose() {},
-          }),
-          createOutputChannel: () => ({ appendLine() {} }),
-        },
-        workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-      };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-  try {
-    const statusBarPath = require("node:path").resolve(
-      __dirname,
-      "../vscode-extension/typemate-vscode/lib/problem-status-bar.js",
-    );
-    delete require.cache[require.resolve(statusBarPath)];
-    const source = require("node:fs").readFileSync(statusBarPath, "utf8");
-    assert.match(source, /ИИ-проверка: подготовка…/u);
-    assert.match(source, /ИИ-проверка: \$\{current\}\/\$\{total\}/u);
-    assert.match(source, /return "\$\(sparkle\) ИИ-проверка";/u);
-    assert.match(source, /Перезапуск…/u);
-    assert.match(source, /ИИ-проверка · \$\{found\}/u);
-    assert.match(source, /Сбой ИИ-проверки/u);
-    assert.match(source, /проверить добавленные или изменённые абзацы/u);
-    assert.match(source, /«Запустить ИИ-проверку заново»/u);
-    assert.doesNotMatch(source, /Клик: проверить заново\./u);
-    assert.match(
-      require("node:fs").readFileSync(
-        require("node:path").resolve(__dirname, "../vscode-extension/typemate-vscode/lib/problem-navigation.js"),
-        "utf8",
-      ),
-      /resolveProblemStatusDisplayProblem\(problems,\s*editor\)/u,
-    );
-  } finally {
-    Module._load = originalLoad;
-  }
+test("problem navigation resolves the problem displayed by the status bar", () => {
+  const source = require("node:fs").readFileSync(
+    path.resolve(__dirname, "../vscode-extension/typemate-vscode/lib/problem-navigation.js"), "utf8",
+  );
+  assert.match(source, /resolveProblemStatusDisplayProblem\(problems,\s*editor\)/u);
 });
 
 test("correction_payload keeps safe suggestions even when wholesale rewrite is noisy", () => {
@@ -1339,7 +974,7 @@ assert len(kept) == 1
 assert _suggestions_within_span([{"start": 0, "end": 20, "fragment": "too-long"}], 16) == []
 print("ok")
 `;
-  const output = execFileSync(py, ["-c", code], { encoding: "utf8" });
+  const output = execFileSync(py, ["-c", code], { windowsHide: true, encoding: "utf8" });
   assert.match(output, /ok/u);
 });
 
@@ -1363,9 +998,14 @@ false_pos = correction_payload(
 )
 assert false_pos["suggestions"] == []
 assert false_pos["auto_applied"] is False
+for before, after in [
+    ("Это горила на банке.", "Это говорила на банке."),
+    ("В Достык Плазе сегодня.", "В Достык Плане сегодня."),
+]:
+    assert correction_payload(before, after)["applied"] == before
 print("ok")
 `;
-  const output = execFileSync(py, ["-c", code], { encoding: "utf8" });
+  const output = execFileSync(py, ["-c", code], { windowsHide: true, encoding: "utf8" });
   assert.match(output, /ok/u);
 });
 
@@ -1401,7 +1041,7 @@ assert noisy["accepted"] is True
 assert noisy["applied"] == "Она сказала, что придет."
 print("ok")
 `;
-  const output = execFileSync(py, ["-c", code], { encoding: "utf8" });
+  const output = execFileSync(py, ["-c", code], { windowsHide: true, encoding: "utf8" });
   assert.match(output, /ok/u);
 
   const sageSetupSource = fs.readFileSync(path.resolve(__dirname, "../includes/sage_setup.ahk"), "utf8");

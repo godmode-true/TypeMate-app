@@ -160,7 +160,47 @@ function buildProfileNormalizationEdits(source, rules, eol, normalizeLine) {
   return edits;
 }
 
+function applyProfileEdits(document, edits) {
+  const editor = vscode.window.visibleTextEditors.find((item) => item.document === document);
+  if (editor) {
+    return editor.edit((builder) => {
+      for (const { range, newText } of edits) {
+        builder.replace(range, newText);
+      }
+    });
+  }
+  // Save All can include documents in background tabs.
+  const edit = new vscode.WorkspaceEdit();
+  edit.set(document.uri, edits);
+  return vscode.workspace.applyEdit(edit);
+}
+
 function registerProfileSaveActions(context, { rememberSaveNormalization, createSaveLineNormalizer }) {
+  // A focus change and an explicit save can request edits for the same text.
+  // CodeAction.edit can be applied after the offsets have changed. Check the
+  // snapshot here and use edit APIs that also send the version to VS Code.
+  const applyCommand = "_typemate.applyProfileNormalization";
+  const pending = new WeakMap();
+  context.subscriptions.push(vscode.commands.registerCommand(applyCommand, async (document, version, edits) => {
+    if (!document || document.isClosed || document.version !== version || !vscode.workspace.textDocuments.includes(document)) {
+      return false;
+    }
+    const active = pending.get(document);
+    if (active?.version === version) {
+      return active.result;
+    }
+    rememberSaveNormalization(document, edits);
+    const result = applyProfileEdits(document, edits);
+    pending.set(document, { version, result });
+    try {
+      return await result;
+    } finally {
+      if (pending.get(document)?.result === result) {
+        pending.delete(document);
+      }
+    }
+  }));
+
   for (const { language, rule, kind } of saveActions) {
     const actionKind = vscode.CodeActionKind.Source.append(kind);
     const provider = {
@@ -191,9 +231,7 @@ function registerProfileSaveActions(context, { rememberSaveNormalization, create
         const edits = changes.map(({ start, end, text }) =>
           vscode.TextEdit.replace(new vscode.Range(document.positionAt(start), document.positionAt(end)), text));
         const action = new vscode.CodeAction(definition.title || rule, actionKind);
-        action.edit = new vscode.WorkspaceEdit();
-        action.edit.set(document.uri, edits);
-        rememberSaveNormalization(document, edits);
+        action.command = { title: action.title, command: applyCommand, arguments: [document, document.version, edits] };
         return [action];
       },
     };

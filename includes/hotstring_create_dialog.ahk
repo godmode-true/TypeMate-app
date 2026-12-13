@@ -2,7 +2,7 @@ class HotstringCreateDialog {
     static activeState := ""
     static activeHwnd := 0
     static activeDialog := ""
-    static shell := ""
+    static shell := {}
 
     static ContentWidth() {
         return 400
@@ -30,11 +30,6 @@ class HotstringCreateDialog {
     }
 
     static Open(*) {
-        if !HotstringSettings.IsFeatureEnabled() {
-            NotificationCenter.Show("Сокращения выключены", "Включите раздел «Сокращения», чтобы добавить новую запись.", "error")
-            return false
-        }
-
         if this.IsOpen() {
             this.Resolve(this.activeState, "cancel")
             return false
@@ -65,7 +60,7 @@ class HotstringCreateDialog {
             referenceHwnd := WinExist("A")
             html := this.Html()
             script := this.Script(this.SuggestionEntriesJson())
-            dialog := this.shell := NameInputDialog.ReuseDialog(this.shell, html, "", script,
+            dialog := NameInputDialog.ReuseDialog(this.shell, html, "", script,
                 ObjBindMethod(this, "OnShellMessage"), ObjBindMethod(this, "CancelShell"))
             dialog.Gui.Title := "Создание сокращения"
             dialogHwnd := dialog.Hwnd
@@ -82,7 +77,7 @@ class HotstringCreateDialog {
             focusMonitor := NameInputDialog.StartFocusLossMonitor(dialogHwnd, state)
 
             while (state.result = "" && IsObject(dialog))
-                Sleep(25)
+                NameInputDialog.WaitForEvent()
 
             return state.result = "submit" ? state.payload : false
         } catch as err {
@@ -98,15 +93,7 @@ class HotstringCreateDialog {
             NameInputDialog.StopFocusLossMonitor(focusMonitor)
             NameInputDialog.UninstallEscHotkey(dialogHwnd, escHotkey)
             restoreEditorHwnd := NameInputDialog.CaptureEditorFocusTarget(dialogHwnd, referenceHwnd)
-            try {
-                if IsObject(dialog) {
-                    try NameInputDialog.HideDialog(dialog)
-                    if !state.revealed && state.result = "" {
-                        NameInputDialog.DestroyDialog(dialog)
-                        this.shell := ""
-                    }
-                }
-            }
+            NameInputDialog.ReleaseDialog(dialog, state)
             NameInputDialog.RestoreEditorFocus(restoreEditorHwnd)
         }
     }
@@ -181,7 +168,7 @@ class HotstringCreateDialog {
     static SuggestionEntriesJson() {
         try {
             entries := HotstringEditor.SearchableEntries(HotstringEditor.AllEntries())
-            return HotstringEditor.DashboardEntriesJson(entries)
+            return HotstringEditor.DashboardEntriesJson(entries, true)
         } catch {
             return "[]"
         }
@@ -285,10 +272,9 @@ class HotstringCreateDialog {
     }
 
     static Script(entriesJson := "[]") {
-        encodedEntries := HotstringEditor.UrlEncode(entriesJson)
         script := "
         (
-        const hotstringEntries = JSON.parse(decodeURIComponent('__HOTSTRING_ENTRIES__'));
+        const hotstringEntries = __HOTSTRING_ENTRIES__;
         const hotstringGlobalForm = document.getElementById('hotstringGlobalForm');
         const hotstringGlobalAbbr = document.getElementById('hotstringGlobalAbbr');
         const hotstringGlobalReplacement = document.getElementById('hotstringGlobalReplacement');
@@ -426,15 +412,11 @@ class HotstringCreateDialog {
             }
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submitForm(); }
         }, true);
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-                hotstringGlobalAbbr.focus();
-                syncSaveState();
-            });
-        });
+        hotstringGlobalAbbr.focus();
+        syncSaveState();
         )"
-        script := StrReplace(script, "__HOTSTRING_ENTRIES__", encodedEntries)
         script := StrReplace(script, "__BRAND_SUGGESTIONS__", HotstringBrandSuggestions.Script())
+        script := StrReplace(script, "__HOTSTRING_ENTRIES__", StrReplace(entriesJson, "<", "\u003c"))
         return UiWebView.InlineCompletionScript() . script . UiWebView.ObserveDialogHeightScript()
     }
 

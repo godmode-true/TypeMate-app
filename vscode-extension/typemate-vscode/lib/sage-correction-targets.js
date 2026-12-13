@@ -2,15 +2,10 @@ const { extractSpeakerSpeech, splitCheckSentences } = require("./sage-correction
 const { documentLineText, stableStringHash } = require("./problem-shared");
 
 const SAGE_MIN_LINE_LENGTH = 3;
-const SAGE_MIN_WORD_LENGTH = 4;
 const SAGE_MIN_SENTENCE_CHARS = 3;
 const SAGE_TARGET_SCOPE_SENTENCE = "sentence";
-const SAGE_TARGET_SCOPE_SPEAKER_TURN = "speakerTurn";
 const SAGE_TARGET_SCOPE_PARAGRAPH = "paragraph";
 const DEFAULT_SAGE_TARGET_SCOPE = SAGE_TARGET_SCOPE_PARAGRAPH;
-// Soft hint only: paragraphs are never split for progress counting. Very long
-// replies are still one target; the model truncates input tokens itself.
-const SAGE_MAX_SPEAKER_TURN_TARGET_CHARS = 4000;
 
 function normalizeSageTargetScope(scope) {
   if (scope === SAGE_TARGET_SCOPE_SENTENCE) {
@@ -18,13 +13,6 @@ function normalizeSageTargetScope(scope) {
   }
   // speakerTurn is kept as a compatibility alias for paragraph mode.
   return SAGE_TARGET_SCOPE_PARAGRAPH;
-}
-
-function normalizeSageTargetOptions(options = {}) {
-  return {
-    scope: normalizeSageTargetScope(options.scope),
-    maxTargetChars: Math.max(200, Number(options.maxTargetChars) || SAGE_MAX_SPEAKER_TURN_TARGET_CHARS),
-  };
 }
 
 function speechTargetBase(lineText) {
@@ -65,14 +53,12 @@ function collectLineSentenceTargets(lineText, minSentenceChars = SAGE_MIN_SENTEN
   }));
 }
 
-function collectLineSpeakerTurnTargets(lineText, options = {}) {
-  void options;
+function collectLineSpeakerTurnTargets(lineText) {
   const base = speechTargetBase(lineText);
   if (!base) {
     return [];
   }
-  // One paragraph / speaker reply = one Sage target. Do not carve into opaque
-  // 600-char fragments — that made progress look stuck and meaningless.
+  // Progress counts whole replies. The server handles model token limits.
   return [
     {
       text: base.text,
@@ -83,11 +69,10 @@ function collectLineSpeakerTurnTargets(lineText, options = {}) {
 }
 
 function collectLineSageTargets(lineText, options = {}) {
-  const { scope } = normalizeSageTargetOptions(options);
-  if (scope === SAGE_TARGET_SCOPE_SENTENCE) {
+  if (normalizeSageTargetScope(options.scope) === SAGE_TARGET_SCOPE_SENTENCE) {
     return collectLineSentenceTargets(lineText);
   }
-  return collectLineSpeakerTurnTargets(lineText, options);
+  return collectLineSpeakerTurnTargets(lineText);
 }
 
 function collectLineCheckTargets(lineText, options = {}) {
@@ -319,14 +304,6 @@ function findSentenceAtCursor(document, position) {
   return containing || lastBefore;
 }
 
-function sentenceCheckSignature(line, target) {
-  return sageTargetSignature(line, target);
-}
-
-function sentenceStateKey(line, target) {
-  return sageTargetStateKey(line, target);
-}
-
 function sageTargetSignature(line, target) {
   return stableStringHash(`${line}\u0001${target.scope || ""}\u0001${target.offset}\u0001${target.text}`);
 }
@@ -335,23 +312,12 @@ function sageTargetStateKey(line, target) {
   return `${line}:${target.offset}`;
 }
 
-function lineCheckSignature(lineText, options = {}) {
-  return stableStringHash(
-    `${lineText}\u0001${collectLineSageTargets(lineText, options)
-      .map((target) => `${target.scope}:${target.offset}:${target.text}`)
-      .join("|")}`,
-  );
-}
-
 module.exports = {
   SAGE_MIN_LINE_LENGTH,
-  SAGE_MIN_WORD_LENGTH,
   SAGE_MIN_SENTENCE_CHARS,
   SAGE_TARGET_SCOPE_SENTENCE,
-  SAGE_TARGET_SCOPE_SPEAKER_TURN,
   SAGE_TARGET_SCOPE_PARAGRAPH,
   DEFAULT_SAGE_TARGET_SCOPE,
-  SAGE_MAX_SPEAKER_TURN_TARGET_CHARS,
   normalizeSageTargetScope,
   collectLineSentenceTargets,
   collectLineSpeakerTurnTargets,
@@ -363,9 +329,6 @@ module.exports = {
   reconstructSageTargetText,
   sageTargetTextMatchesDocument,
   findSentenceAtCursor,
-  sentenceCheckSignature,
-  sentenceStateKey,
   sageTargetSignature,
   sageTargetStateKey,
-  lineCheckSignature,
 };

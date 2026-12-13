@@ -12,11 +12,24 @@
 #Include includes\notification_center.ahk
 #Include includes\ui_native.ahk
 #Include includes\window_bounds.ahk
+#Include setup-diagnostics.ahk
+
+diagnostics := SetupDiagnostics("__SETUP_VERSION__", "__REPORT_DEPLOYMENT__", AppPaths.LocalAppDataDir() "\TypeMate\Setup")
+if (A_Args.Length && A_Args[1] = "--diagnostics") || GetKeyState("Shift", "P") {
+    try diagnostics.Choose()
+    catch
+        MsgBox("Не удалось сохранить выбор.", "Установка TypeMate", "Iconx")
+    ExitApp()
+}
+try diagnostics.Clean()
 
 scratch := ""
 exitCode := 1
 progressTimer := ""
 sharedProgressPath := ""
+stage := "bootstrap"
+failure := ""
+message := ""
 try {
     scratch := CreateSetupDirectory()
     progressPath := scratch "\setup-progress.ini"
@@ -28,6 +41,7 @@ try {
         sharedProgressPath := progressFile
         progressPath := progressFile
     }
+    stage := "unpack"
     UpdateSetupProgress(progressPath)
     FileInstall("setup-payload.zip", scratch "\setup-payload.zip")
     FileInstall("extract-release.ps1", scratch "\extract-release.ps1")
@@ -38,31 +52,53 @@ try {
         command .= ' -ProgressPath "' sharedProgressPath '"'
     progressTimer := UpdateSetupProgress.Bind(progressPath)
     SetTimer(progressTimer, 250)
-    exitCode := HiddenProcess.RunWait(command, scratch)
+    stage := "powershell"
+    consoleLog := scratch "\bootstrap.log"
+    exitCode := HiddenProcess.RunWithOutputWait(command, scratch, consoleLog, consoleLog)
     SetTimer(progressTimer, 0)
     NotificationCenter.FinishProgress()
     if sharedProgressPath != ""
         try FileDelete(sharedProgressPath)
+    if !exitCode && !FileExist(scratch "\setup-complete") {
+        exitCode := 1
+        message := "Windows PowerShell не подтвердил завершение установки TypeMate."
+    }
     if exitCode {
         report := scratch "\setup-error.txt"
-        message := FileExist(report) ? FileRead(report, "UTF-8") : "Установка завершилась с ошибкой (код " exitCode ")."
-        MsgBox(message, "Установка TypeMate", "Iconx")
+        if message = ""
+            message := "Установка завершилась с ошибкой (код " exitCode ")."
+        if FileExist(report)
+            try message := FileRead(report, "UTF-8")
     } else {
         NotificationCenter.Show("TypeMate установлен", "Ход загрузки моделей виден на вкладке «Компоненты».", "success")
         Sleep(2000)
     }
 } catch as err {
-    NotificationCenter.FinishProgress()
-    MsgBox(err.Message, "Установка TypeMate", "Iconx")
+    try NotificationCenter.FinishProgress()
+    message := err.Message
+    failure := err
 } finally {
     if IsObject(progressTimer)
         SetTimer(progressTimer, 0)
     if sharedProgressPath != ""
         try FileDelete(sharedProgressPath)
+    if exitCode {
+        try diagnostics.Failure(scratch, stage, exitCode, message, failure)
+        catch
+            NotificationCenter.Show("Ошибка установки TypeMate", SubStr(message, 1, 220), "error")
+    } else {
+        try diagnostics.Retry()
+    }
     try {
         if scratch && DirExist(scratch) && !InStr(FileGetAttrib(scratch), "L")
             DirDelete(scratch, true)
     }
+}
+if exitCode {
+    ; Keep the non-activating notification alive after releasing the installation files.
+    deadline := A_TickCount + 60000
+    while (NotificationCenter.visible.Length || NotificationCenter.queue.Length) && A_TickCount < deadline
+        Sleep(100)
 }
 ExitApp(exitCode)
 
@@ -74,13 +110,7 @@ UpdateSetupProgress(path, *) {
 }
 
 CreateSetupDirectory() {
-    guid := Buffer(16)
-    name := Buffer(78)
-    if DllCall("ole32\CoCreateGuid", "Ptr", guid, "Int") != 0
-        throw Error("Не удалось создать временную папку установки.")
-    if !DllCall("ole32\StringFromGUID2", "Ptr", guid, "Ptr", name, "Int", 39, "Int")
-        throw Error("Не удалось создать имя временной папки установки.")
-    directory := A_Temp "\TypeMate-Setup-" SubStr(StrGet(name, "UTF-16"), 2, 36)
+    directory := A_Temp "\TypeMate-Setup-" SetupDiagnostics.NewId()
     if !DllCall("CreateDirectoryW", "Str", directory, "Ptr", 0, "Int")
         throw OSError()
     return directory

@@ -1,4 +1,3 @@
-const os = require("os");
 const { normalizeWord } = require("./text-normalize");
 const { sanitizeStatusBarText, truncateStatusBarText, HOTSTRING_HINT_BADGE_SEPARATOR } = require("./hotstring-hints");
 
@@ -19,12 +18,18 @@ const DEFAULT_NAMES = [
 const PARTICIPANT_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
 const PARTICIPANT_STATUS_BAR_PRIORITY = 99;
 
+// Keep empty positions so the status bar, TXT transfer and dictionary agree on each key.
+function assignedParticipantSlots(names) {
+  return DEFAULT_NAMES.map((defaultName, index) => {
+    const name = String(names[index] || "").trim();
+    return normalizeWord(name) === normalizeWord(defaultName) ? "" : name;
+  });
+}
+
 function participantNameStatusEntries(names) {
-  return DEFAULT_NAMES.map((defaultName, index) => ({
-    key: PARTICIPANT_KEYS[index] || String(index + 1),
-    name: names[index] || defaultName,
-    defaultName,
-  })).filter((entry) => entry.name && entry.name !== entry.defaultName);
+  return assignedParticipantSlots(names).flatMap((name, index) =>
+    name ? [{ key: PARTICIPANT_KEYS[index], name, defaultName: DEFAULT_NAMES[index] }] : [],
+  );
 }
 
 function formatParticipantNamesStatusText(entries) {
@@ -56,20 +61,12 @@ function normalizeParticipantNames(lines) {
   return names;
 }
 
-function normalizeParticipantNamesText(content) {
-  const lines = String(content || "")
-    .replace(/^\uFEFF/u, "")
-    .split(/\r?\n/u)
-    .map((line) => line.trim());
-  return normalizeParticipantNames(lines).join(os.EOL);
-}
-
 module.exports = {
   DEFAULT_NAMES,
   PARTICIPANT_KEYS,
   PARTICIPANT_STATUS_BAR_PRIORITY,
+  assignedParticipantSlots,
   participantNameStatusEntries,
   formatParticipantNamesStatusText,
   normalizeParticipantNames,
-  normalizeParticipantNamesText,
 };

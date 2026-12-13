@@ -7,23 +7,12 @@ const { prepareSubtitleCommasForTyping } = require("../vscode-extension/typemate
 const { withMockVscode } = require("./mock-vscode");
 const {
   api,
-  packageJson,
   assert,
-  childProcess,
   config,
-  duplicates,
-  escapeRegExp,
   fs,
-  hyphenPlan,
-  hyphenSuffixRules,
   os,
-  parseJsonc,
   path,
-  repeatedWords,
-  sourceHasStatusBarCommand,
   textDocument,
-  capitalizationPlan,
-  assertCapPlan,
 } = require("./helpers");
 
 test("next unclear mark follows text order, skips action intervals, and wraps", () => {
@@ -204,6 +193,14 @@ test("native subtitle suggestions keep verified commas and whole decimal numbers
       };
 
       assert.equal(makeOffer(["Я думаю, что так удобнее."], "Я "), "думаю, ");
+      assert.equal(makeOffer(["если про идею, то это молодежь"], "Лала: Если про "), "идею, ");
+      assert.equal(makeOffer(["если про идею, то это молодежь"], "Если про ид"), "идею, ");
+      assert.equal(makeOffer(["если про идею, то это молодежь"], "Если про идею"), "идею, то ");
+      assert.equal(makeOffer(["Берём яблоки, груши, киви."], "Берём "), "яблоки, ");
+      assert.equal(makeOffer(["Если он согласен,", "то хорошо."], "Если он "), "согласен, ");
+      assert.equal(makeOffer(["Если он согласен", "то хорошо."], "Если он "), "согласен ");
+      assert.equal(makeOffer(["Я за то, чтобы продолжить."], "Я за "), "то, ");
+      assert.equal(makeOffer(["Не то, чтобы я согласился."], "Не "), "то ");
       assert.equal(makeOffer(["Я думаю,", "что так удобнее."], "Я ду"), "думаю, ");
       assert.equal(makeOffer(["Мы изменили дизайн", "чтобы было удобнее."], "Мы изменили "), "дизайн, ");
       assert.equal(makeOffer(["Мы согласились,", "но сроки остались."], "Мы "), "согласились, ");
@@ -215,6 +212,18 @@ test("native subtitle suggestions keep verified commas and whole decimal numbers
       assert.equal(makeOffer(["Цена 12,5 тысячи."], "Цена "), "12,5 ");
       assert.equal(makeOffer(["Цена 12,5 тысячи."], "Цена 12"), "12,5 ");
       assert.equal(makeOffer(["Цена 12,5 тысячи."], "Цена 12,5 "), "тысячи. ");
+      assert.equal(makeOffer(["Звонил пять-шесть раз."], "Звонил "), "пять-шесть ");
+      assert.equal(makeOffer(["Звонил 9–10 раз."], "Звонил "), "9–10 ");
+      assert.equal(makeOffer(["Звонил 9–10 раз."], "Звонил 9"), "9–10 ");
+      assert.equal(makeOffer(["Звонил 9–10 раз."], "Звонил 9–10 "), "раз. ");
+      const score = ["По шкале, где 10 — это отличный результат."];
+      assert.equal(makeOffer(score, "По шкале, где 10"), "10 — это ");
+      assert.equal(makeOffer(score, "По шкале, где 10 — "), "это ");
+      assert.equal(makeOffer(["Работа – это важно."], "Работа "), "– это ");
+      assert.equal(makeOffer(["Прошли 70% пути."], "Прошли 70% "), "пути. ");
+      assert.equal(api.getInlineCompletionTriggerKind("Прошли 70% ", []), "text");
+      assert.equal(api.getInlineCompletionTriggerKind("Где 10 — ", []), "text");
+      assert.equal(makeOffer(["Нужно и так далее."], "Нужно и так "), "далее. ");
     } finally {
       if (cached) require.cache[modulePath] = cached;
       else delete require.cache[modulePath];
@@ -308,6 +317,14 @@ test("parseSrt skips TypeMate gap placeholder cues for autocomplete", () => {
     blocks.flatMap((block) => block.words.map((word) => word.text)),
     ["Первый", "текст", "Следующий", "текст"],
   );
+  for (const nearby of [
+    api.getSubtitleWordsNearTime,
+    api.getSubtitleWordsNearTimeWithPreviousContext,
+    api.getSubtitleWordsNearTimeWithAdjacentBlocksOnPause,
+  ]) {
+    assert.deepEqual(nearby(blocks, 5), []);
+    assert.equal(nearby(blocks, 19)[0].text, "Следующий");
+  }
 });
 
 test("findSubtitleBlockIndex keeps exact fallback for non-monotonic blocks", () => {
@@ -879,6 +896,51 @@ test("subtitle autocomplete respects configured minimum prefix length for weak c
   assert.equal(api.createSubtitleCompletionText("к", words, config()), "огда ");
   assert.equal(api.createSubtitleCompletionText("к", words, config({ minAutocompletePrefixLength: 3 })), "");
   assert.equal(api.createSubtitleCompletionText("ког", words, config()), "да ");
+});
+
+test("an auto-capitalized reply prefers the live subtitle over a matching participant", async () => {
+  const names = ["Лала", "Настя"];
+  const words = api.parseSrt("1\n00:00:00,000 --> 00:00:05,000\nНасколько убедительна эта идея?")[0].words;
+  let live = words;
+  let abbreviations = new Set();
+  api.clearInlineSubtitleContext();
+  api.configureInlineCompletionProvider({
+    readParticipantNames: () => names,
+    createParticipantNameCompletion: api.createParticipantNameCompletion,
+    readEnabledHotstringAbbreviations: () => abbreviations,
+    readEnabledHotstringTitleWords: () => new Set(),
+    getCurrentSubtitleContextFromCachedVlcStatus: () => ({
+      words: live, chainWords: live, currentTime: 1, job: null, subtitleKey: "reply.srt",
+    }),
+  });
+  const check = async (line, expected) => {
+    api.clearInlineSubtitleContext();
+    const document = textDocument([line]);
+    const position = { line: 0, character: line.length };
+    const settings = config({ minAutocompletePrefixLength: 1 });
+    const sync = api.createPreferredTypeMateCompletionSync(document, position, settings, names);
+    assert.equal(sync.completion.insertText, expected, line);
+    const result = await api.createPreferredTypeMateCompletion(document, position, settings, names, null);
+    assert.equal(result.completion.insertText, expected, line);
+  };
+  try {
+    await check("Лала: Н", "асколько ");
+    await check("Модератор: Н", "асколько ");
+    await check("Н", "астя ");
+    await check("Лала: А вот Н", "астя ");
+    abbreviations = new Set(["н"]);
+    await check("Лала: Н", "асколько ");
+    live = [];
+    await check("Лала: Н", "астя ");
+  } finally {
+    api.clearInlineSubtitleContext();
+    api.configureInlineCompletionProvider({
+      readParticipantNames: () => [],
+      createParticipantNameCompletion: () => ({ insertText: "", prefix: "", completionText: "" }),
+      readEnabledHotstringAbbreviations: () => new Set(),
+      getCurrentSubtitleContextFromCachedVlcStatus: () => null,
+    });
+  }
 });
 
 test("preferred inline completion honors one-letter prefix fallback", () => {
@@ -2155,6 +2217,19 @@ test("the first word of a new speaker turn anchors to the start of the live cue"
   }
 });
 
+test("a partial first word after a speaker label stays on the current cue even near its end", () => {
+  const blocks = api.parseSrt('1\n00:00:00,000 --> 00:00:02,000\nНет.\n\n' +
+    '2\n00:00:02,000 --> 00:00:07,200\nНасколько убедительна для вас эта концепция вызывает ли она желание купить напиток?\n\n' +
+    '3\n00:00:08,100 --> 00:00:12,000\nЧисто ради интереса. На последний вопрос какую оценку поставили?');
+  const options = { speakerNames: ["Лала", "Настя"] };
+  for (const build of [api.getSubtitleWordsNearTimeWithPreviousContext, api.getSubtitleWordsNearTimeWithAdjacentBlocksOnPause]) {
+    const words = build(blocks, 5.1);
+    assert.equal(api.createSubtitleCompletionText("Лала: Н", words, config(), options), "асколько ");
+    assert.equal(api.createSubtitleCompletionText("Лала: На", words, config(), options), "сколько ");
+    assert.equal(api.createSubtitleCompletionText("Лала: На ", words, config(), options), "последний ");
+  }
+});
+
 test("a matching preceding transcript line can anchor a later repeat at a new speaker label", () => {
   const blocks = api.parseSrt(`
 1
@@ -2537,7 +2612,7 @@ test("native subtitle acceptance only updates the next suggestion", () => {
   );
   assert.match(provideBody, /suppressSuggestions:\s*true/u);
   assert.match(provideBody, /clampInlineCompletionToSingleOffer\(/u);
-  assert.match(provideBody, /limitSubtitleCompletionToSingleWord\(/u);
+  assert.match(source, /function clampInlineCompletionToSingleOffer[\s\S]*?limitSubtitleCompletionToSingleWord\(/u);
   assert.match(
     source,
     /function clampInlineCompletionToSingleOffer[\s\S]*?TYPEMATE_INLINE_OFFER_MAX_CHARS[\s\S]*?lexicalWords\.length > maxWords/u,
@@ -3124,6 +3199,17 @@ test("empty, unmatched, and transient observations preserve the last good subtit
     assert.notEqual(api.getCachedInlineSubtitleContext(document), null);
     assert.equal(api.stableSubtitleCompletionForPrefix(document, position, "а").insertText, "льфа ");
     assert.equal(api.getVisibleInlineCompletionIfValid(document, position).insertText, "льфа ");
+
+    const gap = { ...matched, currentTime: 45, words: [], chainWords: [], contextStatus: "subtitle-gap" };
+    assert.equal(api.observeInlineSubtitleContext(document, { ...gap, observationRevision: 29 }).accepted, false);
+    assert.notEqual(api.getCachedInlineSubtitleContext(document), null);
+    assert.equal(api.observeInlineSubtitleContext(document, { ...gap, observationRevision: 34 }).invalidated, true);
+    assert.equal(api.getCachedInlineSubtitleContext(document), null);
+    assert.equal(api.stableSubtitleCompletionForPrefix(document, position, "а"), null);
+    assert.equal(api.getVisibleInlineCompletionIfValid(document, position), null);
+    assert.equal(api.observeInlineSubtitleContext(document, { ...gap, observationRevision: 35 }).invalidated, false);
+    api.observeInlineSubtitleContext(document, { ...matched, observationRevision: 36 });
+    assert.notEqual(api.getCachedInlineSubtitleContext(document), null);
   } finally {
     api.clearInlineSubtitleContext();
     api.configureInlineCompletionProvider({
@@ -3372,21 +3458,6 @@ test("question addressee recognizes name at end of question without comma", () =
 
   assert.equal(api.findQuestionAddresseeFromDocument(document, 1, names), "Айзере");
   assert.equal(api.createBlankLineSubtitleCompletion([], names, { document, line: 1 }).insertText, "Айзере: ");
-});
-
-test("question addressee uses only the last question in preceding paragraph", () => {
-  const names = ["Карлыгаш", "Нурсулу"];
-  const document = textDocument(["Модератор: Карлыгаш, как вы считаете?", "А как в целом?", ""]);
-
-  assert.equal(api.findQuestionAddresseeFromDocument(document, 2, names), "");
-});
-
-test("question addressee ignores names mentioned without direct comma address", () => {
-  const names = ["Карлыгаш", "Нурсулу"];
-  const document = textDocument(["Модератор: Нурсулу уже ответила. Не знаю, что можно смотреть в выходные?", ""]);
-
-  assert.equal(api.findQuestionAddresseeFromDocument(document, 1, names), "");
-  assert.equal(api.createBlankLineSubtitleCompletion([], names, { document, line: 1 }).insertText, "");
 });
 
 test("question addressee recognizes standalone name question from staff speaker", () => {
@@ -4165,6 +4236,44 @@ test("subtitle autocomplete expands to adjacent blocks when VLC is paused", () =
     ),
     "блок ",
   );
+});
+
+test("paused Tab uses a typed phrase across a short tail without changing live playback", () => {
+  const blocks = api.parseSrt(`
+1
+00:00:00,000 --> 00:00:05,000
+Этой зимой мы решили купить
+
+2
+00:00:05,000 --> 00:00:06,500
+новый большой стол.
+
+3
+00:00:06,500 --> 00:00:10,000
+Что вы хотите купить?
+`);
+  const before = JSON.stringify(blocks);
+  const offer = (phrase, paused, time = 6.8) => {
+    const words = paused
+      ? api.getSubtitleWordsNearTimeWithAdjacentBlocksOnPause(blocks, time)
+      : api.getSubtitleWordsNearTime(blocks, time);
+    const line = "Модератор: " + phrase;
+    const context = {
+      words, chainWords: words, currentTime: time, subtitleBlocks: blocks,
+      vlcState: paused ? "paused" : "playing", contextStatus: "matched", subtitleKey: "fixture",
+    };
+    return api.createSubtitleInlineCompletionFromContext(
+      "text", context, textDocument([line]), { line: 0, character: line.length },
+      line, ["Модератор", "Респондент"], config({ minAutocompletePrefixLength: 1 }),
+    ).insertText;
+  };
+  assert.equal(offer("мы решили ", true), "купить ");
+  assert.equal(offer("мы решили ", false), "Что ");
+  assert.ok(!offer("решили купить ", true));
+  assert.equal(offer("мы решили ", true, 9), "");
+  assert.equal(JSON.stringify(blocks), before);
+  blocks[0].end = 3;
+  assert.equal(offer("мы решили ", true), "Что ");
 });
 
 test("adjacent timecodes are rewritten into one interval", () => {

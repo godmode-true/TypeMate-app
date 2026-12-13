@@ -175,6 +175,27 @@ function englishWordBefore(text, wordStart) {
   return match ? { word: match[1], start: prefix.trimEnd().length - match[1].length } : null;
 }
 
+// Reuse an unambiguous spelling already present in the same part of the
+// transcript. Never persist this context or scan the whole document per key.
+function repeatsEnglishEnding(document, line, start, original, translated) {
+  if (original !== original.toLowerCase() || !SHORT_WORDS_IN_ENGLISH.has(translated)) return false;
+  const prefix = document.lineAt(line).text.slice(Math.max(0, start - 2048), start);
+  const head = /(?:^|[\s(«„“"—–])([а-яё]{3,32})[ \t]+$/iu.exec(prefix)?.[1];
+  if (!head) return false;
+  // Both interpolated tokens contain letters only.
+  const phrase = new RegExp('(?:^|[\\s(«„“"—–])' + head + '[ \\t]+(' + translated + '|' + original +
+    ')(?=$|[\\s,!?;:…)»”"]|\\.(?![\\p{L}\\p{N}]))', 'giu');
+  let found = false;
+  for (let i = line; i >= Math.max(0, line - 8); i -= 1) {
+    const before = i === line ? prefix : document.lineAt(i).text.slice(-2048);
+    for (const match of before.matchAll(phrase)) {
+      if (match[1] !== translated) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
 function createWrongLayoutCorrectionPlan(document, candidate, previousCorrection, {
   russianWordStatus = russianSpellingWordStatus,
   isCatalogTitleWord = () => false,
@@ -214,13 +235,16 @@ function createWrongLayoutCorrectionPlan(document, candidate, previousCorrection
   const afterEnglishWithPunctuation = previous && live.word === live.word.toLowerCase() && /[,.!?;:…]/u.test(live.suffix) &&
     (words.has(previous.word.toLowerCase()) || SHORT_WORDS_IN_ENGLISH.has(previous.word.toLowerCase()) ||
       isCatalogTitleWord(previous.word.toLowerCase()));
-  const standaloneUp = (allowStandaloneUp || afterEnglishWithPunctuation) && translated === "up" && live.word !== "ГЗ";
+  const repeatedEnding = translated.length < 4 && !previous &&
+    repeatsEnglishEnding(document, candidate.line, live.start, live.word, translated);
+  const standaloneUp = (allowStandaloneUp || afterEnglishWithPunctuation || repeatedEnding) &&
+    translated === "up" && live.word !== "ГЗ";
   const precedingRaw = !previous && pairEndings.has(translated) && text[live.start - 1] === " "
     ? wordBeforeBoundary(text, live.start - 1, " ")
     : null;
   const precedingReplacement = precedingRaw?.end === live.start - 1 ? translateRussianKeys(precedingRaw.word) : "";
   const typedPair = precedingReplacement && pairs.has(`${precedingReplacement.toLowerCase()} ${translated}`);
-  const knownEnglish = standaloneUp || pair || typedPair || words.has(translated) ||
+  const knownEnglish = standaloneUp || pair || typedPair || repeatedEnding || words.has(translated) ||
     ((continuesCorrection || afterEnglishWithPunctuation) && SHORT_WORDS_IN_ENGLISH.has(translated)) ||
     (translated.length >= 4 && isCatalogTitleWord(translated));
   if (!knownEnglish && !plausibleLayoutChange(live.word.toLowerCase(), translated, "ru", "en")) {

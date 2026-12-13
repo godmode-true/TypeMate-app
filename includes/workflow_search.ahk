@@ -5,25 +5,24 @@ class WorkflowSearch {
     static visible := false
     static previousWindow := 0
     static searchActions := Map()
+    static openCatalog := ""
 
     static Commands() {
         static entries := [
-            { title: "Создать сокращение", detail: "Введите ярлык и фразу, которая будет появляться вместо него.",
+            { title: "Создать сокращение", detail: "Задайте короткое сочетание букв и текст замены.",
                 aliases: "добавить автозамену|сократить фразу|создать аббревиатуру|hotstring", action: "newHotstring", hotkey: "openHotstringCreateDialog", scope: "В VS Code" },
-            { title: "Расшифровать через ИИ", detail: "Создаёт автосубтитры из аудио или видео. VS Code использует их для подсказок.",
+            { title: "Расшифровать через ИИ", detail: "Выберите аудио или видео для подготовки подсказок в VS Code.",
                 aliases: "расшифровать аудио или видео|подготовить подсказки при наборе|новая запись|начать работу|рабочий стол|правый клик|mp3 mp4 wav|распознать речь", action: "import" },
-            { title: "Словарь имён", detail: "Открывает сохранённые имена. Здесь можно найти, добавить или изменить имя.",
+            { title: "Словарь имён", detail: "Поиск, добавление и редактирование имён.",
                 aliases: "имена|словарь участников|словарь респондентов|сохранённые имена|список имён|name dictionary", action: "nameDictionary", panel: "namesPanel", target: "nameCollectionOpenButton" },
             { title: "Открыть рабочий TXT", detail: "Открывает расшифровку текущей записи в VS Code.",
                 aliases: "редактор|продолжить печатать|где мой текст|мой документ|рабочий текст|vs code", action: "editor" },
             { title: "Продолжить расшифровку", detail: "Открывает рабочий текст и ставит запись на паузу в сохранённом месте.",
                 aliases: "продолжить прошлую запись|вернуться к работе|продолжить набор|текст и vlc", action: "continueTranscript" },
-            { title: "Открыть текущую запись в VLC", detail: "Открывает в плеере запись, выбранную текущей в TypeMate.",
+            { title: "Открыть текущую запись в VLC", detail: "Откройте в плеере текущую запись TypeMate.",
                 aliases: "открыть видео|слушать аудио|показать запись в плеере|включить VLC", action: "play" },
             { title: "Проверить свой текст с ИИ", detail: "Запускает проверку открытого рабочего документа в VS Code.",
                 aliases: "sage|проверить текст|проверить документ|проверить файл|найти ошибки|вычитка после расшифровки", action: "sage" },
-            { title: "Личные автозамены", detail: "Просмотрите, измените или удалите сохранённые исправления опечаток.",
-                aliases: "автозамена|автозамены орфографии|всегда исправлять|удалить автозамену|правила спеллера", action: "spellingReplacements", panel: "vscodePanel", target: "settingsSpellingReplacements", group: "Разделы" },
             { title: "Поиск и замена в авторасшифровке", detail: "Открывает окно замены в автосубтитрах. Подходит для исправления повторяющихся ошибок распознавания.",
                 aliases: "найти и заменить в расшифровке|поиск и замена в субтитрах|исправить слово в SRT|замена в подсказках", action: "findReplace", hotkey: "findReplaceTranscript", scope: "В VS Code" },
             { title: "Пауза или продолжение VLC", detail: "Ставит открытую запись на паузу или продолжает воспроизведение.",
@@ -32,14 +31,18 @@ class WorkflowSearch {
                 aliases: "сохранить имя|пополнить словарь|добавить имя участника", action: "addName", panel: "namesPanel", target: "nameCollectionModalAddButton" },
             { title: "Сжать для Telegram (до 2 ГБ)", detail: "Готовит копию записи до 2 ГБ. При необходимости TypeMate перекодирует файл.",
                 aliases: "telegram|телеграм|уменьшить размер|сжать запись|сжать медиа|подготовить видео|подготовить аудио", action: "telegramMedia", media: "telegramMedia" },
-            { title: "Убрать шум из аудио", detail: "Выберите аудиофайл. Очищенная копия появится рядом с исходником.",
+            { title: "Убрать шум из аудио", detail: "Выберите аудиофайл. Копия с очищенным звуком появится на рабочем столе.",
                 aliases: "очистить аудио|убрать фон|подавить шум|deepfilter|шумодав", action: "cleanAudio", media: "cleanAudio" },
-            { title: "Убрать шум из видео", detail: "Сохраняет рядом копию видео с очищенным звуком.",
+            { title: "Очистить звук и сохранить как видео", detail: "Сохраняет очищенную аудиозапись как MP4 на рабочем столе.",
+                aliases: "очистить аудио и конвертировать в mp4|убрать шум и сохранить как видео", action: "cleanAudioMp4", media: "cleanAudioMp4" },
+            { title: "Убрать шум из видео", detail: "Копия видео с очищенным звуком появится на рабочем столе.",
                 aliases: "очистить звук в видео|шум на видео|почистить речь в mp4", action: "cleanVideo", media: "cleanVideo" },
             { title: "Сделать MP4 с чёрным экраном", detail: "Сохраняет аудио в MP4 с чёрным экраном.",
                 aliases: "аудио в видео|mp3 в mp4|mp4 для vlc", action: "blackVideo", media: "blackVideo" },
             { title: "Облегчить видео для VLC", detail: "Создаёт более лёгкую копию видео для проигрывателя.",
                 aliases: "тормозит видео|уменьшить видео для vlc|легкий mp4", action: "compressVlc", media: "compressVlc" },
+            { title: "Личные автозамены", detail: "Просмотрите, измените или удалите сохранённые исправления опечаток.",
+                aliases: "автозамена|автозамены орфографии|всегда исправлять|удалить автозамену|правила спеллера", action: "spellingReplacements", panel: "vscodePanel", target: "settingsSpellingReplacements", group: "Разделы" },
             { title: "Записи", detail: "Текущая запись, очередь распознавания и готовые расшифровки.",
                 aliases: "очередь|где расшифровка|история записей", action: "jobsPanel", panel: "jobPanel", group: "Разделы" },
             { title: "Сокращения", detail: "Список категорий и поиск по сокращениям и заменам.",
@@ -52,7 +55,7 @@ class WorkflowSearch {
                 aliases: "подготовка медиа|улучшение звука|обработка файлов", action: "mediaPanel", panel: "mediaPanel", group: "Разделы" },
             { title: "Настройки VS Code", detail: "Открывает настройки набора, подсказок, подсветки и проверки текста.",
                 aliases: "настройки редактора|автоточка|точка по enter|подсветка замечаний", action: "vscodePanel", panel: "vscodePanel", group: "Разделы" },
-            { title: "Горячие клавиши", detail: "Список сочетаний. Нажмите на клавишу в строке, чтобы изменить её.",
+            { title: "Горячие клавиши", detail: "Чтобы изменить сочетание, выберите его в списке.",
                 aliases: "настроить шорткаты|поменять сочетание|клавиатура|hotkeys", action: "hotkeysPanel", panel: "hotkeysPanel", group: "Разделы" },
             { title: "Компоненты", detail: "Проверяет состояние VLC, VS Code, Vibe, модели и других компонентов TypeMate.",
                 aliases: "зависимости|установить модель|установить vlc|модель не загружена|проверить компоненты", action: "dependenciesPanel", panel: "dependenciesPanel", group: "Разделы" },
@@ -64,6 +67,8 @@ class WorkflowSearch {
                 aliases: "обзор возможностей|обучение|первые шаги|знакомство с программой|вводный курс", action: "quickStartPanel", panel: "quickStartPanel", group: "Разделы" },
             { title: "Как работать", detail: "Инструкция по расшифровке, сочетаниям и частым проблемам.",
                 aliases: "справка|руководство|что делать|помощь", action: "helpPanel", panel: "helpPanel", group: "Разделы" },
+            { title: "Как сохранить текст в Word", detail: "Открывает требования к шаблону и инструкцию по экспорту из VS Code.",
+                aliases: "word|ворд|экспорт в word|docx|документ для заказчика", action: "wordExportHelp", panel: "helpPanel", target: "helpWord", group: "Разделы" },
             { title: "Архив категорий", detail: "Открывает архив сокращений. Здесь можно восстановить категорию.",
                 aliases: "архив|вернуть категорию|восстановить сокращения", action: "archivePanel", panel: "archivePanel", group: "Разделы" },
             { title: "Перемотать VLC назад", detail: "Удерживайте сочетание. VLC перематывает с короткими слышимыми отрывками речи.",
@@ -131,6 +136,8 @@ class WorkflowSearch {
         }
         if (InStr(title, query) = 1)
             return 160
+        if InStr(" " title " ", " " query " ")
+            return 145
         if InStr(aliases, query)
             return 135
         words := StrSplit(title " " aliases " " shortcut " " this.Normalize(command.detail), " ")
@@ -148,7 +155,8 @@ class WorkflowSearch {
                 }
                 if (StrLen(term) >= 3 && InStr(word, term) = 1)
                     best := Max(best, 9)
-                else if StrLen(term) >= 5 && SubStr(word, 1, 4) = SubStr(term, 1, 4)
+                else if StrLen(term) >= 6 && StrLen(word) >= 6
+                    && SubStr(word, 1, -2) = SubStr(term, 1, -2)
                     best := Max(best, 6)
                 else if (StrLen(term) >= 4 && this.OneTypo(term, word))
                     best := Max(best, 4)
@@ -181,8 +189,15 @@ class WorkflowSearch {
     }
 
     static Find(value) {
-        if (Trim(value) = "")
-            return this.Commands()
+        if (Trim(value) = "") {
+            actions := []
+            for command in this.Commands() {
+                if (command.HasOwnProp("action") && (!command.HasOwnProp("panel")
+                    || (command.panel != "quickStartPanel" && command.panel != "helpPanel")))
+                    actions.Push(command)
+            }
+            return actions
+        }
         query := this.Normalize(value)
         alternate := this.AlternateLayout(value)
         ranked := []
@@ -237,21 +252,21 @@ class WorkflowSearch {
     }
 
     static FindAbbreviations(value, alternate) {
-        entries := HotstringEditor.AllEntries()
+        ; Parse the catalog once per open palette, then release it on close.
+        if this.visible && !IsObject(this.openCatalog)
+            this.openCatalog := HotstringEditor.AllEntries()
+        entries := this.visible ? this.openCatalog : HotstringEditor.AllEntries()
         hits := HotstringEditor.SearchEntries(entries, value, 6, false)
         if (!hits.Length && StrLen(alternate) >= 2 && alternate != value)
             hits := HotstringEditor.SearchEntries(entries, alternate, 6, false)
 
         rows := []
-        featureEnabled := HotstringSettings.IsFeatureEnabled()
         for hit in hits {
             if (StrLen(value) = 1 && hit.score > 1)
                 break
             entry := hit.entry
             detail := "Категория «" entry.categoryName "»"
-            if !featureEnabled
-                detail .= " · сокращения отключены"
-            else if !entry.categoryEnabled
+            if !entry.categoryEnabled
                 detail .= " · категория отключена"
             else if (entry.optionsLabel != "")
                 detail .= " · " entry.optionsLabel
@@ -286,7 +301,6 @@ class WorkflowSearch {
         }
 
         ranked := [[], [], [], []]
-        featureEnabled := NamesManager.IsFeatureEnabled()
         for key, entry in entries {
             score := this.NameMatchScore(key, query)
             if (score = 0 && alternate != query)
@@ -295,8 +309,6 @@ class WorkflowSearch {
                 continue
             scope := entry.participant ? "Участник " entry.participant : ""
             detail := entry.inDictionary ? "Имя сохранено в словаре." : "Имя назначено участнику текущей записи."
-            if !featureEnabled
-                detail := "Работа с именами отключена в настройках."
             ranked[score].Push({ title: entry.name, detail: detail, scope: scope, group: "Найденные имена", exact: score = 1,
                 action: "savedName:" key, panel: "namesPanel", query: entry.name,
                 target: entry.inDictionary ? "nameCollectionOpenButton" : "participant:" entry.participant })
@@ -354,7 +366,7 @@ class WorkflowSearch {
             this.visible := true
             if reopening
                 this.window.ExecuteScriptAsync("window.resetWorkflowSearch?.(" this.RowsJson(this.Commands()) ")")
-            if !NameInputDialog.ShowPrepared(this.window, 608, 414, referenceHwnd, this.openingLayout) {
+            if !NameInputDialog.ShowPrepared(this.window, 608, 480, referenceHwnd, this.openingLayout) {
                 if (this.openingLayout.result = "")
                     throw Error("Форма быстрого поиска не загрузилась.")
                 this.Hide(false)
@@ -377,7 +389,9 @@ class WorkflowSearch {
             return false
         }
         WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
-        this.window := WebViewToo(this.Html(), this.Css(), this.Script(), false)
+        environment := 0
+        try environment := Dashboard.HasWindow() ? Dashboard.window.Environment : 0
+        this.window := WebViewToo(this.Html(), this.Css(), this.Script(), false, environment, 4500)
         this.window.Opt("-DPIScale -Caption +ToolWindow -Resize -MinimizeBox -MaximizeBox +AlwaysOnTop")
         this.window.Gui.Title := "Быстрый поиск TypeMate"
         this.window.Gui.BackColor := "181B22"
@@ -398,6 +412,7 @@ class WorkflowSearch {
             return
         this.visible := false
         this.searchActions := Map()
+        this.openCatalog := ""
         previousWindow := this.previousWindow
         this.previousWindow := 0
         this.window.Gui.Hide()
@@ -446,9 +461,6 @@ class WorkflowSearch {
                     this.Hide()
                     SetTimer(ObjBindMethod(this, "Run", command, reference), -1)
                 }
-            case "guide":
-                this.Hide()
-                SetTimer(() => Dashboard.OpenWorkflowPanel("helpPanel"), -1)
             case "close":
                 this.Hide()
             case "blur":
@@ -530,7 +542,7 @@ class WorkflowSearch {
                         <span class='inline-completion-field'>
                             <input id='query' type='text' maxlength='120' role='combobox' aria-label='Поиск по TypeMate'
                                 aria-controls='results' aria-expanded='false' aria-autocomplete='both' autocomplete='off'
-                                spellcheck='false' placeholder='Действия, имена и сокращения' autofocus>
+                                spellcheck='false' placeholder='Найти команду, имя или сокращение' autofocus>
                         </span>
                     </div>
                     <button class='palette-close' id='close-palette' type='button' aria-label='Закрыть быстрый поиск' title='Закрыть (Esc)'>
@@ -543,17 +555,17 @@ class WorkflowSearch {
                     <div id='results' class='palette-results' role='listbox' aria-label='Результаты поиска TypeMate'></div>
                     <div id='empty' class='palette-empty' role='status' hidden>
                         <strong>Ничего не найдено</strong>
-                        <span>Введите действие, имя, сокращение или его полный текст.</span>
+                        <span>Попробуйте часть названия, имя или текст замены.</span>
                     </div>
                 </div>
                 <footer class='palette-footer'>
                     <p class='palette-detail' id='detail' aria-live='polite'></p>
                     <div class='palette-footer-row'>
-                        <div class='palette-keys' id='keys' aria-hidden='true'>
-                            <span><kbd>↑</kbd><kbd>↓</kbd> Выбрать</span>
+                        <div class='palette-keys' aria-hidden='true'>
+                            <span id='move-key'><kbd>↑</kbd><kbd>↓</kbd> Выбрать</span>
                             <span id='run-key' hidden><kbd>Enter</kbd> Выполнить</span>
+                            <span><kbd>Esc</kbd> Закрыть</span>
                         </div>
-                        <button class='palette-guide' id='guide' type='button'>Как работать</button>
                     </div>
                 </footer>
             </main>
@@ -586,7 +598,7 @@ class WorkflowSearch {
                 display: flex;
                 align-items: center;
                 gap: var(--space-2);
-                padding: var(--space-3) var(--space-4);
+                padding: var(--space-3);
                 border-bottom: 1px solid var(--line);
             }
             .palette-field {
@@ -596,7 +608,7 @@ class WorkflowSearch {
                 min-width: 0;
                 gap: var(--space-2);
                 padding-inline: var(--space-3);
-                min-height: calc(var(--control-height) + 4px);
+                min-height: var(--control-height);
                 color: var(--text-secondary);
                 background: var(--surface-input);
                 border: 1px solid var(--line-control);
@@ -604,12 +616,12 @@ class WorkflowSearch {
             }
             .palette-field:focus-within {
                 color: var(--accent-text);
-                border-color: var(--line-hover);
+                border-color: var(--accent-border-soft);
             }
             .palette-field input {
                 width: 100%;
                 min-width: 0;
-                padding: var(--space-2) 0;
+                padding: 6px 0;
                 background: transparent;
                 color: var(--text);
                 caret-color: var(--accent);
@@ -626,6 +638,7 @@ class WorkflowSearch {
                 stroke: currentColor;
                 stroke-width: 1.7;
                 stroke-linecap: round;
+                stroke-linejoin: round;
             }
             .palette-close {
                 display: grid;
@@ -642,16 +655,18 @@ class WorkflowSearch {
             }
             .palette-close:hover { background: var(--panel-2); color: var(--text); }
 
-            .palette-body { display: grid; min-height: 0; }
+            .palette-body { display: grid; min-height: 0; min-width: 0; }
+            .palette-body > [hidden] { display: none; }
             .palette-results {
                 min-height: 0;
+                min-width: 0;
                 overflow: auto;
                 overscroll-behavior: contain;
                 scrollbar-width: thin;
                 scrollbar-color: var(--line-hover) transparent;
                 scrollbar-gutter: stable;
                 scroll-padding-block: var(--space-2);
-                padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+                padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
             }
             .palette-group + .palette-group {
                 margin-top: var(--space-2);
@@ -660,7 +675,7 @@ class WorkflowSearch {
             }
             .palette-group-label {
                 margin: 0;
-                padding: var(--space-1) var(--space-3);
+                padding: var(--space-1) var(--space-3) var(--space-2);
                 color: var(--muted);
                 font-size: var(--text-caption);
                 font-weight: var(--font-weight-semibold);
@@ -669,25 +684,26 @@ class WorkflowSearch {
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
-                min-height: 37px;
+                min-height: var(--control-height);
                 gap: var(--space-3);
                 padding: var(--space-1) var(--space-3);
                 border: 1px solid transparent;
                 border-radius: var(--radius-card);
                 cursor: pointer;
             }
-            .palette-option-title { min-width: 0; overflow-wrap: anywhere; }
+            .palette-option-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
             .palette-option--abbreviation > .palette-option-title {
                 display: -webkit-box;
                 -webkit-box-orient: vertical;
                 -webkit-line-clamp: 2;
                 overflow: hidden;
             }
-            .palette-option + .palette-option { margin-top: 2px; }
-            .palette-option:hover { background: var(--surface-hover-strong); }
+            .palette-option + .palette-option { margin-top: var(--space-1); }
+            .palette-option-icon { color: var(--muted); width: 16px; height: 16px; }
+            .palette-option[aria-selected='true'] .palette-option-icon { color: var(--accent-text); }
             .palette-option[aria-selected='true'] {
-                background: var(--surface-hover-strong);
-                border-color: var(--line-hover);
+                background: var(--accent-softer);
+                border-color: var(--accent-soft);
                 box-shadow: inset 2px 0 var(--accent);
                 font-weight: var(--font-weight-semibold);
             }
@@ -707,6 +723,8 @@ class WorkflowSearch {
                 display: inline-block;
                 padding-inline: 6px;
                 min-width: 21px;
+                max-width: 100%;
+                overflow-wrap: anywhere;
                 color: var(--text-secondary);
                 background: var(--surface-input);
                 border: 1px solid var(--line-control);
@@ -726,25 +744,18 @@ class WorkflowSearch {
             .palette-footer {
                 display: grid;
                 gap: var(--space-2);
-                padding: var(--space-2) var(--space-4);
+                padding: var(--space-2) var(--space-3);
                 border-top: 1px solid var(--line);
-                background: var(--panel-raised);
+                background: var(--panel-sidebar);
             }
             .palette-detail {
-                display: flex;
-                align-items: center;
                 margin: 0;
-                min-height: 37px;
-                padding: var(--space-1) var(--space-3);
-                border-radius: var(--radius-control);
-                background: #285f99;
-                color: #fff;
+                color: var(--text-secondary);
                 font-size: var(--text-body-secondary);
-                font-weight: 500;
                 line-height: var(--leading-secondary);
                 overflow-wrap: anywhere;
             }
-            .palette-detail:empty { visibility: hidden; }
+            .palette-detail:empty { display: none; }
             .palette-footer-row {
                 display: flex;
                 align-items: center;
@@ -759,20 +770,12 @@ class WorkflowSearch {
                 color: var(--muted);
                 font-size: var(--text-caption);
             }
-            .palette-keys[hidden], .palette-keys [hidden] { display: none; }
+            .palette-keys [hidden] { display: none; }
             .palette-keys kbd { margin-right: var(--space-1); }
-            .palette-guide {
-                margin-left: auto;
-                min-height: var(--control-height-sm);
-                padding-inline: var(--space-3);
-                border: 1px solid var(--line-control);
-                border-radius: var(--radius-control);
-                background: var(--panel-2);
-                font-size: var(--text-body-secondary);
-                font-weight: var(--font-weight-semibold);
-                cursor: pointer;
+            @media (max-height: 440px) {
+                .palette-header { padding-block: var(--space-2); }
+                .palette-option { min-height: var(--control-height-sm); }
             }
-            .palette-guide:hover { border-color: var(--accent-border-soft); color: var(--accent-text); }
 
             @media (forced-colors: active) {
                 .palette-field:focus-within { outline: 2px solid Highlight; }
@@ -791,7 +794,7 @@ class WorkflowSearch {
                 const results = document.getElementById('results');
                 const empty = document.getElementById('empty');
                 const detail = document.getElementById('detail');
-                const keys = document.getElementById('keys');
+                const moveKey = document.getElementById('move-key');
                 const runKey = document.getElementById('run-key');
                 let rows = [];
                 let options = [];
@@ -799,6 +802,57 @@ class WorkflowSearch {
                 let revision = 0;
                 let searching = false;
                 let runWhenReady = false;
+                let pendingIndex = 0;
+                const icons = {
+                    newHotstring: 'M3 5h14M3 10h8M3 15h6M17 11v10m-5-5h10',
+                    import: 'M14 10v1a4 4 0 0 1-8 0V6a4 4 0 0 1 7-2.6M3 10v1a7 7 0 0 0 14 0M10 18v4m-4 0h8M19 2q0 4 4 4-4 0-4 4 0-4-4-4 4 0 4-4Z',
+                    nameDictionary: '__ICON_nameDictionary__',
+                    editor: 'M5 3h9l5 5v13H5zM14 3v5h5M9 12h6m-6 4h6',
+                    continueTranscript: 'M3 5h9M3 10h6M3 15h3M9 21l1-5L20 6l3 3-10 10zM17 9l3 3',
+                    play: 'M3 4h18v13H3zM9 21h6m-3-4v4M10 8l4 2.5-4 2.5z',
+                    sage: 'M3 7l2 2 4-5m3 3h9M3 16l2 2 4-5m3 3h9',
+                    findReplace: 'M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0m-1 4 5 5M3 20h9m-3-3 3 3-3 3M20 12V3m-3 3 3-3 3 3',
+                    pause: 'M3 5l10 7L3 19zM17 5v14M21 5v14',
+                    addName: '__ICON_addName__',
+                    telegramMedia: 'M2 10 22 3l-4 18-8-6 7-7-10 5zM10 15v5l3-3',
+                    cleanAudio: '__ICON_mediaPanel__',
+                    cleanAudioMp4: 'M2 5h14v14H2zM16 10l6-4v12l-6-4M6 10v4m3-6v8m3-6v4',
+                    cleanVideo: 'M12 6H2v13h14v-7l6 6v-7M18 2q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5Z',
+                    blackVideo: 'M3 5h18v14H3zM8 5 3 10M13 5 3 15M18 5 4 19M21 7 9 19M21 12l-7 7M21 17l-2 2',
+                    compressVlc: 'M3 3l6 6H4m5 0V4M21 3l-6 6h5m-5 0V4M3 21l6-6H4m5 0v5M21 21l-6-6h5m-5 0v5',
+                    spellingReplacements: 'M3 7h18m-5-5 5 5-5 5M21 17H3m5-5-5 5 5 5',
+                    jobsPanel: '__ICON_jobsPanel__',
+                    hotstringsPanel: '__ICON_hotstringsPanel__',
+                    namesPanel: '__ICON_namesPanel__',
+                    subtitleRules: 'M2 4h20v16H2zM6 12h3m4 0h5M6 16h8m3 0h1',
+                    mediaPanel: '__ICON_mediaPanel__',
+                    vscodePanel: '__ICON_vscodePanel__',
+                    hotkeysPanel: '__ICON_hotkeysPanel__',
+                    dependenciesPanel: '__ICON_dependenciesPanel__',
+                    settingsPanel: '__ICON_settingsPanel__',
+                    vlcSettings: 'M10 3h4l5 15H5zM4 18h16l2 3H2zM9 8h6M7 13h10',
+                    quickStartPanel: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M10 8l6 4-6 4z',
+                    helpPanel: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9.4 9a2.7 2.7 0 1 1 4.4 2.1c-1.1.9-1.8 1.2-1.8 2.9M12 17h.01',
+                    wordExportHelp: 'M4 3h10l6 6v12H4zM14 3v6h6M7 11l2.5 7 2.5-5 2.5 5 2.5-7',
+                    archivePanel: '__ICON_archivePanel__',
+                    category: 'M2 5h8l2 3h10v12H2z',
+                    abbreviation: '__ICON_hotstringsPanel__',
+                    savedName: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-1a8 6 0 0 1 16 0v1',
+                };
+
+                function optionIcon(row) {
+                    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                    svg.setAttribute('viewBox', '0 0 24 24');
+                    svg.setAttribute('class', 'palette-icon palette-option-icon');
+                    svg.setAttribute('aria-hidden', 'true');
+                    const path = document.createElementNS(svg.namespaceURI, 'path');
+                    const key = (row.action || '').split(':', 1)[0];
+                    path.setAttribute('d', icons[key] || (row.action
+                        ? 'M5 12h14m-6-6 6 6-6 6'
+                        : 'M12 11v5m0-9v.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0'));
+                    svg.append(path);
+                    return svg;
+                }
                 const refreshQueryCompletion = attachInlineInputCompletion(input, (value) => {
                     if (searching || value.length < 2 || value !== value.trim()) return '';
                     const prefix = inlineCompletionKey(value);
@@ -818,7 +872,8 @@ class WorkflowSearch {
                     const item = options[selected];
                     item.setAttribute('aria-selected', 'true');
                     input.setAttribute('aria-activedescendant', item.id);
-                    if (detail.textContent !== rows[selected].detail) detail.textContent = rows[selected].detail;
+                    const description = input.value.trim() || !rows[selected].action ? rows[selected].detail : '';
+                    if (detail.textContent !== description) detail.textContent = description;
                     runKey.hidden = !rows[selected].action;
                     if (scroll) item.scrollIntoView({block: 'nearest'});
                 }
@@ -859,7 +914,7 @@ class WorkflowSearch {
                         const title = document.createElement('span');
                         title.className = 'palette-option-title';
                         title.textContent = row.title;
-                        item.append(title);
+                        item.append(optionIcon(row), title);
                         if (row.group === 'Найденные сокращения') {
                             item.classList.add('palette-option--abbreviation');
                             title.title = row.title;
@@ -889,10 +944,11 @@ class WorkflowSearch {
                     results.hidden = !rows.length;
                     results.scrollTop = 0;
                     empty.hidden = !!rows.length;
-                    keys.hidden = !rows.length;
+                    moveKey.hidden = rows.length < 2;
+                    runKey.hidden = true;
                     input.setAttribute('aria-expanded', String(rows.length > 0));
                     input.removeAttribute('aria-activedescendant');
-                    if (rows.length) select(0, false);
+                    if (rows.length) select(pendingIndex, pendingIndex > 0);
                     else detail.textContent = '';
                     refreshQueryCompletion();
                 }
@@ -900,6 +956,7 @@ class WorkflowSearch {
                 function find() {
                     if (!bridge) return;
                     runWhenReady = false;
+                    pendingIndex = 0;
                     searching = true;
                     refreshQueryCompletion();
                     results.setAttribute('aria-busy', 'true');
@@ -913,6 +970,7 @@ class WorkflowSearch {
                 bridge?.addEventListener('message', (event) => {
                     if (!event.data || event.data.revision !== revision || !Array.isArray(event.data.rows)) return;
                     render(event.data.rows, !input.value.trim());
+                    pendingIndex = 0;
                     if (runWhenReady && document.activeElement === input) run(selected);
                     runWhenReady = false;
                 });
@@ -921,6 +979,13 @@ class WorkflowSearch {
                     if (!event.isComposing) find();
                 });
                 input.addEventListener('compositionend', find);
+                results.addEventListener('pointermove', (event) => {
+                    if (searching || event.pointerType !== 'mouse') return;
+                    const item = event.target.closest('[role=option]');
+                    if (!item) return;
+                    const index = Number(item.dataset.index);
+                    if (index !== selected) select(index, false);
+                });
                 results.addEventListener('click', (event) => {
                     const item = event.target.closest('[role=option]');
                     if (!item || searching) return;
@@ -936,7 +1001,9 @@ class WorkflowSearch {
                         send('close');
                     } else if (event.target === input && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                         event.preventDefault();
-                        if (!searching) select(selected + (event.key === 'ArrowDown' ? 1 : -1));
+                        const step = event.key === 'ArrowDown' ? 1 : -1;
+                        if (searching) pendingIndex = Math.max(0, pendingIndex + step);
+                        else select(selected + step);
                     } else if (event.target === input && event.key === 'Enter') {
                         event.preventDefault();
                         if (searching) runWhenReady = true;
@@ -944,7 +1011,6 @@ class WorkflowSearch {
                     }
                 });
                 document.getElementById('close-palette').addEventListener('click', () => send('close'));
-                document.getElementById('guide').addEventListener('click', () => send('guide'));
                 window.addEventListener('blur', () => send('blur'));
                 function signalReady() {
                     requestAnimationFrame(() => requestAnimationFrame(() => send('ready')));
@@ -952,6 +1018,7 @@ class WorkflowSearch {
                 window.resetWorkflowSearch = (currentRows) => {
                     if (Array.isArray(currentRows)) initialRows = currentRows;
                     input.value = '';
+                    pendingIndex = 0;
                     render(initialRows, true);
                     input.focus();
                     find();
@@ -961,6 +1028,7 @@ class WorkflowSearch {
                 signalReady();
             })();
         )"
+        script := UiWebView.ExpandIconPaths(script)
         rows := StrReplace(this.RowsJson(this.Commands()), "<", "\u003c")
         return UiWebView.InlineCompletionScript() . StrReplace(script, "__WORKFLOW_DEFAULT_ROWS__", rows)
     }

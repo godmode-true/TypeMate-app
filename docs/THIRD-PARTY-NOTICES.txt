@@ -85,7 +85,8 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 Установщик скачивает отдельные компоненты с сайтов их издателей.
 VLC — https://www.videolan.org/vlc/
 Vibe — https://github.com/thewh1teagle/vibe/releases/tag/v3.0.19
-FFprobe — https://www.gyan.dev/ffmpeg/builds/
+FFprobe — https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+           https://www.gyan.dev/ffmpeg/builds/
 VS Code — https://code.visualstudio.com/
 
 Подготовка комплекта к распространению

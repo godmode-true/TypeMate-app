@@ -207,6 +207,21 @@
         if !IsObject(job)
             return { ok: false, message: "Файл не выбран.", refreshJobs: true }
 
+        if (IniRead(this.JobInfoPath(job.id), "Job", "transcriptionEngine", "") = "local-ensemble-v1") {
+            return {
+                ok: true,
+                message: "Открыты параметры распознавания.",
+                textView: {
+                    title: "Локальный ансамбль · " job.name,
+                    description: "Распознавание без текстового промпта и генеративной правки.",
+                    path: this.JobInfoPath(job.id),
+                    content: "GigaAM Multilingual-v2, GigaAM-v4 и Whisper Turbo.`n"
+                        . "Выбор фрагментов по совпадениям слов и времени. Очистка по правилам TypeMate.`n"
+                        . (job.topic = "" ? "Общие правила без темы." : "Тема для дополнительных правил — " job.topic),
+                    emptyText: ""
+                }
+            }
+        }
         prompt := job.transcriptionPrompt != "" ? job.transcriptionPrompt : this.TranscriptionPrompt(job)
         if (prompt = "")
             prompt := "Prompt пуст."
@@ -236,16 +251,26 @@
         return this.OpenPath(AppPaths.JobsDir(), "Папка файлов открыта.")
     }
 
-    static CopySiblingSubtitle(sourceDir, nameNoExt, jobDir, previousJob := "") {
+    static SiblingSubtitlePath(sourceDir, nameNoExt, previousJob := "") {
         sourceSubtitle := sourceDir "\" nameNoExt ".srt"
         attributes := FileExist(sourceSubtitle)
         if (attributes = "" || InStr(attributes, "D"))
-            return false
+            return ""
         ; Re-setup generates a fresh transcript for previously generated sidecars.
         if IsObject(this.SubtitleSidecarOwnershipRecord(previousJob, sourceSubtitle, false))
+            return ""
+        return sourceSubtitle
+    }
+
+    static CopySiblingSubtitle(sourceDir, nameNoExt, jobDir, previousJob := "") {
+        sourceSubtitle := this.SiblingSubtitlePath(sourceDir, nameNoExt, previousJob)
+        if (sourceSubtitle = "")
             return false
 
-        FileCopy(sourceSubtitle, jobDir "\" nameNoExt ".srt", true)
+        target := jobDir "\" nameNoExt ".srt"
+        FileCopy(sourceSubtitle, target, true)
+        if !this.IsUsableSubtitle(target)
+            throw Error("В соседнем SRT нет пригодных реплик с таймкодами. Проверьте файл или переименуйте его для нового распознавания.")
         return true
     }
 

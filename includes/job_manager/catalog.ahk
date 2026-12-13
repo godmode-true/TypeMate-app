@@ -345,6 +345,10 @@
         return this.SummaryForJob(job)
     }
 
+    static IsPlaybackEnhancing(jobId) {
+        return IsSet(MediaActions) && MediaActions.activeJobId = jobId
+    }
+
     static SummaryForJob(job) {
         subtitlePath := this.SubtitlePathForJob(job)
         hasSubtitle := subtitlePath != ""
@@ -355,6 +359,7 @@
         progress := this.ProgressSummary(job, displayStatus, hasSubtitle, transcriptPolished)
         enhancedAudioPath := this.EnhancedAudioPath(job)
         enhancedPlaybackPath := this.EnhancedPlaybackPath(job)
+        enhancing := this.IsPlaybackEnhancing(job.id)
         preparedPlaybackPath := this.PreparedPlaybackPath(job)
         desktopPreparedPlaybackPath := this.DesktopPreparedPlaybackPath(job)
         desktopEnhancedPath := this.DesktopEnhancedPath(job)
@@ -409,8 +414,9 @@
             hasPolishReview: this.JobHasPolishReview(job, hasSubtitle),
             hasSageCorrections: hasSageCorrections,
             canStop: (status = "transcribing" || status = "queued" || this.IsJobRunning(job.id)),
-            canRestart: true,
-            canDelete: true
+            enhancingPlayback: enhancing,
+            canRestart: !enhancing,
+            canDelete: !enhancing
         }
     }
 
@@ -473,6 +479,7 @@
         . '"desktopEnhancedPath":"' this.JsonEscape(summary.desktopEnhancedPath) '",'
         . '"vlcLastPlaybackPath":"' this.JsonEscape(summary.vlcLastPlaybackPath) '",'
         . '"hasEnhancedAudio":' (summary.hasEnhancedAudio ? "true" : "false") ","
+        . '"enhancingPlayback":' (summary.enhancingPlayback ? "true" : "false") ","
         . '"mediaFileName":"' this.JsonEscape(this.FileName(job.mediaPath)) '",'
         . '"mediaBaseName":"' this.JsonEscape(job.mediaBaseName) '",'
         . '"mediaKind":"' this.JsonEscape(this.JobMediaKind(job)) '",'
@@ -585,12 +592,6 @@
             if (status = "transcribing") {
                 if this.IsJobRunning(job.id)
                     return job.id
-                prepPid := this.JobMediaPreparationPid(job.id)
-                if (prepPid && ProcessExist(prepPid))
-                    return job.id
-                storedPid := this.JobTranscriptionPid(job.id)
-                if (storedPid && ProcessExist(storedPid))
-                    return job.id
                 continue
             }
 
@@ -599,7 +600,7 @@
     }
 
     static JobIsWaitingInPipeline(job) {
-        if !IsObject(job) || this.SubtitlePathForJob(job) != ""
+        if !IsObject(job) || job.status = "failed" || job.status = "cancelled" || this.SubtitlePathForJob(job) != ""
             return false
         if this.JobIsActivelyProcessing(job)
             return false
@@ -658,7 +659,7 @@
 
             rawStatus := job.status != "" ? job.status : "waiting_subtitle"
             if (rawStatus = "transcribing" || rawStatus = "waiting_subtitle" || rawStatus = "queued"
-                || rawStatus = "installing_vibe" || rawStatus = "downloading_model" || rawStatus = "failed") {
+                || rawStatus = "installing_vibe" || rawStatus = "downloading_model") {
                 if (job.status != "queued" || job.message != message)
                     this.SetJobStatus(job.id, "queued", message)
             }

@@ -265,16 +265,16 @@ class ShellContextMenu {
         id := media ? "TypeMate.VLC" : "TypeMate.VSCode"
         title := media ? "VLC media player (TypeMate)" : "Visual Studio Code (Transcriber)"
         description := media ? "Открывает аудио и видео в VLC." : "Открывает текст в профиле Transcriber."
-        args := media ? ' -- "%1"' : ' --profile "Transcriber" --locale ru --new-window "%1"'
         capabilities := "Software\TypeMate\FileAssociations\" id
         classes := "HKCU\Software\Classes\" id
         executable := AppUtil.QuoteArg(StrReplace(app.path, "/", "\"))
+        command := media ? executable ' -- "%1"' : this.LaunchCommand("--open-transcript")
         appIcon := executable ",0"
         fileIcon := media ? appIcon : RegRead("HKCR\VSCode.txt\DefaultIcon", , A_WinDir "\System32\imageres.dll,-102")
         values := [
             [classes, "", title],
             [classes "\DefaultIcon", "", fileIcon],
-            [classes "\shell\open\command", "", executable args],
+            [classes "\shell\open\command", "", command],
             ["HKCU\" capabilities, "ApplicationName", title],
             ["HKCU\" capabilities, "ApplicationDescription", description],
             ["HKCU\" capabilities, "ApplicationIcon", appIcon]

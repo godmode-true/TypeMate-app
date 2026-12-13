@@ -1,15 +1,6 @@
 class HotstringRuntime {
     static userSubdir := "hotstrings"
     static catalogRevisionFile := "hotstrings-revision.txt"
-    static appliedByCategory := Map()
-
-    static ApplyUserOverrides() {
-        try {
-            HotstringGuard.LoadAbbreviations()
-        } catch as err {
-            AppErrorHandler.Report("HotstringRuntime.ApplyUserOverrides", err)
-        }
-    }
 
     static ApplyCategoryOverride(categoryId, filePath := "") {
         if (filePath = "")
@@ -18,25 +9,8 @@ class HotstringRuntime {
             return false
 
         this.PersistCategoryOverride(categoryId, filePath)
-        this.appliedByCategory[categoryId] := true
-        HotstringGuard.LoadAbbreviations()
         this.MarkStyleDataChanged()
         return true
-    }
-
-    static ApplyAddedEntry(categoryId, entry) {
-        registered := this.CanRegisterEntry(entry)
-        if registered {
-            this.appliedByCategory[categoryId] := true
-            HotstringGuard.LoadAbbreviations()
-        }
-        this.MarkStyleDataChanged()
-        return registered
-    }
-
-    static DisableAppliedCategory(categoryId) {
-        if this.appliedByCategory.Has(categoryId)
-            this.appliedByCategory.Delete(categoryId)
     }
 
     static PersistCategoryOverride(categoryId, filePath) {

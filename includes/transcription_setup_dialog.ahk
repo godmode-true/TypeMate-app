@@ -1,5 +1,7 @@
 class TranscriptionSetupDialog {
+    static shell := {}
     static promptActive := false
+    static siblingNote := "Рядом уже есть SRT. TypeMate возьмёт подсказки из него и пропустит распознавание."
 
     static Prompt(fileName := "", defaults := "", sourcePath := "", contextNote := "") {
         if this.promptActive
@@ -11,8 +13,9 @@ class TranscriptionSetupDialog {
     }
 
     static WebViewPrompt(fileName := "", defaults := "", sourcePath := "", contextNote := "") {
+        offerTopic := this.OfferTopic(defaults)
         if !this.CanUseWebView()
-            return this.FallbackPrompt(defaults)
+            return this.FallbackPrompt(defaults, fileName, contextNote, offerTopic)
 
         state := {
             result: "",
@@ -23,38 +26,34 @@ class TranscriptionSetupDialog {
             revealed: false
         }
         dialog := ""
-        dialogHwnd := 0
-        preview := { uri: "", path: "" }
         try {
             referenceHwnd := 0
             try referenceHwnd := Dashboard.WindowHwnd()
             if !referenceHwnd
                 referenceHwnd := WinExist("A")
             topic := IsObject(defaults) && defaults.HasOwnProp("topic") ? defaults.topic : ""
-            WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
-            preview := this.BuildVideoPreview(sourcePath)
-            environment := 0
-            if Dashboard.HasWindow()
-                try environment := Dashboard.window.Environment
-            dialog := WebViewToo(
-                this.Html(fileName, topic, preview.uri, contextNote, state.enhanceAudioEnabled),
-                "",
-                this.Script(this.TopicCategoriesJson()),
-                false, environment, 4500)
-            try dialog.DefaultBackgroundColor := "111318"
-            dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
+            html := this.Html(fileName, topic, contextNote, state.enhanceAudioEnabled, sourcePath, offerTopic)
+            script := this.Script(offerTopic ? this.TopicCategoriesJson() : "[]")
+            dialog := NameInputDialog.ReuseDialog(this.shell, html, "", script,
+                value => this.OnMessage(state, dialog, value), (*) => this.Resolve(state, "cancel"))
             dialog.Gui.Title := this.WindowTitle(contextNote)
-            dialog.WebMessageReceived(ObjBindMethod(this, "OnMessage", state, dialog))
-            dialog.Gui.OnEvent("Close", (*) => this.Resolve(state, "cancel"), 1)
-            dialogHwnd := dialog.Hwnd
-
-            NameInputDialog.ApplyWindowChrome(dialog.Hwnd)
-            metrics := this.LayoutMetrics(preview.uri)
+            metrics := this.LayoutMetrics()
             if !NameInputDialog.ShowPrepared(dialog, metrics.windowWidth, metrics.windowHeight, referenceHwnd, state,
                 () => NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result != "")
                     return ""
-                return this.FallbackPrompt(defaults)
+                return this.FallbackPrompt(defaults, fileName, contextNote, offerTopic)
+            }
+            ; WebView2 can move focus back to the document when the hidden window is revealed.
+            try dialog.PostWebMessageAsString("focus-setup")
+            ; Media inspection can require a slow shell handler or FFmpeg. Keep
+            ; the form usable and the preview box the same size throughout.
+            if sourcePath != "" && state.result = "" {
+                state.loadingPreview := dialog
+                try this.LoadPreview(dialog, state, fileName, sourcePath)
+                catch as err
+                    AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.LoadPreview", err))
+                finally state.loadingPreview := ""
             }
             lastSeq := state.layoutSeq
             while (state.result = "" && IsObject(dialog)) {
@@ -62,7 +61,7 @@ class TranscriptionSetupDialog {
                     lastSeq := state.layoutSeq
                     NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
                 }
-                Sleep(25)
+                NameInputDialog.WaitForEvent()
             }
 
             if (state.result != "start")
@@ -71,15 +70,9 @@ class TranscriptionSetupDialog {
             return this.SetupResult(state.topic, state.enhanceAudioEnabled)
         } catch as err {
             AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.WebViewPrompt", err))
-            return this.FallbackPrompt(defaults)
+            return this.FallbackPrompt(defaults, fileName, contextNote, offerTopic)
         } finally {
-            try {
-                if IsObject(dialog) {
-                    try this.HideDialog(dialog)
-                    this.DestroyDialog(dialog)
-                }
-            }
-            this.DeletePreview(preview)
+            NameInputDialog.ReleaseDialog(dialog, state)
         }
     }
 
@@ -88,39 +81,71 @@ class TranscriptionSetupDialog {
         return false
     }
 
-    static FallbackPrompt(defaults := "") {
-        topic := IsObject(defaults) && defaults.HasOwnProp("topic") ? defaults.topic : ""
-        enhanceAudioEnabled := PipelineSettings.IsEnhanceAudioEnabled()
-
+    static OfferTopic(defaults) {
+        if IsObject(defaults) && defaults.HasOwnProp("topic") && defaults.topic != ""
+            return true
         try {
-            topicResult := InputBox("Введите тему беседы. Если темы нет, она будет добавлена.", "Настройка расшифровки", "w520 h160", topic)
-            if (topicResult.Result = "Cancel")
-                return ""
-            topic := topicResult.Value
-            if (this.NormalizeTopic(topic) = "") {
-                ThemedDialog.Alert("Настройка расшифровки", "Укажите тему беседы.")
-                return ""
+            ; Sona uses the topic in its prompt. The ensemble uses it only to filter corrections.
+            if !IsObject(JobManager.LocalEnsembleConfig())
+                return true
+            for entry in JobManager.TranscriptAutocorrectEntries(false) {
+                if !JobManager.TranscriptAutocorrectAppliesToTopic(entry)
+                    return true
             }
+            return false
+        } catch as err {
+            AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.OfferTopic", err))
+            return true
+        }
+    }
 
+    static FallbackPrompt(defaults, fileName, contextNote, offerTopic) {
+        state := { result: "" }
+        native := Gui("+AlwaysOnTop -MinimizeBox -MaximizeBox", this.WindowTitle(contextNote))
+        try {
+            native.SetFont("s10", "Segoe UI")
+            native.MarginX := native.MarginY := 16
+            native.AddText("w380 +0x80", fileName)
+            reuse := InStr(contextNote, this.siblingNote)
+            if reuse
+                native.AddText("xm y+10 w380", this.siblingNote)
+            enhance := native.AddCheckbox("xm y+14 w380", "Убрать фоновый шум")
+            enhance.Value := PipelineSettings.IsEnhanceAudioEnabled()
+            if offerTopic {
+                topic := IsObject(defaults) && defaults.HasOwnProp("topic") ? defaults.topic : ""
+                native.AddText("xm y+12 w380", "Тема беседы (необязательно)")
+                input := native.AddEdit("xm y+4 w380 Limit48", topic)
+            }
+            cancel := native.AddButton("xm+150 y+16 w90 h32", "Отмена")
+            submit := native.AddButton("x+8 yp w132 h32 Default", reuse ? "Продолжить" : "Расшифровать")
+            submit.OnEvent("Click", (*) => this.Resolve(state, "start"))
+            cancel.OnEvent("Click", (*) => this.Resolve(state, "cancel"))
+            native.OnEvent("Close", (*) => this.Resolve(state, "cancel"))
+            native.OnEvent("Escape", (*) => this.Resolve(state, "cancel"))
+            native.Show("AutoSize Center")
+            enhance.Focus()
+            while state.result = ""
+                Sleep(25)
+            if state.result != "start"
+                return ""
+            enhanceAudioEnabled := enhance.Value
+            topic := offerTopic ? this.NormalizeTopic(input.Value) : ""
+            if (topic = "")
+                return this.SetupResult("", enhanceAudioEnabled)
             category := this.ResolveTopicCategory(topic)
             if !IsObject(category) {
                 ThemedDialog.Alert("Настройка расшифровки", "Не удалось добавить тему. Проверьте название и попробуйте ещё раз.")
                 return ""
             }
-            topic := category.name
-        } catch {
-            return ""
+            return this.SetupResult(category.name, enhanceAudioEnabled)
+        } finally {
+            native.Destroy()
         }
-
-        return this.SetupResult(topic, enhanceAudioEnabled)
     }
 
-    static OnMessage(state, dialog, sender, args) {
-        message := ""
-        try message := args.TryGetWebMessageAsString()
-        catch
+    static OnMessage(state, dialog, message) {
+        if state.result != ""
             return
-
         if NameInputDialog.ReadMeasuredWebViewLayout(state, message)
             return
 
@@ -128,28 +153,34 @@ class TranscriptionSetupDialog {
         action := parts.Length >= 1 ? parts[1] : ""
         switch action {
             case "start":
-                topic := parts.Length >= 2 ? this.UrlDecode(parts[2]) : ""
-                if (state.result != "")
+                if (state.result != "" || parts.Length < 2)
                     return
-                category := ""
-                try category := this.ResolveTopicCategory(topic)
-                catch as err
-                    AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.ResolveTopicCategory", err))
-                if !IsObject(category) {
-                    try dialog.ExecuteScriptAsync("window.TypeMateShowTopicError()")
-                    return
+                topic := this.NormalizeTopic(this.UrlDecode(parts[2]))
+                if (topic != "") {
+                    category := ""
+                    try category := this.ResolveTopicCategory(topic)
+                    catch as err
+                        AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.ResolveTopicCategory", err))
+                    if !IsObject(category) {
+                        try dialog.PostWebMessageAsString("topic-error")
+                        return
+                    }
+                    topic := category.name
                 }
-                state.topic := category.name
+                state.topic := topic
                 state.enhanceAudioEnabled := parts.Length < 3 || parts[3] != "0"
-                state.result := "start"
+                this.Resolve(state, "start")
             case "cancel":
-                state.result := "cancel"
+                this.Resolve(state, "cancel")
         }
     }
 
     static Resolve(state, result, *) {
-        if IsObject(state) && state.result = ""
-            state.result := result
+        if !IsObject(state) || state.result != ""
+            return
+        state.result := result
+        if state.HasOwnProp("loadingPreview") && IsObject(state.loadingPreview)
+            NameInputDialog.HideDialog(state.loadingPreview)
     }
 
     static SetupResult(topic, enhanceAudioEnabled := true) {
@@ -257,64 +288,38 @@ class TranscriptionSetupDialog {
         return RegExReplace(value, "\s+", " ")
     }
 
+    static LoadPreview(dialog, state, fileName, sourcePath) {
+        if !FileExist(sourcePath)
+            return
+        preview := this.BuildVideoPreview(sourcePath)
+        try {
+            if state.result != ""
+                return
+            seconds := 0
+            try seconds := TranscriptMediaDuration.Read(sourcePath, 800)
+            if state.result = "" && (preview.uri != "" || seconds > 0) {
+                html := this.PreviewHtml(fileName, preview.uri, seconds)
+                dialog.PostWebMessageAsJson('{"preview":"' AppUtil.JsonEscape(html) '"}')
+            }
+        } finally this.DeletePreview(preview)
+    }
+
     static BuildVideoPreview(sourcePath) {
         result := { uri: "", path: "" }
-        if (sourcePath = "" || !FileExist(sourcePath) || !this.IsVideoPath(sourcePath))
+        if !AppUtil.IsVideoFile(sourcePath) || !FileExist(sourcePath)
             return result
-
-        ffmpegPath := ""
-        try ffmpegPath := MediaActions.FindFfmpeg()
-        if (ffmpegPath = "" || !FileExist(ffmpegPath))
-            return result
-
-        previewDir := AppPaths.UserDataFile("previews")
-        DirCreate(previewDir)
-        previewPath := previewDir "\transcription-setup-" A_TickCount "-" Random(100000, 999999) ".jpg"
-        if !this.ExtractVideoFrame(ffmpegPath, sourcePath, previewPath, true)
-            this.ExtractVideoFrame(ffmpegPath, sourcePath, previewPath, false)
-
-        if FileExist(previewPath) {
-            try {
-                if (FileGetSize(previewPath) > 800) {
-                    dataUri := AppUtil.ImageDataUri(previewPath, "image/jpeg")
-                    if (dataUri != "")
-                        return { uri: dataUri, path: previewPath }
-                }
+        previewPath := AppPaths.UserDataFile("previews") "\transcription-setup-" A_TickCount "-" Random(100000, 999999) ".jpg"
+        try {
+            if MediaActions.ExtractVideoPoster(sourcePath, previewPath, 320, 180, 1500) {
+                dataUri := AppUtil.ImageDataUri(previewPath, "image/jpeg")
+                if (dataUri != "")
+                    return { uri: dataUri, path: previewPath }
             }
+        } catch as err {
+            AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("TranscriptionSetupDialog.BuildVideoPreview", err))
         }
-
         try FileDelete(previewPath)
         return result
-    }
-
-    static ExtractVideoFrame(ffmpegPath, sourcePath, previewPath, useSeek) {
-        stdoutPath := previewPath ".out"
-        stderrPath := previewPath ".log"
-        filter := "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:color=0x0f1217"
-        command := this.QuoteArg(ffmpegPath) " -nostdin -hide_banner -loglevel error -y "
-        if useSeek
-            command .= "-ss 00:00:02 "
-        command .= "-i " this.QuoteArg(sourcePath) " -frames:v 1 -vf " this.QuoteArg(filter) " -q:v 4 " this.QuoteArg(previewPath)
-
-        try {
-            exitCode := HiddenProcess.RunWithOutputWait(command, AppPaths.UserDataDir(), stdoutPath, stderrPath, 4000)
-            try FileDelete(stdoutPath)
-            try FileDelete(stderrPath)
-            return exitCode = 0 && FileExist(previewPath)
-        } catch {
-            try FileDelete(stdoutPath)
-            try FileDelete(stderrPath)
-            return false
-        }
-    }
-
-    static QuoteArg(value) {
-        return AppUtil.QuoteArg(value)
-    }
-
-    static IsVideoPath(path) {
-        SplitPath(path, , , &ext)
-        return RegExMatch(ext, "i)^(avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$")
     }
 
     static DeletePreview(preview) {
@@ -322,26 +327,39 @@ class TranscriptionSetupDialog {
             try FileDelete(preview.path)
     }
 
-    static LayoutMetrics(previewUri := "") {
-        return {
-            windowWidth: 520,
-            windowHeight: Trim(previewUri) != "" ? 252 : 224
-        }
+    static LayoutMetrics() {
+        return { windowWidth: 520, windowHeight: 224 }
     }
 
     static WindowTitle(contextNote := "") {
-        if Trim(contextNote) != ""
+        if InStr(contextNote, "Найден автоматически")
             return "Новый медиафайл для авторасшифровки"
         return "Добавление записи"
     }
 
-    static Html(fileName, topic, previewUri := "", contextNote := "", enhanceAudioEnabled := true) {
-        previewHtml := previewUri != ""
-            ? "<div class='media-preview'><img src='" this.HtmlEscape(previewUri) "' alt='Превью видео'></div>"
-            : ""
-        isAutoDetect := Trim(contextNote) != ""
-        fileLabel := isAutoDetect ? "Обнаруженный файл" : "Файл для расшифровки"
-        setupClass := previewUri != "" ? "setup-dialog setup-dialog--with-preview" : "setup-dialog"
+    static PreviewHtml(fileName, previewUri := "", seconds := 0) {
+        duration := seconds > 0 ? "<span class='duration'>" JobManager.FormatMediaClock(Round(seconds)) "</span>" : ""
+        if previewUri != ""
+            previewHtml := "<img src='" previewUri "' alt='Превью видео'>"
+        else {
+            icon := AppUtil.IsVideoFile(fileName)
+                ? "<rect x='2' y='5' width='14' height='14' rx='3'/><path d='M16 10l6-3v10l-6-3'/>"
+                : "<path d='M2 10v4m4-7v10m4-14v18m4-15v12m4-10v8m4-6v4'/>"
+            previewHtml := "<svg class='media-icon' viewBox='0 0 24 24' aria-hidden='true'>" icon "</svg>"
+        }
+        return previewHtml duration
+    }
+
+    static Html(fileName, topic, contextNote, enhanceAudioEnabled, sourcePath, offerTopic) {
+        fileName := fileName != "" ? fileName : "Медиафайл"
+        SplitPath(fileName, , , &extension, &stem)
+        meta := StrUpper(extension)
+        if sourcePath != "" && FileExist(sourcePath) {
+            sizeLabel := MediaActions.OutputSizeLabel(sourcePath)
+            if sizeLabel != ""
+                meta .= (meta != "" ? " · " : "") sizeLabel
+        }
+        fileLabel := InStr(contextNote, "Найден автоматически") ? "Обнаруженный файл" : "Файл для расшифровки"
         html := "
         (
         <style>
@@ -349,107 +367,78 @@ class TranscriptionSetupDialog {
             :root {
                 --control-height: 34px;
             }
-            main {
-                display: block;
-            }
-            .setup-dialog {
-                display: grid;
-                grid-template-columns: minmax(0, 1fr);
-                gap: var(--space-2);
-                width: 100%;
-                min-width: 0;
-            }
-            .setup-title {
-                margin: 0;
-                font: 600 18px/1.25 Segoe UI, system-ui, sans-serif;
-                color: var(--text);
-            }
             form {
                 display: grid;
-                gap: var(--space-2);
+                grid-template-columns: minmax(0, 1fr);
+                gap: var(--space-3);
                 align-content: start;
-                width: 100%;
-                min-width: 0;
-                box-sizing: border-box;
-            }
-            .setup-hero,
-            form > .topic-field,
-            form > .setup-option,
-            form > .dialog-actions {
-                width: 100%;
                 min-width: 0;
             }
             .setup-hero {
                 display: grid;
-                gap: var(--space-2);
-                min-width: 0;
-            }
-            .setup-dialog--with-preview .setup-hero {
-                grid-template-columns: minmax(0, 1fr) 112px;
-                align-items: stretch;
-            }
-            .file-detected {
-                display: grid;
-                gap: 2px;
-                width: 100%;
-                min-width: 0;
-                box-sizing: border-box;
-                padding: 8px 10px;
-                border: 1px solid rgba(114, 224, 106, .42);
-                border-radius: var(--radius-control);
-                background: linear-gradient(180deg, rgba(114, 224, 106, .12), rgba(114, 224, 106, .04)), rgba(15, 19, 26, .78);
-                box-shadow: inset 0 1px 0 rgba(114, 224, 106, .08);
-            }
-            .setup-dialog:not(.setup-dialog--with-preview) .file-detected {
-                grid-template-columns: auto minmax(0, 1fr);
-                grid-template-rows: auto;
-                align-items: baseline;
-                column-gap: 8px;
-            }
-            .setup-dialog--with-preview .file-detected {
-                align-content: center;
-                min-height: 63px;
-            }
-            .file-detected .file-label {
-                color: var(--accent-text);
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 0;
-                line-height: 1.2;
-                text-transform: none;
-            }
-            .setup-dialog:not(.setup-dialog--with-preview) .file-detected .file-label {
-                grid-column: 1;
-                grid-row: 1;
-            }
-            .file-detected .file-name {
-                margin: 0;
+                grid-template-columns: min(36%, 148px) minmax(0, 1fr);
+                align-items: center;
+                border: 1px solid var(--line);
+                background: var(--panel);
+                border-radius: var(--radius-card);
                 overflow: hidden;
-                color: var(--text);
-                font-size: 14px;
-                font-weight: 600;
-                line-height: 1.3;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-            }
-            .setup-dialog:not(.setup-dialog--with-preview) .file-detected .file-name {
-                grid-column: 2;
-                grid-row: 1;
             }
             .media-preview {
+                position: relative;
+                display: grid;
+                place-items: center;
                 width: 100%;
-                aspect-ratio: 16 / 9;
-                overflow: hidden;
-                border: 1px solid var(--line);
-                border-radius: var(--radius-control);
+                aspect-ratio: 16/9;
+                align-self: stretch;
                 background: var(--surface-input);
-                box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035);
             }
             .media-preview img {
+                position: absolute;
                 width: 100%;
                 height: 100%;
-                display: block;
-                object-fit: cover;
+                object-fit: contain;
+            }
+            .media-icon {
+                width: 32px;
+                height: 32px;
+                stroke: var(--muted);
+                stroke-width: 1.65;
+                stroke-linecap: round;
+                fill: none;
+            }
+            .duration {
+                position: absolute;
+                top: 6px;
+                left: 6px;
+                padding: 3px 6px;
+                border-radius: 5px;
+                background: rgba(8, 10, 14, .82);
+                color: var(--text);
+                font: 600 12px/1.15 var(--font);
+                font-variant-numeric: tabular-nums;
+            }
+            .file-detected {
+                min-width: 0;
+                padding: 10px var(--space-4);
+            }
+            .setup-title {
+                margin: 0;
+                display: -webkit-box;
+                -webkit-box-orient: vertical;
+                -webkit-line-clamp: 2;
+                overflow: hidden;
+                overflow-wrap: anywhere;
+                color: var(--text);
+                font: 600 15px/1.32 var(--font);
+            }
+            .file-meta:not(:empty) {
+                margin-top: var(--space-1);
+                color: var(--text-secondary);
+                font-size: var(--text-caption);
+            }
+            .subtitle-note {
+                color: var(--text-secondary);
+                font: 13px/1.4 var(--font);
             }
             .field-label-row {
                 min-width: 0;
@@ -463,6 +452,9 @@ class TranscriptionSetupDialog {
             .field-label-row > label {
                 flex: 0 0 auto;
                 font: 12px/16px Segoe UI, system-ui, sans-serif;
+            }
+            .topic-field[hidden] {
+                display: none;
             }
             .topic-field {
                 display: grid;
@@ -609,7 +601,7 @@ class TranscriptionSetupDialog {
             .topic-combo.is-open .topic-menu-icon {
                 transform: rotate(180deg);
             }
-            .dialog-actions {
+            form > .dialog-actions {
                 display: flex;
                 flex-wrap: wrap;
                 gap: var(--space-2);
@@ -631,15 +623,20 @@ class TranscriptionSetupDialog {
                 text-align: center;
                 white-space: nowrap;
             }
-            button.secondary.danger {
-                border-color: var(--danger-border);
-                color: var(--danger-text);
+            .dialog-actions .topic-toggle {
+                margin-right: auto;
+                padding: 0 6px;
+                background: transparent;
+                border-color: transparent;
+                color: var(--text-secondary);
             }
-            button.secondary.danger:not(:disabled):hover,
-            button.secondary.danger:not(:disabled):focus {
-                border-color: var(--danger-border);
-                color: var(--danger-text);
-                background: rgba(255, 107, 107, .08);
+            .dialog-actions .topic-toggle:is(:hover, :focus-visible) {
+                color: var(--text);
+                background: var(--surface-hover);
+                border-color: var(--line);
+            }
+            .dialog-actions button[hidden] {
+                display: none;
             }
             .validation-message {
                 min-width: 0;
@@ -663,36 +660,14 @@ class TranscriptionSetupDialog {
                 color: var(--accent-text);
             }
             .setup-option {
-                display: grid;
-                grid-template-columns: minmax(0, 1fr) auto;
-                gap: var(--space-2);
+                display: flex;
                 align-items: center;
-                width: 100%;
-                min-width: 0;
-                padding: 8px 10px;
-                border: 1px solid var(--line);
-                border-radius: var(--radius-control);
-                background: var(--surface-input);
+                justify-content: space-between;
+                min-height: 36px;
+                gap: var(--space-3);
                 cursor: pointer;
-                box-sizing: border-box;
-            }
-            .setup-option:focus-within {
-                border-color: var(--accent);
-                background: var(--surface-hover);
-                box-shadow: var(--focus-ring);
-            }
-            .setup-option-copy {
-                display: grid;
-                gap: 1px;
-                min-width: 0;
-            }
-            .setup-option-title {
+                font: 500 14px/1.35 var(--font);
                 color: var(--text);
-                font: 600 12px/16px Segoe UI, system-ui, sans-serif;
-            }
-            .setup-option-hint {
-                color: var(--hint);
-                font: 11px/14px Segoe UI, system-ui, sans-serif;
             }
             .feature-switch {
                 position: relative;
@@ -742,19 +717,18 @@ class TranscriptionSetupDialog {
             }
         </style>
         <main>
-            <div class='__SETUP_CLASS__'>
-                <h1 class='setup-title'>Укажите тему беседы</h1>
-                <form id='form'>
-                <div class='setup-hero'>
+            <form id='form'>
+                <div class='setup-hero' role='group' aria-label='__FILE_LABEL__' title='__FILE_NAME__'>
+                    <div class='media-preview'>__PREVIEW_HTML__</div>
                     <div class='file-detected'>
-                        <span class='file-label'>__FILE_LABEL__</span>
-                        <div class='file-name' title='__FILE_NAME__'>__FILE_NAME__</div>
+                        <h1 class='setup-title'>__STEM__</h1>
+                        <div class='file-meta'>__META__</div>
                     </div>
-                    __PREVIEW_HTML__
                 </div>
-                <div class='topic-field'>
+                __SUBTITLE_NOTE__
+                <div class='topic-field' id='topicField' hidden>
                     <span class='field-label-row'>
-                        <label for='topicInput'>Тема беседы</label>
+                        <label for='topicInput'>Тема беседы (необязательно)</label>
                         <span class='validation-message' id='validationMessage' role='status' aria-live='polite'></span>
                     </span>
                     <span class='topic-combo' id='topicCombo'>
@@ -769,31 +743,34 @@ class TranscriptionSetupDialog {
                         </button>
                     </span>
                 </div>
-                <label class='setup-option' for='enhanceAudioToggle'>
-                    <span class='setup-option-copy'>
-                        <span class='setup-option-title' id='enhanceAudioLabel'>Убрать фоновый шум</span>
-                        <span class='setup-option-hint' id='enhanceAudioHint'>Подходит для записей с заметным фоном. Обработанный звук сохраняется отдельной дорожкой.</span>
-                    </span>
+                <label class='setup-option' for='enhanceAudioToggle' title='Обработанный звук сохранится отдельной дорожкой'>
+                    <span id='enhanceAudioLabel'>Убрать фоновый шум</span>
                     <span class='feature-switch'>
-                        <input class='feature-toggle' id='enhanceAudioToggle' type='checkbox' aria-labelledby='enhanceAudioLabel' aria-describedby='enhanceAudioHint'__ENHANCE_AUDIO_CHECKED__>
+                        <input class='feature-toggle' id='enhanceAudioToggle' type='checkbox' aria-labelledby='enhanceAudioLabel'__ENHANCE_AUDIO_CHECKED__>
                         <span class='feature-switch-track' aria-hidden='true'><span class='feature-switch-thumb'></span></span>
                     </span>
                 </label>
                 <div class='dashboard-select-layer' id='topicDropdown' role='listbox' aria-label='Темы беседы'></div>
                 <div class='dialog-actions'>
-                    <button class='primary' id='startButton' form='form' type='submit' disabled>Продолжить</button>
-                    <button class='secondary danger' id='cancelButton' type='button'>Отмена</button>
+                    <button class='secondary topic-toggle' id='topicToggle' type='button' aria-controls='topicField' aria-expanded='false'__TOPIC_HIDDEN__>Указать тему</button>
+                    <button class='secondary' id='cancelButton' type='button'>Отмена</button>
+                    <button class='primary' id='startButton' form='form' type='submit'>__START__</button>
                 </div>
             </form>
-            </div>
         </main>
         )"
-        html := StrReplace(html, "__SETUP_CLASS__", setupClass)
-        html := StrReplace(html, "__FILE_NAME__", this.HtmlEscape(fileName != "" ? fileName : "Медиафайл"))
-        html := StrReplace(html, "__FILE_LABEL__", this.HtmlEscape(fileLabel))
-        html := StrReplace(html, "__TOPIC__", this.HtmlEscape(topic))
-        html := StrReplace(html, "__PREVIEW_HTML__", previewHtml)
+        reuse := InStr(contextNote, this.siblingNote)
+        note := reuse ? "<div class='subtitle-note' role='note'>" this.HtmlEscape(this.siblingNote) "</div>" : ""
+        html := StrReplace(html, "__SUBTITLE_NOTE__", note)
+        html := StrReplace(html, "__START__", reuse ? "Продолжить" : "Расшифровать")
+        html := StrReplace(html, "__TOPIC_HIDDEN__", offerTopic ? "" : " hidden")
         html := StrReplace(html, "__ENHANCE_AUDIO_CHECKED__", enhanceAudioEnabled ? " checked" : "")
+        html := StrReplace(html, "__PREVIEW_HTML__", this.PreviewHtml(fileName))
+        html := StrReplace(html, "__FILE_LABEL__", fileLabel)
+        html := StrReplace(html, "__META__", this.HtmlEscape(meta))
+        html := StrReplace(html, "__TOPIC__", this.HtmlEscape(topic))
+        html := StrReplace(html, "__STEM__", this.HtmlEscape(stem != "" ? stem : fileName))
+        html := StrReplace(html, "__FILE_NAME__", this.HtmlEscape(fileName))
         html := StrReplace(html, "__DIALOG_TOKENS__", ThemedDialog.WebViewDesignTokensCss())
         return html
     }
@@ -804,6 +781,8 @@ class TranscriptionSetupDialog {
         const categories = __CATEGORIES__;
         const form = document.getElementById('form');
         const topicInput = document.getElementById('topicInput');
+        const topicField = document.getElementById('topicField');
+        const topicToggle = document.getElementById('topicToggle');
         const topicCombo = document.getElementById('topicCombo');
         const topicMenuButton = document.getElementById('topicMenuButton');
         const topicDropdown = document.getElementById('topicDropdown');
@@ -1016,11 +995,9 @@ class TranscriptionSetupDialog {
         function syncInputState() {
             const category = exactCategory();
             const topic = topicInput.value.trim();
-            startButton.disabled = !topic;
-
             validationMessage.classList.remove('is-error', 'is-new');
             if (!topic) {
-                validationMessage.textContent = 'Укажите тему';
+                validationMessage.textContent = '';
                 return;
             }
             if (!category) {
@@ -1039,16 +1016,35 @@ class TranscriptionSetupDialog {
             topicInput.focus();
         };
 
+        function showTopic(visible) {
+            topicField.hidden = !visible;
+            topicToggle.setAttribute('aria-expanded', String(visible));
+            topicToggle.textContent = visible ? 'Убрать тему' : 'Указать тему';
+            if (!visible) {
+                topicInput.value = '';
+                closeDropdown();
+            }
+            syncInputState();
+        }
+        window.TypeMateFocusSetup = function () {
+            if (topicField.hidden) enhanceAudioToggle.focus();
+            else topicInput.select();
+        };
+        topicToggle.addEventListener('click', function () {
+            showTopic(topicField.hidden);
+            window.TypeMateFocusSetup();
+        });
+        enhanceAudioToggle.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' && !event.isComposing) {
+                event.preventDefault();
+                form.requestSubmit();
+            }
+        });
         form.addEventListener('submit', function (event) {
             event.preventDefault();
             if (startButton.disabled) return;
             const category = exactCategory();
             const topic = topicInput.value.trim();
-            if (!topic) {
-                syncInputState();
-                topicInput.focus();
-                return;
-            }
             startButton.disabled = true;
             chrome.webview.postMessage('start|' + encodeURIComponent(category ? category.name : topic)
                 + '|' + (enhanceAudioToggle.checked ? '1' : '0'));
@@ -1100,10 +1096,6 @@ class TranscriptionSetupDialog {
                 chooseActiveCategory();
                 return;
             }
-            if (event.key === 'Escape' && dropdownOpen) {
-                event.preventDefault();
-                closeDropdown();
-            }
         });
         topicMenuButton.addEventListener('click', function (event) {
             event.preventDefault();
@@ -1132,16 +1124,18 @@ class TranscriptionSetupDialog {
             chrome.webview.postMessage('cancel');
         });
         document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape' && dropdownOpen) {
-                event.preventDefault();
-                closeDropdown();
-            }
+            if (event.key !== 'Escape' || event.isComposing || event.repeat) return;
+            event.preventDefault();
+            if (dropdownOpen) closeDropdown();
+            else cancelButton.click();
         }, true);
-        syncInputState();
-        requestAnimationFrame(function () {
-            topicInput.focus();
-            topicInput.select();
+        chrome.webview.addEventListener('message', ({data}) => {
+            if (data === 'focus-setup' && document.activeElement === document.body) window.TypeMateFocusSetup();
+            if (data === 'topic-error') window.TypeMateShowTopicError();
+            if (typeof data?.preview === 'string') document.querySelector('.media-preview').innerHTML = data.preview;
         });
+        showTopic(!!topicInput.value.trim());
+        window.TypeMateFocusSetup();
         )"
         return UiWebView.InlineCompletionScript() . StrReplace(script, "__CATEGORIES__", categoriesJson)
             . UiWebView.ObserveDialogHeightScript()
@@ -1199,26 +1193,6 @@ class TranscriptionSetupDialog {
         rootDialogHwnd := this.RootWindow(hwnd)
         if (rootForegroundHwnd = rootDialogHwnd || DllCall("IsChild", "Ptr", rootDialogHwnd, "Ptr", foregroundHwnd))
             this.Resolve(state, result)
-    }
-
-    static HideDialog(dialog) {
-        if !IsObject(dialog)
-            return
-
-        try hwnd := dialog.Hwnd
-        catch
-            hwnd := 0
-
-        if hwnd && DllCall("IsWindow", "Ptr", hwnd) {
-            try DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", 0, "Int", -32000, "Int", -32000, "Int", 0, "Int", 0, "UInt", 0x1 | 0x4 | 0x10 | 0x80)
-            try DllCall("ShowWindow", "Ptr", hwnd, "Int", 0)
-        }
-        try dialog.Hide()
-    }
-
-    static DestroyDialog(dialog, *) {
-        if IsObject(dialog)
-            try dialog.Destroy()
     }
 
     static HtmlEscape(value) {

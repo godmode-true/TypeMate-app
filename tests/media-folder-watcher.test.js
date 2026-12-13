@@ -112,8 +112,11 @@ test("explorer context menu starts transcription via --transcribe", () => {
   assert.match(shellSource, /-ExternalLocation/u);
   assert.match(launchSource, /LaunchTranscribePath/u);
   assert.match(launchSource, /ScheduleTranscribeLaunch/u);
-  assert.match(launchSource, /CreateFromPath\(mediaPath, false, "Контекстное меню"\)/u);
-  assert.match(launchSource, /Dashboard\.Open\(\)/u);
+  const launch = launchSource.slice(launchSource.indexOf("static ScheduleTranscribeLaunch("), launchSource.indexOf("static ScheduleDeleteJob("));
+  assert.match(launch, /CreateFromPath\(mediaPath, true\)/u);
+  assert.doesNotMatch(launch, /Dashboard\.Open\(\)/u);
+  assert.match(launchSource, /backgroundAction := .*this\.transcribePath != ""/u);
+  assert.match(launchSource, /this\.openDashboardOnStart := this\.mode = "open" && !backgroundAction/u);
   assert.match(launchSource, /DrainPendingInstanceSignals/u);
   assert.match(launchSource, /FindReceiver\(2000\)/u);
   assert.match(launchSource, /TranscribeSignalPath/u);

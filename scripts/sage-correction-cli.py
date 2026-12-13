@@ -12,18 +12,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from sage_correction_lib import DEFAULT_MODEL_ID, correct_texts, load_sage_model
-
-
-def resolve_device(requested: str) -> str:
-    if requested and requested != "auto":
-        return requested
-    try:
-        import torch
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
-        return "cpu"
+from sage_correction_lib import (
+    DEFAULT_MODEL_ID,
+    correct_texts,
+    load_sage_model,
+    prepare_sage_model_for_device,
+    resolve_device,
+)
 
 
 def main() -> int:
@@ -42,9 +37,8 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     device = resolve_device(args.device)
     tokenizer, model = load_sage_model(args.model)
-    if device != "cpu":
-        model = model.to(device)
-    results = correct_texts(tokenizer, model, texts, device=device)
+    model = prepare_sage_model_for_device(model, device, args.model)
+    results = correct_texts(tokenizer, model, texts, device=device, model_id=args.model)
     for item in results:
         sys.stdout.write(json.dumps(item, ensure_ascii=False) + "\n")
     return 0

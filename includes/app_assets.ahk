@@ -31,6 +31,7 @@ class AppAssets {
         this.InstallLiteralAsset("resources\transcript_autocorrect_defaults.txt", AppPaths.TranscriptAutocorrectDefaultsPath(), true)
         this.InstallLiteralAsset("vscode-extension\typemate-vscode\dictionaries\purpose-clause-rules.txt", AppPaths.PurposeClauseRulesPath(), true)
         this.InstallLiteralAsset("vscode-extension\typemate-vscode\dictionaries\given-names.txt", AppPaths.GivenNamesPath(), true)
+        this.InstallLiteralAsset("vscode-extension\typemate-vscode\dictionaries\typemate-kz-terms.txt", AppPaths.RegionalTermsPath(), true)
         this.InstallLiteralAsset("resources\russian_word_forms.txt", AppPaths.RussianWordFormsPath())
         this.InstallLiteralAsset("resources\hyphen_words.tsv", AppPaths.HyphenWordsPath(), true)
         this.InstallLiteralAsset("resources\hyphen_instant_words.tsv", AppPaths.HyphenInstantWordsPath(), true)
@@ -40,6 +41,12 @@ class AppAssets {
         this.InstallLiteralAsset("scripts\prepare-telegram-media.ps1", AppPaths.RuntimeFile("scripts\prepare-telegram-media.ps1"), true)
         ; Edited CC0 recording by Valenspire (Freesound 699496).
         this.InstallLiteralAsset("resources\transcript-reward.wav", AppPaths.TranscriptRewardSoundPath(), true)
+        ; CC0 mix: Kenney (switch11), unicaegames (keypress-030), StarNinjas (click.3).
+        this.InstallLiteralAsset("resources\manual-fix.wav", AppPaths.TaskSoundPath("manual-fix"), true)
+        ; Lower, single-tap edit of the same CC0 mix.
+        this.InstallLiteralAsset("resources\speaker-blocked.wav", AppPaths.TaskSoundPath("speaker-blocked"), true)
+        ; Two-note edit of glass_006 from Kenney's Interface Sounds (CC0).
+        this.InstallLiteralAsset("resources\clipboard-copy.wav", AppPaths.TaskSoundPath("clipboard-copy"), true)
         this.InstallLiteralAsset("resources\task-ready.wav", AppPaths.TaskSoundPath("success"), true)
         this.InstallLiteralAsset("resources\task-attention.wav", AppPaths.TaskSoundPath("error"), true)
         this.InstallLiteralAsset("resources\transcript-reward-emoji.png", AppPaths.TranscriptRewardEmojiPath(), true)
@@ -103,123 +110,13 @@ class AppAssets {
         }
     }
 
-    static EnsureAssetRevision(source, destination, revision) {
-        if !A_IsCompiled
-            return
-
-        revisionPath := destination ".revision"
-        installedRevision := ""
-        if FileExist(revisionPath)
-            try installedRevision := Trim(FileRead(revisionPath, "UTF-8"))
-
-        if (installedRevision = revision && this.HasValidInstalledAsset(destination))
-            return
-
-        try FileDelete(destination)
-        try FileDelete(revisionPath)
-        this.InstallLiteralAsset(source, destination)
-        if !this.HasValidInstalledAsset(destination)
-            return
-
-        try FileDelete(revisionPath)
-        try FileAppend(revision, revisionPath, "UTF-8")
-    }
-
     static InstallLiteralAsset(source, destination, replaceExisting := false) {
         pendingDestination := destination ".pending"
 
-        if this.HasValidInstalledAsset(pendingDestination) {
-            if this.PromotePendingAsset(pendingDestination, destination, replaceExisting)
-                return
-        }
-
+        ; A prior extraction may have been interrupted at any byte.
+        ; Only publish a file extracted by this run of the embedded installer.
         if !replaceExisting && this.HasValidInstalledAsset(destination) {
-            try {
-                if (source = "resources\typemate.ico")
-                    FileInstall "resources\typemate.ico", destination, 0
-                else if (source = "resources\typemate-icon.png")
-                    FileInstall "resources\typemate-icon.png", destination, 0
-                else if (source = "resources\win11-context-menu\TypeMateContextMenu.dll")
-                    FileInstall "resources\win11-context-menu\TypeMateContextMenu.dll", destination, 0
-                else if (source = "resources\win11-context-menu\TypeMate.ContextMenu.msix")
-                    FileInstall "resources\win11-context-menu\TypeMate.ContextMenu.msix", destination, 0
-                else if (source = "resources\win11-context-menu\certs\TypeMate-ContextMenu.cer")
-                    FileInstall "resources\win11-context-menu\certs\TypeMate-ContextMenu.cer", destination, 0
-                else if (source = "scripts\register-win11-context-menu.ps1")
-                    FileInstall "scripts\register-win11-context-menu.ps1", destination, 0
-                else if (source = "lib\64bit\WebView2Loader.dll")
-                    FileInstall "lib\64bit\WebView2Loader.dll", destination, 0
-                else if (source = "resources\hotstrings.txt")
-                    FileInstall "resources\hotstrings.txt", destination, 0
-                else if (source = "resources\hotstrings_catalog.txt")
-                    FileInstall "resources\hotstrings_catalog.txt", destination, 0
-                else if (source = "resources\hotstring-brand-names.json")
-                    FileInstall "resources\hotstring-brand-names.json", destination, 0
-                else if (source = "resources\transcript_autocorrect_defaults.txt")
-                    FileInstall "resources\transcript_autocorrect_defaults.txt", destination, 0
-                else if (source = "vscode-extension\typemate-vscode\dictionaries\purpose-clause-rules.txt")
-                    FileInstall "vscode-extension\typemate-vscode\dictionaries\purpose-clause-rules.txt", destination, 0
-                else if (source = "vscode-extension\typemate-vscode\dictionaries\given-names.txt")
-                    FileInstall "vscode-extension\typemate-vscode\dictionaries\given-names.txt", destination, 0
-                else if (source = "resources\russian_word_forms.txt")
-                    FileInstall "resources\russian_word_forms.txt", destination, 0
-                else if (source = "resources\hyphen_words.tsv")
-                    FileInstall "resources\hyphen_words.tsv", destination, 0
-                else if (source = "resources\hyphen_instant_words.tsv")
-                    FileInstall "resources\hyphen_instant_words.tsv", destination, 0
-                else if (source = "resources\hyphen_suffix_rules.json")
-                    FileInstall "resources\hyphen_suffix_rules.json", destination, 0
-                else if (source = "resources\hyphen_engine.json")
-                    FileInstall "resources\hyphen_engine.json", destination, 0
-                else if (source = "resources\media-enhance.ps1")
-                    FileInstall "resources\media-enhance.ps1", destination, 0
-                else if (source = "scripts\prepare-telegram-media.ps1")
-                    FileInstall "scripts\prepare-telegram-media.ps1", destination, 0
-                else if (source = "resources\transcript-reward.wav")
-                    FileInstall "resources\transcript-reward.wav", destination, 0
-                else if (source = "resources\task-ready.wav")
-                    FileInstall "resources\task-ready.wav", destination, 0
-                else if (source = "resources\task-attention.wav")
-                    FileInstall "resources\task-attention.wav", destination, 0
-                else if (source = "scripts\sage-correction-server.py")
-                    FileInstall "scripts\sage-correction-server.py", destination, 0
-                else if (source = "scripts\sage_correction_lib.py")
-                    FileInstall "scripts\sage_correction_lib.py", destination, 0
-                else if (source = "scripts\sage-correction-client.py")
-                    FileInstall "scripts\sage-correction-client.py", destination, 0
-                else if (source = "scripts\sage-correction-cli.py")
-                    FileInstall "scripts\sage-correction-cli.py", destination, 0
-                else if (source = "scripts\russian_morph_lib.py")
-                    FileInstall "scripts\russian_morph_lib.py", destination, 0
-                else if (source = "scripts\russian-morph-cli.py")
-                    FileInstall "scripts\russian-morph-cli.py", destination, 0
-                else if (source = "scripts\sage-download-model.py")
-                    FileInstall "scripts\sage-download-model.py", destination, 0
-                else if (source = "scripts\install-sage-deps.ps1")
-                    FileInstall "scripts\install-sage-deps.ps1", destination, 0
-                else if (source = "resources\vlc\lua\extensions\time_ext.lua")
-                    FileInstall "resources\vlc\lua\extensions\time_ext.lua", destination, 0
-                else if (source = "resources\vlc\lua\intf\time_intf.lua")
-                    FileInstall "resources\vlc\lua\intf\time_intf.lua", destination, 0
-                else if (source = "resources\vlc\lua\intf\modules\time_intf.lua")
-                    FileInstall "resources\vlc\lua\intf\modules\time_intf.lua", destination, 0
-                else if (source = "resources\vscode\install-profile-extension.ps1")
-                    FileInstall "resources\vscode\install-profile-extension.ps1", destination, 0
-                else if (source = "scripts\setup-transcriber-profile.ps1")
-                    FileInstall "scripts\setup-transcriber-profile.ps1", destination, 0
-                else if (source = "resources\vscode\transcriber-profile.json")
-                    FileInstall "resources\vscode\transcriber-profile.json", destination, 0
-                else if (source = "resources\vscode\typemate-vscode.vsix")
-                    FileInstall "resources\vscode\typemate-vscode.vsix", destination, 0
-                else if (source = "vscode-extension\typemate-vscode\package.json")
-                    FileInstall "vscode-extension\typemate-vscode\package.json", destination, 0
-                else if (source = "vscode-extension\typemate-vscode\extension.js")
-                    FileInstall "vscode-extension\typemate-vscode\extension.js", destination, 0
-                else if (source = "vscode-extension\typemate-vscode\README.md")
-                    FileInstall "vscode-extension\typemate-vscode\README.md", destination, 0
-            } catch {
-                return
-            }
+            try FileDelete(pendingDestination)
             return
         }
 
@@ -251,6 +148,8 @@ class AppAssets {
                 FileInstall "vscode-extension\typemate-vscode\dictionaries\purpose-clause-rules.txt", pendingDestination, 1
             else if (source = "vscode-extension\typemate-vscode\dictionaries\given-names.txt")
                 FileInstall "vscode-extension\typemate-vscode\dictionaries\given-names.txt", pendingDestination, 1
+            else if (source = "vscode-extension\typemate-vscode\dictionaries\typemate-kz-terms.txt")
+                FileInstall "vscode-extension\typemate-vscode\dictionaries\typemate-kz-terms.txt", pendingDestination, 1
             else if (source = "resources\russian_word_forms.txt")
                 FileInstall "resources\russian_word_forms.txt", pendingDestination, 1
             else if (source = "resources\hyphen_words.tsv")
@@ -267,6 +166,12 @@ class AppAssets {
                 FileInstall "scripts\prepare-telegram-media.ps1", pendingDestination, 1
             else if (source = "resources\transcript-reward.wav")
                 FileInstall "resources\transcript-reward.wav", pendingDestination, 1
+            else if (source = "resources\manual-fix.wav")
+                FileInstall "resources\manual-fix.wav", pendingDestination, 1
+            else if (source = "resources\speaker-blocked.wav")
+                FileInstall "resources\speaker-blocked.wav", pendingDestination, 1
+            else if (source = "resources\clipboard-copy.wav")
+                FileInstall "resources\clipboard-copy.wav", pendingDestination, 1
             else if (source = "resources\task-ready.wav")
                 FileInstall "resources\task-ready.wav", pendingDestination, 1
             else if (source = "resources\task-attention.wav")
@@ -301,6 +206,8 @@ class AppAssets {
                 FileInstall "resources\vscode\install-profile-extension.ps1", pendingDestination, 1
             else if (source = "scripts\setup-transcriber-profile.ps1")
                 FileInstall "scripts\setup-transcriber-profile.ps1", pendingDestination, 1
+            else if (source = "scripts\update-release.ps1")
+                FileInstall "scripts\update-release.ps1", pendingDestination, 1
             else if (source = "resources\vscode\transcriber-profile.json")
                 FileInstall "resources\vscode\transcriber-profile.json", pendingDestination, 1
             else if (source = "resources\vscode\typemate-vscode.vsix")
@@ -312,8 +219,10 @@ class AppAssets {
             else if (source = "vscode-extension\typemate-vscode\README.md")
                 FileInstall "vscode-extension\typemate-vscode\README.md", pendingDestination, 1
 
-            if this.PromotePendingAsset(pendingDestination, destination, replaceExisting)
-                return
+            else
+                throw Error("Unknown embedded asset: " source)
+            if !this.PromotePendingAsset(pendingDestination, destination, replaceExisting)
+                throw Error("Could not publish embedded asset: " source)
         } catch as err {
             try FileDelete(pendingDestination)
             if this.HasValidInstalledAsset(destination)
@@ -339,14 +248,7 @@ class AppAssets {
         if (destDir != "")
             DirCreate(destDir)
 
-        if FileExist(destination) && !this.HasValidInstalledAsset(destination) {
-            try FileDelete(destination)
-            catch {
-                return false
-            }
-        }
-
-        if FileExist(destination) {
+        if this.HasValidInstalledAsset(destination) {
             if replaceExisting {
                 try {
                     if (FileGetSize(source) = FileGetSize(destination)) {
@@ -359,27 +261,13 @@ class AppAssets {
                         }
                     }
                 }
-                try FileDelete(destination)
-                catch {
-                    return false
-                }
             } else {
                 try FileDelete(source)
                 return true
             }
         }
 
-        try {
-            FileMove(source, destination, true)
-            return this.HasValidInstalledAsset(destination)
-        } catch {
-            try {
-                FileCopy(source, destination, true)
-                FileDelete(source)
-                return this.HasValidInstalledAsset(destination)
-            }
-        }
-
-        return false
+        ; Same-directory replacement must keep the working copy if the target is locked.
+        return AppUtil.CommitDurableFile(source, destination)
     }
 }

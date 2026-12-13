@@ -160,9 +160,7 @@ function parseSrt(content) {
 const LETTER_LABEL = /^(?:букв\p{L}*|литер\p{L}*|звук\p{L}*|символ\p{L}*|сорт\p{L}*|пункт\p{L}*|план\p{L}*|групп\p{L}*|категори\p{L}*|литр\p{L}*|вариант\p{L}*|класс\p{L}*|витамин\p{L}*|до|от|и|или)$/u;
 const CONTRAST_START = /^(?:не|также|то|потом|теперь|там|тут|здесь|вот|я|ты|он|она|оно|мы|вы|они|мне|тебе|вам|нам|им|у)$/u;
 const CONTRAST_PREDICATE = /^(?:тот|та|то|те|такой|такая|совсем|другой|другая|остал\p{L}*|стан\p{L}*|стал\p{L}*|буд\p{L}*|был\p{L}*|[а-я]{3,}(?:йте|ется|ются|ли|лся|лась))$/u;
-const REPORTING_WORD = /^(?:дума(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|счита(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|понима(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|зна(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|сказал[аи]?|говори(?:т|ли|ла|л)|говорю|надеюсь|кажется|уверен[аы]?)$/u;
 const COMPETING_CHTO_CONSTRUCTION = /^(?:ли|же|бы|за|угодно|попало|ни|то|нибудь|либо)$/u;
-const POLITE_REQUEST_VERB = /^(?:скажите|подскажите|подскажи|уточните|покажите|покажи|объясните|объясни|повторите|повтори|напомните|подождите|подожди|посмотрите|посмотри|извините|простите|проверьте|проверь|поднимите)$/u;
 
 function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
   const purposesEnabled = !disabledRules.has("comma_before_чтобы_subordinate_clause");
@@ -187,26 +185,35 @@ function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
       }
       const withinCue = offset + 1 < cue.words.length;
       if (!withinCue && (!next || next.startsWithSpeakerDash || next.start < cue.end || next.start - cue.end > 0.65)) {
+        if (mark === ",") word.verifiedCommaAfter = false;
         continue;
       }
       const right = withinCue ? cue.words : next.words;
       const first = withinCue ? offset + 1 : 0;
       const connector = right[first];
+      if (!connector) continue;
+      const following = right[first + 1];
+      // An existing SRT separator needs no inference. Keep explicit opt-outs,
+      // competing constructions and the speaker/pause boundaries above.
+      if (mark === ",") {
+        const blocked = (connector.norm === "что" && (
+          following?.norm === "ли" ? !questionEnabled :
+            !reportingEnabled || COMPETING_CHTO_CONSTRUCTION.test(following?.norm || "")
+        )) || (connector.norm === "чтобы" && (!purposesEnabled ||
+          (word.norm === "то" && cue.words[offset - 1]?.norm === "не"))) ||
+          (connector.norm === "а" && !contrastEnabled) ||
+          (connector.norm === "но" && !adversativeEnabled) ||
+          (connector.norm === "потому" && following?.norm === "что" && !reasonEnabled) ||
+          ((connector.norm === "пожалуйста" || word.norm === "пожалуйста") && !politeEnabled);
+        word.verifiedCommaAfter = !blocked;
+        continue;
+      }
       const purposeConnector = purposesEnabled && connector.norm === "чтобы";
       const questionConnector = questionEnabled && connector.norm === "что";
       const contrastConnector = contrastEnabled && connector.text === "а";
       if (connector.before || !/^[а-яё]+(?:-[а-яё]+)*$/iu.test(word.text)) {
         continue;
       }
-      const previous = cue.words[offset - 1];
-      if (politeEnabled && mark === "," && (
-        (connector.norm === "пожалуйста" && POLITE_REQUEST_VERB.test(word.norm)) ||
-        (word.norm === "пожалуйста" && previous?.after.trim() === "," && POLITE_REQUEST_VERB.test(previous.norm))
-      )) {
-        word.verifiedCommaAfter = true;
-        continue;
-      }
-      const following = right[first + 1];
       if (!following) {
         continue;
       }
@@ -227,18 +234,9 @@ function prepareSubtitleCommasForTyping(blocks, disabledRules = new Set()) {
           (CONTRAST_START.test(following.norm) ||
             (!following.after.trim() && CONTRAST_PREDICATE.test(right[first + 2]?.norm || "")))) {
         verified = true;
-      } else if (mark === "," && !connector.after.trim() && !following.before) {
-        // These cases verify an existing ASR comma. A missing comma stays with the SRT preparation pass.
-        verified = (reportingEnabled && connector.text === "что" && REPORTING_WORD.test(word.norm) &&
-            /^[а-яё]/u.test(following.norm) && !COMPETING_CHTO_CONSTRUCTION.test(following.norm)) ||
-          (adversativeEnabled && connector.text === "но" && /^[а-яё]{2}/u.test(following.norm)) ||
-          (reasonEnabled && connector.text === "потому" && following.norm === "что" && !following.after.trim() &&
-            Boolean(right[first + 2]?.norm));
       }
       if (verified) {
-        if (!mark) {
-          word.after = ", ";
-        }
+        word.after = ", ";
         word.verifiedCommaAfter = true;
       }
     }

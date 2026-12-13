@@ -36,7 +36,8 @@ function splitHotstringCategoryOrder(value) {
 }
 
 function isValidHotstringCategoryId(value) {
-  return /^[a-z0-9_]{1,64}$/u.test(String(value || ""));
+  // Older profiles store this reserved key alongside category IDs.
+  return value !== "__enabled" && /^[a-z0-9_]{1,64}$/u.test(String(value || ""));
 }
 
 function decodeHotstringCatalogField(value) {

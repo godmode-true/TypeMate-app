@@ -48,14 +48,15 @@ async function showTranscriptPreflight() {
   const config = vscode.workspace.getConfiguration("typemate");
   const version = document.version;
   const marks = findTranscriptPlaybackMarks(document).filter((mark) => mark.unclear);
-  const problems = getNavigableDocumentProblems(document, editor, config);
+  // The final check includes the paragraph under the caret.
+  const problems = getNavigableDocumentProblems(document, undefined, config);
   const unknownSpeakers = problems.filter((problem) => problem.kind === PROBLEM_KIND_UNKNOWN_SPEAKER_NAME);
   const unnamed = readUnnamedSpeakers(document, unknownSpeakers);
   const corrections = problems.filter((problem) => problem.kind !== PROBLEM_KIND_UNKNOWN_SPEAKER_NAME);
   const progress = getSageScanProgress(document, config);
   const items = [{ label: "$(save-as) Сохранить копию TXT для сдачи…", action: "save" }];
   if (marks.length) {
-    items.push({ label: "$(play) Прослушать следующий неразборчивый фрагмент", action: "listen" });
+    items.push({ label: "$(unmute) Прослушать следующий неразборчивый фрагмент", action: "listen" });
   }
   if (progress.visible && !progress.completed && !progress.active) {
     items.push({ label: progress.paused ? "$(sparkle) Продолжить ИИ-проверку" : "$(sparkle) Запустить ИИ-проверку", action: "scan" });

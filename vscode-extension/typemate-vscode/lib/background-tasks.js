@@ -11,6 +11,7 @@ const SETUP_STEP_COUNT = 5;
 const INSTALLER_STATUS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const editorTasks = new Map();
 let desktopTasks = [];
+let foregroundEditorTask;
 let statusBarItem;
 
 function readRecentProgressIni(file, now) {
@@ -101,7 +102,10 @@ function taskLabel(task) {
 
 function renderBackgroundTasks() {
   if (!statusBarItem) return;
-  const tasks = [...desktopTasks, ...editorTasks.values()];
+  const tasks = [...desktopTasks];
+  for (const [id, task] of editorTasks) {
+    if (id !== foregroundEditorTask) tasks.push(task);
+  }
   if (tasks.length === 0) {
     statusBarItem.hide();
     return;
@@ -125,6 +129,7 @@ function registerBackgroundTasksStatusBar(context) {
       if (statusBarItem === item) {
         statusBarItem = undefined;
         desktopTasks = [];
+        foregroundEditorTask = undefined;
         editorTasks.clear();
       }
       item.dispose();
@@ -143,7 +148,16 @@ function updateBackgroundTasksStatusBar(state, legacyAppRunning) {
 function setEditorBackgroundTask(id, task) {
   if (task) editorTasks.set(id, task);
   else if (!editorTasks.delete(id)) return;
-  renderBackgroundTasks();
+  if (id !== foregroundEditorTask) renderBackgroundTasks();
+}
+
+// Keep the task registered when its own editor control is visible. Switching
+// tabs must restore it immediately, even while the worker is still loading.
+function setForegroundEditorTask(id) {
+  if (foregroundEditorTask === id) return;
+  const refresh = editorTasks.has(foregroundEditorTask) || editorTasks.has(id);
+  foregroundEditorTask = id;
+  if (refresh) renderBackgroundTasks();
 }
 
 module.exports = {
@@ -151,5 +165,6 @@ module.exports = {
   readInstallerTasks,
   registerBackgroundTasksStatusBar,
   setEditorBackgroundTask,
+  setForegroundEditorTask,
   updateBackgroundTasksStatusBar,
 };

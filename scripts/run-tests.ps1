@@ -1,23 +1,5 @@
 param(
-    [ValidateSet(
-        "all",
-        "subtitles",
-        "hotstrings",
-        "participants",
-        "typing",
-        "problems",
-        "jobs-ahk",
-        "dashboard-alignment",
-        "vlc-config",
-        "extension-manifest",
-        "audio-enhance",
-        "document-decorations",
-        "extension-modules",
-        "hotstring-abbr-conflict",
-        "media-enhance-actions",
-        "media-folder-watcher",
-        "sage-correction"
-    )]
+    [ValidatePattern('^[a-z0-9-]+$')]
     [string[]] $Category = @("all")
 )
 

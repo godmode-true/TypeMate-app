@@ -82,6 +82,53 @@ test("HiddenProcess RunWait supports installer timeouts", () => {
   assert.match(webview, /Для рабочей панели TypeMate нужен Microsoft Edge WebView2 Runtime/u);
 });
 
+test("background workers have no visible console and preserve PowerShell output and exit code", {
+  skip: process.platform !== "win32",
+}, t => {
+  const ahk = path.join(process.env.ProgramFiles, "AutoHotkey/v2/AutoHotkey64.exe");
+  if (!fs.existsSync(ahk)) return t.skip("AutoHotkey v2 unavailable");
+  const parent = fs.realpathSync(os.tmpdir());
+  const dir = fs.mkdtempSync(path.join(parent, "TypeMate background "));
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync(dir)), parent);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+  });
+  fs.writeFileSync(path.join(dir, "worker.ps1"), String.raw`
+$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WindowState {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
+}
+'@
+if ([WindowState]::IsWindowVisible([WindowState]::GetConsoleWindow())) { exit 12 }
+[Console]::WriteLine("worker-ready")
+exit 17
+`);
+  const harness = path.join(dir, "hidden.ahk");
+  fs.writeFileSync(harness, String.raw`
+#Requires AutoHotkey v2.0
+#NoTrayIcon
+#Warn All, StdOut
+#Include @HIDDEN@
+try {
+    command := '"' A_WinDir '\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File worker.ps1'
+    ExitApp(HiddenProcess.RunWithOutputWait(command, A_ScriptDir, A_ScriptDir "\out", A_ScriptDir "\err", 15000))
+} catch as err {
+    FileAppend(err.Message " " err.Stack, "**")
+    ExitApp(1)
+}
+`.replace("@HIDDEN@", path.resolve(__dirname, "../includes/hidden_process.ahk")));
+  const result = spawnSync(ahk, ["/ErrorStdOut=UTF-8", harness], {
+    cwd: dir, windowsHide: true, encoding: "utf8", timeout: 20000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 17, result.stderr || result.stdout || fs.readFileSync(path.join(dir, "err"), "utf8"));
+  assert.equal(fs.readFileSync(path.join(dir, "out"), "utf8").trim(), "worker-ready");
+});
+
 test("startup keeps autostart enabled by default and repairs registry paths", () => {
   const startup = read("includes/startup_settings.ahk");
   assert.match(startup, /static enabled := true/u);

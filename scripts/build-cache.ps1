@@ -99,16 +99,8 @@ function Test-BuildStepFresh {
         ""
     }
 
-    if ($storedHash -ne $inputHash) {
-        if ([string]::IsNullOrWhiteSpace($storedHash) -and $outputsFresh) {
-            New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-            Set-Content -LiteralPath $stampPath -Value $inputHash -NoNewline -Encoding ASCII
-            return $true
-        }
-        return $false
-    }
-
-    return $outputsFresh
+    # A fresh checkout can give an obsolete output the same timestamp as its inputs.
+    return $storedHash -eq $inputHash -and $outputsFresh
 }
 
 function Set-BuildStepStamp {

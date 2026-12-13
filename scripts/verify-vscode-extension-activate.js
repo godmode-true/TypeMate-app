@@ -4,6 +4,7 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const os = require("node:os");
 const Module = require("module");
 
 const repoRoot = path.resolve(__dirname, "..");
@@ -315,6 +316,12 @@ async function main() {
     return;
   }
 
+  // The real activation path publishes a PID and watches the request queue.
+  // A mock host must never take ownership of a running editor's markers.
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-activation-"));
+  process.env.APPDATA = path.join(tempRoot, "Roaming");
+  process.env.LOCALAPPDATA = path.join(tempRoot, "Local");
+  process.once("exit", () => fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 3 }));
   clearExtensionCache();
   let activateError = null;
   process.on("unhandledRejection", (reason) => {

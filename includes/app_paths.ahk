@@ -24,6 +24,11 @@ class AppPaths {
         return A_IsCompiled ? this.RuntimeFile("given-names.txt") : A_ScriptDir "\" file
     }
 
+    static RegionalTermsPath() {
+        file := "vscode-extension\typemate-vscode\dictionaries\typemate-kz-terms.txt"
+        return A_IsCompiled ? this.RuntimeFile("typemate-kz-terms.txt") : A_ScriptDir "\" file
+    }
+
     static NamesLegacyFile() {
         return A_IsCompiled
             ? A_ScriptDir "\..\data\names.txt"
@@ -168,7 +173,13 @@ class AppPaths {
     }
 
     static TaskSoundPath(kind) {
-        name := kind = "error" ? "task-attention.wav" : "task-ready.wav"
+        switch kind {
+            case "manual-fix": name := "manual-fix.wav"
+            case "speaker-blocked": name := "speaker-blocked.wav"
+            case "clipboard-copy": name := "clipboard-copy.wav"
+            case "error": name := "task-attention.wav"
+            default: name := "task-ready.wav"
+        }
         return A_IsCompiled ? this.RuntimeFile(name) : A_ScriptDir "\resources\" name
     }
 

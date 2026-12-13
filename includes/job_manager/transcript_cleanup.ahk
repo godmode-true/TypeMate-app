@@ -1,12 +1,10 @@
     static BuildProtectedTranscriptTerms() {
         terms := Map()
         try {
-            if NamesManager.IsFeatureEnabled() {
-                for entry in NamesManager.Entries()
-                    this.AddProtectedTranscriptTerm(terms, entry.name)
-                for entry in NamesManager.CollectionEntries()
-                    this.AddProtectedTranscriptTerm(terms, entry.name)
-            }
+            for entry in NamesManager.Entries()
+                this.AddProtectedTranscriptTerm(terms, entry.name)
+            for entry in NamesManager.CollectionEntries()
+                this.AddProtectedTranscriptTerm(terms, entry.name)
         }
         for label in ["Модератор", "Интервьюер", "Респондент"] {
             this.AddProtectedTranscriptTerm(terms, label)
@@ -239,13 +237,16 @@
     }
 
     static RemoveTranscriptFillersWithPatterns(text, patterns) {
-        separator := "[\s,.;:!?…()\[\]{}«»\-‐‑‒–—]+"
+        ; A hyphen inside a word or a quoted mention isn't a filler boundary.
+        separator := "[\s,.;:!?…()\[\]{}]+"
         text := this.CleanupTranscriptText(text)
+        text := this.ExpandTranscriptParticles(text)
         text := this.RemoveContextualTranscriptDiscourseMarkers(text)
         if !IsObject(patterns) || patterns.Length = 0
             return text
 
         removedAtStart := false
+        interjections := Map()
         for item in patterns {
             fillerPattern := ""
             useWord := true
@@ -265,9 +266,42 @@
             if (fillerPattern = "" || (!useWord && !useCommaMid && !useCommaStart && !useCommaEnd))
                 continue
 
+            key := IsObject(item) && item.HasOwnProp("key") ? item.key : ""
+            if (key = "угу" || key = "ага" || key = "ну") {
+                interjections[key] := options
+                continue
+            }
+            if (key = "короче" || key = "какбы" || key = "типа" || key = "прям") {
+                ; Keep comparisons, reactions and grammatical particles unless clearly parenthetical.
+                if (key = "короче")
+                    fillerPattern .= "(?!,\h*чем(?!\p{L}))"
+                if (key = "какбы")
+                    fillerPattern .= "(?!,\h*(?:например|скажем|к\h+примеру),\h*(?:не|ни|нам|мне|ему|ей|им)(?!\p{L}))"
+                text := this.RemoveTranscriptPause(text, fillerPattern, useCommaMid || useWord, useCommaStart || useWord)
+                if (useCommaEnd && key = "типа")
+                    text := this.RemoveTranscriptFillerCommaOccurrences(text, fillerPattern, false, false, true)
+                if (useCommaEnd && key = "какбы")
+                    text := RegExReplace(text, "i),\h*" fillerPattern "(?=\.(?:\h|$))", "")
+                continue
+            }
+            if useWord && (key = "э" || key = "эм" || key = "мм") {
+                ; «Э, ты куда?» and «М-м, вкусно!» may be meaningful interjections.
+                if (key = "э" && RegExMatch(text, "i)^э,\h") || key = "мм" && RegExMatch(text, "i)^" fillerPattern ",.*[!?]$"))
+                    continue
+                ; A hesitation between a preposition and its object owns both commas.
+                text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(в|во|на|к|ко|по|при|для|из|от|про|без|между|через),\h*"
+                    . fillerPattern ",\h+(?=[а-яё])", "$1 ")
+                text := this.RemoveTranscriptPause(text, fillerPattern, true, true)
+                if (key = "э")
+                    fillerPattern := "(?!(?-i:Э)(?!э|\h*[-‐‑‒–—]\h*э))" fillerPattern
+            }
+
             if useWord {
                 if RegExMatch(text, "i)^\s*" fillerPattern "(?=$|" separator ")")
                     removedAtStart := true
+                ; Consume a sentence-initial filler with its own comma, never a comma after an abbreviation.
+                if InStr(text, ",") && RegExMatch(text, "[.!?…]\h")
+                    text := RegExReplace(text, "i)([.!?…]\h+)" fillerPattern ",\h+(\p{L})", "$1$U2")
                 text := RegExReplace(text, "i)(^|" separator ")" fillerPattern "(?=$|" separator ")", "$1", &replaceCount)
                 if (replaceCount > 0)
                     text := this.CleanupTranscriptText(text)
@@ -282,9 +316,26 @@
                 text := this.CleanupTranscriptText(text)
             }
         }
+        if (interjections.Count && RegExMatch(text, "i)(?<!\p{L})(?:угу|ага|ну)"))
+            text := this.RemoveTranscriptBackchannels(text, interjections)
         text := this.CleanupTranscriptText(text)
         if removedAtStart
             text := this.CapitalizeTranscriptStart(text)
+        return text
+    }
+
+    static RemoveTranscriptPause(text, pattern, mid, start) {
+        if mid {
+            ; Keep the comma of an actual clause, but not between a subject and its predicate.
+            subject := "(?<![\p{L}\p{N}_-])(я|ты|мы|вы|он|она|они|оно|это)"
+            text := RegExReplace(text, "i)" subject ",\h*" pattern ",\h+(?!(?:но|а|что|кто|если|когда|чтобы|как)(?!\p{L}))(?=\p{L})", "$1 ")
+            text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(что|чтобы|если|когда),\h*" pattern ",\h+(?=\p{L})", "$1 ")
+            text := RegExReplace(text, "i),\h*" pattern ",\h+", ", ")
+        }
+        if start {
+            onset := "(^|[.!?…]\h+|^(?:Модератор|Респондент|Интервьюер|Участник)\h*\d*:\h*)"
+            text := RegExReplace(text, "i)" onset pattern ",\h+(\p{L})", "$1$U2")
+        }
         return text
     }
 
@@ -310,12 +361,232 @@
         return text
     }
 
+    static ExpandTranscriptParticles(text) {
+        ; Expand lowercase clitics after a grammatical host, never labels, initials or quoted letters.
+        if !RegExMatch(text, "\h[жб](?=\h|[.,!?…]|$)")
+            return text
+        pronoun := "я|мы|ты|вы|он|она|оно|они|мне|меня|тебе|тебя|вам|нам|им|нас|вас|них|кто|что|это"
+        start := "(?<![\p{L}\p{N}_-])((?i:" pronoun
+        tail := "(?=\h|[.,!?…]|$)"
+        text := RegExReplace(text, start "|тот|та|те|люди|так|как|где|куда|когда|почему|зачем|ведь|всё|все|опять|сразу|тут|здесь|там|надо|ну))\h+ж" tail, "$1 же")
+        return RegExReplace(text, start "|если|лучше|хоть|надо|можно|хотел|хотела|хотели|был|была|были|было))\h+б" tail, "$1 бы")
+    }
+
+    static SkipQuotedTranscriptSpans() {
+        q := Chr(34)
+        ; A closing straight quote after a word may belong to the preceding cue.
+        return "(?:«[^»]*(?:»|$)|„[^“]*(?:“|$)|(?<![\p{L}\p{N}])(?:“[^”]*(?:”|$)|" q "[^" q "]*(?:" q "|$)))(*SKIP)(*F)"
+    }
+
+    static TranscriptShortFormExpansion(word) {
+        static forms := Map("че", "что", "чё", "что", "чтоб", "чтобы", "прям", "прямо")
+        return forms.Get(StrLower(word), "")
+    }
+
+    static ExpandTranscriptShortForms(text, following := "") {
+        if !RegExMatch(text, "i)(?:ч[её]|чтоб|прям)(?!\p{L})")
+            return text
+
+        static pattern := "i)" this.SkipQuotedTranscriptSpans()
+            . "|(?<![\p{L}\p{N}_@#/\\'’=‐‑-])(?<!\p{L}\.)(ч[её]|чтоб|прям)"
+            . "((?<=прям)[‐‑-]таки|(?<=ч[её])[‐‑-](?:то|нибудь|либо))?"
+            . "(?![\p{L}\p{N}_@#/\\'’‐‑»”“" Chr(34) "-]|\.[\p{L}\p{N}])"
+        offset := 1
+        while RegExMatch(text, pattern, &word, offset) {
+            offset := word.Pos + word.Len
+            left := SubStr(text, 1, word.Pos - 1)
+            right := SubStr(text, offset)
+            if RegExMatch(left, "i)(?<!\p{L})(?:слово|словом|частица|союз|название|код)\h+$")
+                continue
+            expanded := this.TranscriptShortFormExpansion(word[1])
+            context := right = "" && following != "" ? " " following : right
+            if (expanded = "что" && !this.IsSpokenTranscriptChto(word[1], RTrim(left), context, word[2] != ""))
+                continue
+            if (expanded = "прямо") {
+                if (word[2] = "" && this.IsTranscriptShortAdjectivePryam(RTrim(left), context))
+                    continue
+                ; An intensifying particle does not own pause commas. Keep clause separators.
+                if RegExMatch(right, "^,\h+(?=[а-яё])", &pause)
+                    && !RegExMatch(right, "i)^,\h+(?:как|если|когда|что|чтобы|а|но|или|знаете|например)(?!\p{L})") {
+                    paired := RegExMatch(left, "^(.*),\h*$", &join) && this.IsTranscriptPauseJoin(join[1])
+                    if paired
+                        left := join[1] " "
+                    if paired || RegExMatch(left, "(?:^|[.!?…:])\h*$")
+                        right := " " SubStr(right, pause.Len + 1)
+                }
+            }
+            replacement := this.MatchWordCase(word[1], expanded) word[2]
+            text := left replacement right
+            offset := StrLen(left) + StrLen(replacement) + 1
+        }
+        return text
+    }
+
+    static IsSpokenTranscriptChto(word, left, right, hasSuffix) {
+        ; Preserve initials, a name or channel, a letter and contexts requiring another case.
+        if (RegExMatch(word, "^ч[ЕЁ]$") || RegExMatch(right, "i)^\h+гевар")
+            || RegExMatch(left, "i)(?<!\p{L})(?:эрнесто|команданте|(?:теле)?канал(?:[аеу]|ом)?|букв(?:[аыуе]|ой)|"
+                . "звук|имя|прозвище|псевдоним|аббревиатура|без|для|до|от|из|из[‐‑-]за|у|с|ради|вместо|кроме|"
+                . "насч[её]т|по|о|об|к|ни|не|нет|нету)$"))
+            return false
+        if hasSuffix
+            return !RegExMatch(right, "i)^\h+не\h+хватает(?!\p{L})")
+        if (word == "ЧЕ" || (word == "Че" && RegExMatch(left, "[\p{L}\p{N}]$")))
+            return false
+
+        if RegExMatch(right, "^[?!]") || RegExMatch(left, "i)(?<!\p{L})(?:если|или|кто|про|за|вот|это|знаете|знаешь|похож[еаи]?\h+на)$")
+            return true
+        if RegExMatch(right, "^(?:[,.;…]|$)")
+            return RegExMatch(left, "i)(?<!\p{L})(?:и|а|да|ну|ты|вы|мы|он|она|они|то|ещ[её]|знаю|есть|ч[её]рти|что,)$")
+                || (left = "" && RegExMatch(right, "^,[^.!?…]*\?"))
+
+        ; Require evidence for «что». A pronoun alone is ambiguous in «чё ты молчишь?».
+        if RegExMatch(right, "i)^\h+(?:там|тут|здесь|ещ[её]|за|это|такое|дальше|потом|теперь|именно|вообще|"
+            . "значит|был[оаи]?|будет|происходит|произошло|случилось|изменилось|творится|получается|получилось|"
+            . "угодно|попало|нибудь|либо|да\h+как|ли|бы|б|же|"
+            . "хорошего|нового|интересного|плохого|не\h+так|чаще|лучше|хуже|"
+            . "в\h+итоге|(?:у|с|со)\h+(?:меня|тебя|нас|вас|него|не[её]|них|мной|тобой|нами|вами|ним|ней|ними))(?!\p{L})")
+            return true
+        static question := "i)^\h+(?:(?:я|ты|вы|мы|он|она|они|мне|тебе|ему|ей|нам|вам|им|там|тут|ещ[её]|тоже)\h+){0,2}"
+            . "(?:(?:с|по)?дела\p{L}*|сказать|скаж\p{L}*|сказал[аи]?|хоч\p{L}*|хот(?:ел|им|ите|ят)\p{L}*|дума\p{L}*|"
+            . "пь[еёю]\p{L}*|заметил[аи]?|нужно|надо|можно|нравится|понравилось|выбра\p{L}*|взять|добавить|"
+            . "куп[ил]\p{L}*|смотр\p{L}*|да(?:ть|ли|дут)|взял[аи]?|вид(?:ишь|ите|ел[аи]?)|вижу|име\p{L}+\h+в\h+виду)(?!\p{L})"
+        return RegExMatch(right, question) || this.HasReliableChtoClause(RTrim(left, ","), LTrim(right), "что")
+            || RegExMatch(left, "i)(?<!\p{L})(?:помню|помнишь|помните|важно(?:\h+уже)?),?$")
+    }
+
+    static IsTranscriptShortAdjectivePryam(left, right) {
+        ; «Он прям и честен», «честен и прям», but «он прям очень добрый».
+        static feature := "(?:честен|откровенен|искренен|прост|строг|смел|резок|груб|справедлив|открыт|ровен|ясен|краток)"
+        if RegExMatch(right, "i)^\h+(?:и|но|да|или)\h+(?:(?:очень|даже)\h+)?" feature "(?!\p{L})")
+            || RegExMatch(left, "i)(?<!\p{L})" feature "\h+(?:и|но|да|или)$")
+            return true
+        if !RegExMatch(right, "i)^(?:$|[.,;:!?…]|\h+(?:со?\h+(?:мной|мною|нами|ним|ней|всеми|тобой|вами|людьми)|"
+            . "в\h+(?:своих\h+)?(?:суждениях|ответах|высказываниях)|как\h+(?:стрела|струна))(?!\p{L}))")
+            return false
+        return RegExMatch(left, "i)(?<!\p{L})(?:он|я|ты|сам|человек|мужчина|был|будет|стал|остался|оказался|"
+            . "будь|путь|отрезок|угол|ствол|нос|позвоночник|взгляд|характер)(?:\h+(?:всегда|очень|вполне|совсем|слишком|столь|так|не|был)){0,3}$")
+    }
+
+    static IsTranscriptInfinitive(word) {
+        ; These nouns share the apparent past stem of unrelated verbs («сеть» / «села»).
+        if !this.IsRussianCommonWordForm(word)
+            || RegExMatch(word, "^(?:(?:под)?сеть|плеть|поветь|тать)$") || this.IsRussianCommonWordForm(word "те")
+            return false
+        base := RegExReplace(word, "ся$")
+        if RegExMatch(base, "^(.+[аеёиоуыя])ть$", &verb)
+            past := verb[1] "ла"
+        else if RegExMatch(base, "^(.*)(?:идти|йти)$", &verb)
+            past := verb[1] "шла"
+        else if RegExMatch(base, "^(.*)(нести|вести|везти|мочь|стичь|беречь)$", &verb) {
+            static forms := Map("нести", "несла", "вести", "вела", "везти", "везла",
+                "мочь", "могла", "стичь", "стигла", "беречь", "берегла")
+            past := verb[1] forms[verb[2]]
+        } else
+            return false
+        ; Checking one past form alone would also admit «мать» via «мала».
+        ending := base = word ? "" : "сь"
+        stem := SubStr(past, 1, -1)
+        return this.IsRussianCommonWordForm(past ending) && this.IsRussianCommonWordForm(stem "о" ending)
+            && this.IsRussianCommonWordForm(stem "и" ending)
+    }
+
+    static NormalizeTranscriptVerbCase(text, context, previous := "") {
+        ; A decoder can start a new chunk in the middle of a verb phrase.
+        ; Use the previous cue only as left context, never as an edit target.
+        static candidate := this.SkipQuotedTranscriptSpans()
+            . "|(?<!\S)[А-ЯЁ][а-яё]+(?:ть|ти|чь)(?:ся)?(?=$|\h|[,;!?…]|\.(?![\p{L}\p{N}_]))"
+        static governor := "i)(?:^|\h)(?:могу|можешь|может|можем|можете|могут|мог(?:ла|ли|ло)?|"
+            . "можно|нужно|надо|нельзя|важно|необходимо|стоит|приходится|чтобы?|"
+            . "должен|должн[аыо]|буд(?:у|ешь|ет|ем|ете|ут)|хоч(?:у|ешь|ет|ется)|хот(?:им|ите|ят|ел[аио]?|елось)|"
+            . "прошу|попрошу|вынужден[аыо]?|собира(?:юсь|ешься|ется|емся|етесь|ются))"
+            . "(?:\h+(?:бы|же|не|был[аио]?|мне|вам|нам|вас|это|его|её|ее|здесь|уже|сейчас|просто|ещё|еще|сильно)){0,3}$"
+        static coordinated := "(?:^|\h)([а-яё]+(?:ть|ти|чь)(?:ся)?)(?:\h+[а-яё]+){0,3}\h+(?:и|или|либо)$"
+        ; Include the left context when skipping quoted spans split across two cues.
+        prefixLength := previous = "" ? 0 : StrLen(previous) + 1
+        if prefixLength
+            text := previous " " text
+        offset := 1
+        while RegExMatch(text, candidate, &match, offset) {
+            offset := match.Pos + match.Len
+            if (match.Pos <= prefixLength)
+                continue
+            before := RTrim(SubStr(text, 1, match.Pos - 1))
+            if !RegExMatch(before, governor) && !(RegExMatch(before, coordinated, &first) && this.IsTranscriptInfinitive(first[1]))
+                continue
+            word := StrLower(match[0])
+            if (IsObject(context) && context.HasOwnProp("hotstringCanonicalSet")
+                && context.hotstringCanonicalSet.Has(this.NormalizeTranscriptStyleValue(word)))
+                continue
+            if this.IsTranscriptInfinitive(word)
+                text := SubStr(text, 1, match.Pos - 1) word SubStr(text, offset)
+        }
+        return SubStr(text, prefixLength + 1)
+    }
+
+    static RemoveTranscriptBackchannels(text, rules) {
+        ; Skip only the quoted span. Another reaction in this same cue may still be noise.
+        q := Chr(34)
+        quoted := this.SkipQuotedTranscriptSpans()
+        ; Treat stretched «ну-у» as one pause. Keep «ну-ка» and fixed expressions intact.
+        pattern := "i)" quoted "|(?<![\p{L}\p{N}_@#/\\‐‑-])(?<!\p{L}\.)"
+            . "(?:ну\h+и\h+(?:что|ну)(?=[.?!…]|$)(*SKIP)(*F)"
+            . "|(угу|ага|ну)(?:[‐‑-]\1)*(?:(?<=ну)(?:[‐‑-]?у)+)?(?![\p{L}\p{N}_@#/\\‐‑»”“" q "-]|\.\p{L}))"
+        offset := 1
+        while RegExMatch(text, pattern, &match, offset) {
+            offset := match.Pos + match.Len
+            key := StrLower(match[1])
+            if !rules.Has(key)
+                continue
+            left := RTrim(SubStr(text, 1, match.Pos - 1))
+            right := SubStr(text, offset)
+            ; Preserve literal mentions, proper names and ironic disagreement.
+            if RegExMatch(left, "i)(?<!\p{L})(?:слово|словом|частица|междометие|сказал[аи]?|ответил[аи]?|произн[её]с(?:ла|ли)?|имя|название|код|аббревиатура)$")
+                || (key != "ну" && RegExMatch(right, "i)^,\h*(?:как\h+же|так\h+и)(?!\p{L})"))
+                || (key = "ну" && (RegExMatch(right, "i)^\h+(?:его|е[её]|их|тебя|вас)(?=[.!?…]|$)")
+                    || (RegExMatch(left, "i)(?<!\p{L})да$") && RegExMatch(right, "^[!?]"))))
+                || (key = "ага" && (RegExMatch(right, "i)^\h+хан(?!\p{L})") || RegExMatch(left, "i)(?<!\p{L})(?:жаба|группа|компания|диагноз)$")))
+                continue
+
+            label := RegExMatch(left, "i)^(?:модератор|респондент|интервьюер|участник|speaker)\h*\d*:$")
+            start := left = "" || label || RegExMatch(left, "[.!?…]$")
+            tail := right = "" || RegExMatch(right, "^[.!?…]")
+            comma := SubStr(left, -1) = ","
+            rule := rules[key]
+            if !rule.word && !(start && rule.commaStart && SubStr(right, 1, 1) = ",")
+                && !(comma && (tail ? rule.commaEnd : rule.commaMid && SubStr(right, 1, 1) = ","))
+                continue
+
+            if start {
+                right := RegExReplace(right, "^[,;:.!?…]*\h*(?:[–—]\h+)?", "")
+                if label && right = ""
+                    return ""
+                right := this.CapitalizeTranscriptStart(right)
+            } else if !tail {
+                ; A pause between a subject and predicate or a preposition and object
+                ; owns both commas. In a list or between clauses keep the first one.
+                if comma && this.IsTranscriptPauseJoin(SubStr(left, 1, -1))
+                    && !RegExMatch(left, "i)(?:^|[.!?…:]\h+)не,$")
+                    && !RegExMatch(right, "i)^,?\h*(?:но|а|что|кто|если|когда|чтобы|как|то\h+есть)(?!\p{L})")
+                    left := SubStr(left, 1, -1)
+                if (key = "ну" && RegExMatch(left, "i)(?<!\p{L})(?:да|нет)$") && SubStr(right, 1, 1) = ",")
+                    left .= ","
+                right := RegExReplace(right, "^,?\h*", "")
+            } else if comma
+                left := SubStr(left, 1, -1)
+            text := left (left != "" && right != "" && !RegExMatch(right, "^[.!?…]") ? " " : "") right
+            offset := StrLen(left) + 1
+        }
+        return text
+    }
+
+    static IsTranscriptPauseJoin(text) {
+        return RegExMatch(text, "i)(?<![\p{L}\p{N}_-])(?:я|ты|мы|вы|он|она|они|оно|это|что|чтобы|если|когда|в|на|к|за|из|для|про|без|с|по|от|под|о|не|очень)$")
+    }
+
     static RemoveContextualTranscriptDiscourseMarkers(text) {
         if (text = "")
             return text
-
-        ; Keep the first acknowledgement and standalone replies. Remove only a repeated onset.
-        text := RegExReplace(text, "i)^((?:[\p{L}][\p{L}\h0-9-]{0,35}:\h*)?)(ага|угу)(?:,\h*\2)+(?=,\h+\p{L})", "$1$2")
 
         ; A pronoun and its next predicate form one clause. Both pause commas belong to the interruption.
         subject := "(?<![\p{L}\p{N}_-])(я|мы|ты|вы|он|она|они|оно)"
@@ -334,11 +605,11 @@
             . "|вижу|вид(?:ишь|ит|им|ите|ят|ел[аио]?)|говор(?:ю|ишь|ит|им|ите|ят|ил[аио]?)|сказал[аио]?"
             . "|хоч(?:у|ешь|ет)|хот(?:им|ите|ят)|могу|мож(?:ешь|ет|ем|ете)|могут|мог[л]?[аио]?"
             . "|буд(?:у|ешь|ет|ем|ете|ут)|был[аио]?)"
-        text := RegExReplace(text, "i)" subject ",\h*(?:вот|угу|ага|э+м+|м{2,}),\h*(?=" predicate "(?![\p{L}\p{N}_-]))", "$1 ")
+        text := RegExReplace(text, "i)" subject ",\h*(?:вот|э+м+|м{2,}|это\h+самое),\h*(?=" predicate "(?![\p{L}\p{N}_-]))", "$1 ")
 
         ; In an explanatory clause the connector keeps its comma, including when a hesitation is removed.
         reporting := "(?:думаю|думает|считаю|считает|знаю|знает|понимаю|понимает|сказал[аи]?|кажется)"
-        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(" reporting "),\h*(?:вот|угу|ага),\h*(?=что\h+\p{L})", "$1, ")
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(" reporting "),\h*вот,\h*(?=что\h+\p{L})", "$1, ")
 
         ; A final comma-delimited "вот" after a clause can be removed with its comma.
         text := RegExReplace(text, "i)([\p{L}\p{N}])\h*,\h*вот\h*(?=[.…]+(?:\h|$))", "$1")
@@ -367,14 +638,13 @@
             if (pattern = "")
                 continue
 
-            ; Unpunctuated «как бы» and «типа» can belong to the grammar of the sentence.
-            contextual := useStoredPhrases && RegExMatch(this.NormalizeTranscriptFillerPhrase(entry.phrase), "i)^(?:как бы|типа)$")
             patterns.Push({
                 pattern: pattern,
+                key: this.TranscriptFillerPhraseKey(entry.phrase),
                 commaMid: entry.commaMid,
                 commaStart: entry.commaStart,
                 commaEnd: entry.commaEnd,
-                word: !contextual && entry.word
+                word: entry.word
             })
         }
 
@@ -393,6 +663,7 @@
                     options := this.NormalizeTranscriptFillerOptions(item)
                     copy.Push({
                         pattern: item.pattern,
+                        key: item.HasOwnProp("key") ? item.key : "",
                         commaMid: options.commaMid,
                         commaStart: options.commaStart,
                         commaEnd: options.commaEnd,
@@ -417,17 +688,19 @@
         if IsObject(phrase) && phrase.HasOwnProp("phrase")
             phrase := phrase.phrase
         phrase := this.NormalizeTranscriptFillerPhrase(phrase)
-        ; An acknowledgement can be the whole answer. Protect it even in a saved multiword filler.
+        ; A single acknowledgement has its own context-aware handler. Do not allow blanket removal.
+        if (phrase = "угу" || phrase = "ага")
+            return StrLower(phrase)
         if (phrase = "" || RegExMatch(phrase, "i)(?<![\p{L}\p{N}_])(?:да|нет|ага|угу|вот)(?![\p{L}\p{N}_])"))
             return ""
 
         key := this.TranscriptFillerPhraseKey(phrase)
         if (key = "э")
-            return "э+"
+            return "э+(?:\h*[-‐‑‒–—]\h*э+)*"
         if (key = "эм")
             return "э[\s\-‐‑‒–—]*м+"
         if (key = "мм")
-            return "м[\s\-‐‑‒–—]*м+"
+            return "м(?:[\s\-‐‑‒–—]*м)++"
 
         escaped := AppUtil.RegexEscape(phrase)
         return RegExReplace(escaped, "[\s\-‐‑‒–—]+", "[\s\-‐‑‒–—]+")
@@ -591,7 +864,6 @@
             "как бы",
             "короче",
             this.TranscriptFillerEntry("типа", { word: false }),
-            "прям",
             "м-м",
             "эм",
             "э",
@@ -829,13 +1101,32 @@
         if !FileExist(path) {
             this.WriteTranscriptFillerPhrases(this.DefaultTranscriptFillerPhrases())
             this.MarkTranscriptFillerMigration("safe_fillers_20260729")
+            this.MarkTranscriptFillerMigration("pryam_particle_v1")
             this.MarkTranscriptFillerMigration("starter_fillers_v1")
             return path
         }
 
         this.EnsureTranscriptFillerUnsafePhraseMigration("safe_fillers_20260729")
+        this.RetireDefaultTranscriptParticle(path)
         this.UpdateDefaultTranscriptFillers()
         return path
+    }
+
+    static RetireDefaultTranscriptParticle(path) {
+        migrationId := "pryam_particle_v1"
+        if (IniRead(this.SettingsPath(), this.settingsSection, "transcriptFillerMigration." migrationId, "0") = "1")
+            return
+
+        ; Only the former bundled line. Preserve explicit flags, comments and user phrases.
+        content := FileRead(path, "UTF-8")
+        updated := RegExReplace(content, "m)^прям(?:\r?\n|\z)", "", &removed)
+        if removed {
+            if !AppUtil.WriteTextAtomic(path, updated)
+                throw Error("Не удалось обновить список мусорных фраз.")
+            this.transcriptFillerPhrasesCache := ""
+            this.transcriptFillerPatternsCache := ""
+        }
+        this.MarkTranscriptFillerMigration(migrationId)
     }
 
     static UpdateDefaultTranscriptFillers() {
@@ -889,14 +1180,6 @@
                 continue
             seen[key] := true
             kept.Push(this.TranscriptFillerEntry(entry))
-        }
-
-        for phrase in ["прям"] {
-            key := this.TranscriptFillerPhraseKey(phrase)
-            if (key = "" || seen.Has(key))
-                continue
-            seen[key] := true
-            kept.Push(this.TranscriptFillerEntry(phrase))
         }
 
         if (removed > 0 || kept.Length != current.Length)
@@ -4136,6 +4419,8 @@
         for connector in ["к примеру", "например"]
             rules.Push(this.PunctuationCommaRule(connector, "example_intro", "Вводное «" connector "»",
                 "Выделяет вводное сочетание в ясном контексте: я, " connector ", недавно ездил.", "Частицы и вводные слова"))
+        rules.Push(this.PunctuationCommaRule("наоборот", "contrast_intro", "Вводное «наоборот»",
+            "Ставит запятые в оценках вроде «мне, наоборот, нравится». Сохраняет «надеть наоборот».", "Частицы и вводные слова"))
         rules.Push(this.PunctuationCommaRule("пожалуйста", "polite_request", "«Пожалуйста» в просьбе",
             "Выделяет «пожалуйста» после глагола просьбы: подскажите, пожалуйста, где вход.", "Частицы и вводные слова"))
         return rules
@@ -4372,6 +4657,22 @@
                     adverb := "(?:недавно|вчера|позавчера|сегодня|раньше|уже|часто|обычно|иногда)"
                     pattern := "i)" start "(" subject ")\h+(" example "),?(?=\h+" adverb "(?![\p{L}\p{N}_-]))"
                     text := RegExReplace(text, pattern, "$1$2, $3,")
+                case "contrast_intro":
+                    ; Require an explicit subject or experiencer and a clear evaluation.
+                    ; «Надеть наоборот» describes the action itself. See Грамота.ру № 299818.
+                    if !InStr(text, rule.connector)
+                        continue
+                    ; «Это» can also be the object in «читать это наоборот проще».
+                    pronoun := "(?:я|ты|он|она|оно|мы|вы|они|мне|тебе|ему|ей|нам|вам|им)"
+                    subject := "(?:" pronoun "|(?:у|для)\h+(?:меня|тебя|него|не[её]|нас|вас|них)"
+                        . "|(?:^|(?<=[,.;:!?…])\h+|(?:что|если|но|а|и|же|ведь|да|нет|то|вот|зато|него|них|не[её]|меня|нас|вас|тебя|" pronoun ")\h+)это)"
+                    evaluation := "(?:в\h+(?:плюсе|минусе|выигрыше|проигрыше)|к\h+(?:лучшему|худшему)|на\h+(?:пользу|руку)"
+                        . "|(?:очень\h+|даже\h+|ещ[её]\h+)?(?:хорошо|плохо|лучше|хуже|легче|сложнее|проще|труднее"
+                        . "|(?:не)?(?:удобно|выгодно|интересно|приятно|важно|полезно))"
+                        . "|(?:не\h+)?(?:нравится|нравятся|понравилось|понравились|помогает|мешает|активен|активна|активны))"
+                    pattern := "i)" this.SkipQuotedTranscriptSpans() "|(?<![\p{L}\p{N}_‐‑-])(" subject ")"
+                        . "(?:,\h*|\h+)(" this.PunctuationConnectorPattern(rule.connector) "),?(?=\h+" evaluation "(?![\p{L}\p{N}_‐‑-]))"
+                    text := RegExReplace(text, pattern, "$1, $2,")
                 case "polite_request":
                     verb := "(?:скажите|подскажите|подскажи|уточните|покажите|покажи|объясните|объясни|повторите|повтори|напомните|подождите|подожди|посмотрите|посмотри|извините|простите|проверьте|проверь|поднимите)"
                     request := "i)(?<![\p{L}\p{N}_-])(" verb ")(?:\h*,\h*|\h+)(пожалуйста)(?![\p{L}\p{N}_-])"
@@ -4436,6 +4737,27 @@
             return false
 
         connectorKey := StrLower(StrReplace(Trim(connector), "ё", "е"))
+        ; Keep a particle, a preposition or the first half of a double
+        ; conjunction attached to the words it governs. Never delete an existing mark.
+        if (connectorKey = "если" && RegExMatch(left, "i)(?:^|[^\p{L}\p{N}_-])что$")
+            && !this.IsCompoundConjunctionPrefixBefore(left, StrLen(left) - 2)
+            && RegExMatch(right, "i)^[^.!?…]*,\h+то(?=\h|$)"))
+            return false
+        if (RegExMatch(connectorKey, "^(?:если|когда|чтобы)$")
+            && RegExMatch(left, "i)(?:^|[^\p{L}\p{N}_-])(?:особенно|именно|как\h+раз)$"))
+            return false
+        if (RegExMatch(connectorKey, "^(?:где|куда|откуда|когда)$")
+            && RegExMatch(left, "i)(?:^|[^\p{L}\p{N}_-])(?:смотря|именно)$"))
+            return false
+        if (RegExMatch(connectorKey, "^(?:где|куда|откуда)$")
+            && RegExMatch(left, "i)(?:^|[^\p{L}\p{N}_-])(?:много|мало)$"))
+            return false
+        if (RegExMatch(connectorKey, "^котор") && RegExMatch(left, "i)(?:^|[^\p{L}\p{N}_-])после$"))
+            return false
+
+        ; A separate rule handles the whole conjunction «как будто».
+        if (connectorKey = "будто" && RegExMatch(left, "i)(?:^|[^\p{L}\p{N}_-])как$"))
+            return false
         if (connectorKey = "чтобы" && this.MatchesPurposeClauseRule("excluded", left))
             return false
         if ((connectorKey = "что" || connectorKey = "чтобы") && this.IsCompoundConjunctionPrefixBefore(text, connectorStart)
@@ -4561,6 +4883,8 @@
             "на", true, "над", true, "о", true, "об", true, "обо", true, "от", true,
             "перед", true, "по", true, "под", true, "при", true, "про", true, "ради", true,
             "с", true, "со", true, "у", true, "через", true,
+            "посредством", true, "благодаря", true, "согласно", true, "вопреки", true,
+            "около", true, "вокруг", true, "из-под", true, "относительно", true, "внутри", true,
             "я", true, "меня", true, "мне", true, "мной", true, "мною", true,
             "ты", true, "тебя", true, "тебе", true, "тобой", true, "тобою", true,
             "он", true, "его", true, "ему", true, "им", true,
@@ -4809,7 +5133,7 @@
         text := RegExReplace(text, "([,;:])\s*([,;:])+", "$1")
         text := RegExReplace(text, "([,;:])\s*([.!?…])", "$2")
         text := RegExReplace(text, "(?<![.\d])\.{3}(?![.\d])", "…")
-        text := RegExReplace(text, "([.!?…])\s*([.!?…])+", "$1")
+        text := RegExReplace(text, "((?>\?!|!\?|[.!?…]))(?:\s*[.!?…])+", "$1")
         text := RegExReplace(text, "\s+([,.;:!?…])", "$1")
         text := RegExReplace(text, "^\s*[,.;:!?…]\s*", "")
         text := RegExReplace(text, "\s*[,;:]\s*$", "")
@@ -4839,6 +5163,10 @@
 
     static RemoveTranscriptDuplicateRepeats(text) {
         text := this.CleanupTranscriptText(text)
+        ; Two clipped consonants before the same beginning, or a restarted first-person clause.
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])([бвгджзклмнпрстфхцчшщ])[-‐‑]\1[-‐‑]\1(?=[а-яё]{2,}(?![\p{L}\p{N}_-]))", "$1")
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(я|мы)\h+([а-яё]{3,})…\h+\1\h+(?=\2[а-яё])", "$1 ")
+        text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(мы|вы|я|ты|они)(?:\h+\1)+(?=\h+[а-яё])", "$1")
         loop 4 {
             previous := text
             text := this.RemoveTranscriptDuplicatePhrases(text)
@@ -4855,8 +5183,8 @@
         boundaryChars := "А-Яа-яЁёA-Za-z0-9_"
         ; Punctuation can mark an intentional repetition in spoken dialogue.
         repeatSeparator := "\s+"
-        ; A repeated prefix can be part of two different numbers, e.g. «три двадцать три двадцать пять».
-        nonNumberStart := "(?!" this.TranscriptNumberWordPattern() "(?![" boundaryChars "]))"
+        ; Quantities and identifiers can also occur inside the repeated fragment.
+        word := "(?!" this.TranscriptNumberWordPattern() "(?![" boundaryChars "]))(?![\p{L}'’-]*\d)" word
 
         loop 5 {
             wordCount := 7 - A_Index
@@ -4864,7 +5192,7 @@
             loop wordCount - 1
                 phrase .= "\s+" word
 
-            pattern := "i)(^|[^" boundaryChars "])" nonNumberStart "(" phrase ")(" repeatSeparator ")\2(?=$|[^" boundaryChars "])"
+            pattern := "i)(^|[^" boundaryChars "])(" phrase ")(" repeatSeparator ")\2(?=$|[^" boundaryChars "])"
             text := RegExReplace(text, pattern, "$1$2")
         }
 
@@ -4897,10 +5225,11 @@
 
     static ShouldCollapseDuplicateWord(word) {
         normalized := StrLower(StrReplace(Trim(word), "ё", "е"))
-        if (StrLen(normalized) < 5 || RegExMatch(normalized, "^" this.TranscriptNumberWordPattern() "$"))
+        if (StrLen(normalized) < 5 || RegExMatch(normalized, "\d|^" this.TranscriptNumberWordPattern() "$"))
             return false
 
         static keepRepeats := Map(
+            "минус", true,
             "очень", true,
             "совсем", true,
             "прямо", true,
@@ -4974,7 +5303,6 @@
     }
 
     static ApplyTranscriptStyle(text, polishContext := "") {
-        boundaryChars := "А-Яа-яЁёA-Za-z0-9_"
         hotstringRules := IsObject(polishContext) && polishContext.HasOwnProp("hotstringStyleRules")
             ? polishContext.hotstringStyleRules
             : this.TranscriptHotstringStyleRules()
@@ -4985,18 +5313,44 @@
             ? polishContext.hotstringCanonicalSet
             : this.TranscriptHotstringCanonicalSet()
 
-        for rule in hotstringRules {
-            pattern := "(^|[^" boundaryChars "])" rule.variant "(?=$|[^" boundaryChars "])"
-            text := RegExReplace(text, pattern, "$1" rule.replacement)
+        ; Match the original only. Even a correctly spelled multiword name must
+        ; reserve its full span so a shorter alias cannot rewrite a part of it.
+        matches := Map()
+        for group, rules in [hotstringRules, styleRules] {
+            for rule in rules {
+                if (group = 2 && !canonicalSet.Has(rule.canonicalKey))
+                    continue
+                pattern := "(?<![\p{L}\p{N}_])" rule.variant "(?![\p{L}\p{N}_])"
+                offset := 1
+                while RegExMatch(text, pattern, &hit, offset) {
+                    pos := hit.Pos(0)
+                    length := hit.Len(0)
+                    manual := rule.HasOwnProp("manual") && rule.manual
+                    if (length > 0 && (!matches.Has(pos) || length > matches[pos].length
+                        || (length = matches[pos].length && manual && !matches[pos].manual))) {
+                        matches[pos] := { length: length, value: rule.canonical, manual: manual }
+                    } else if (length > 0 && length = matches[pos].length && !matches[pos].manual
+                        && rule.canonical != matches[pos].value) {
+                        ; Competing readings (e.g. Wolt and Volt) require context.
+                        matches[pos].value := hit[0]
+                    }
+                    offset := pos + Max(1, length)
+                }
+            }
         }
-        for rule in styleRules {
-            if !canonicalSet.Has(rule.canonicalKey)
-                continue
+        if !matches.Count
+            return text
 
-            pattern := "(^|[^" boundaryChars "])" rule.variant "(?=$|[^" boundaryChars "])"
-            text := RegExReplace(text, pattern, "$1" rule.replacement)
+        result := ""
+        cursor := 1
+        loop StrLen(text) {
+            if (A_Index < cursor || !matches.Has(A_Index))
+                continue
+            chosen := matches[A_Index]
+            result .= SubStr(text, cursor, A_Index - cursor) chosen.value
+            cursor := A_Index + chosen.length
         }
-        return text
+        return result SubStr(text, cursor)
     }
 
     static TranscriptStyleRules() {
@@ -5030,41 +5384,16 @@
         seen := Map()
         disabled := this.DisabledTranscriptStyleVariants()
         this.AddManualTranscriptStyleRules(cache, seen)
+        for entry in this.RegionalTranscriptStyleEntries() {
+            forms := this.FilterEnabledTranscriptStyleForms(entry.forms, entry.canonical, disabled)
+            this.AddTranscriptStyleRule(cache, seen, entry.canonical, this.PatternFromCyrillicForms(forms))
+            if !this.IsTranscriptStyleAutomaticVariantDisabled(disabled, entry.canonical, entry.canonical)
+                this.AddTranscriptStyleRule(cache, seen, entry.canonical, this.TranscriptLatinPattern(entry.canonical))
+        }
         this.AddTranscriptStyleRulesFromEntries(cache, seen, this.TranscriptHotstringEntries(), disabled)
-        cache := this.SortTranscriptStyleRules(cache)
 
         cacheRevision := revision
         return cache
-    }
-
-    static SortTranscriptStyleRules(rules) {
-        result := []
-        for rule in rules {
-            inserted := false
-            for index, existing in result {
-                if (this.CompareTranscriptStyleRules(rule, existing) < 0) {
-                    result.InsertAt(index, rule)
-                    inserted := true
-                    break
-                }
-            }
-            if !inserted
-                result.Push(rule)
-        }
-        return result
-    }
-
-    static CompareTranscriptStyleRules(left, right) {
-        leftLength := StrLen(left.HasOwnProp("variant") ? left.variant : "")
-        rightLength := StrLen(right.HasOwnProp("variant") ? right.variant : "")
-        if (leftLength != rightLength)
-            return rightLength - leftLength
-
-        return StrCompare(
-            left.HasOwnProp("canonical") ? left.canonical : "",
-            right.HasOwnProp("canonical") ? right.canonical : "",
-            true
-        )
     }
 
     static AddTranscriptStyleRulesFromEntries(rules, seen, entries, disabled := "") {
@@ -5086,27 +5415,28 @@
                 continue
 
             variant := this.TranscriptVariantFromManual(entry.variant)
-            this.AddTranscriptStyleRule(rules, seen, canonical, variant)
+            this.AddTranscriptStyleRule(rules, seen, canonical, variant, true)
         }
     }
 
-    static AddTranscriptStyleRule(rules, seen, canonical, variant) {
+    static AddTranscriptStyleRule(rules, seen, canonical, variant, manual := false) {
         if (canonical = "" || variant = "")
             return
 
-        key := StrLower(variant)
+        key := StrLower(canonical "|" variant)
         if seen.Has(key)
             return
 
         seen[key] := true
-        rules.Push(this.TranscriptStyleRule(canonical, variant))
+        rule := this.TranscriptStyleRule(canonical, variant)
+        rule.manual := manual
+        rules.Push(rule)
     }
 
     static TranscriptStyleRule(canonical, variant) {
         return {
             canonical: canonical,
             canonicalKey: this.NormalizeTranscriptStyleValue(canonical),
-            variant: variant,
-            replacement: this.RegexReplacement(canonical)
+            variant: variant
         }
     }

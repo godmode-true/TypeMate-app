@@ -123,6 +123,21 @@ function trackProblemReviewEdit(event) {
   }
 }
 
+async function hideProblemInDocument(document, problem) {
+  const signature = problemReviewSignature(document, problem);
+  const version = document.version;
+  const offset = document.offsetAt(new vscode.Position(problem.start.line, problem.start.character));
+  if (!await setProblemSignatureHidden(document, signature, true)) return false;
+  recordProblemSkipUndo(document, signature, offset, version);
+  return true;
+}
+
+async function restoreProblemSkip(document, signature, step) {
+  if (!await setProblemSignatureHidden(document, signature, false)) return false;
+  if (step?.signature === signature) consumeProblemSkipUndo(document, step);
+  return true;
+}
+
 function recordProblemSkipUndo(document, signature, offset, version) {
   if (document.version !== version) {
     return;
@@ -164,6 +179,8 @@ module.exports = {
   persistProblemReviewProgress,
   rememberProblemReviewPosition,
   trackProblemReviewEdit,
+  hideProblemInDocument,
+  restoreProblemSkip,
   recordProblemSkipUndo,
   getProblemSkipUndo,
   consumeProblemSkipUndo,

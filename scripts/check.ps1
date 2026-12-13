@@ -1,24 +1,6 @@
 param(
     [switch] $SkipVsix,
-    [ValidateSet(
-        "all",
-        "subtitles",
-        "hotstrings",
-        "participants",
-        "typing",
-        "problems",
-        "jobs-ahk",
-        "dashboard-alignment",
-        "vlc-config",
-        "extension-manifest",
-        "audio-enhance",
-        "document-decorations",
-        "extension-modules",
-        "hotstring-abbr-conflict",
-        "media-enhance-actions",
-        "media-folder-watcher",
-        "sage-correction"
-    )]
+    [ValidatePattern('^[a-z0-9-]+$')]
     [string[]] $TestCategory = @("all")
 )
 
@@ -97,7 +79,7 @@ if ((Get-NativeExitCode) -ne 0) {
 }
 
 $global:LASTEXITCODE = 0
-& powershell -NoProfile -ExecutionPolicy Bypass -File $testRunner -Category $TestCategory
+& $testRunner -Category $TestCategory
 if ((Get-NativeExitCode) -ne 0) {
     throw "VS Code extension tests failed."
 }

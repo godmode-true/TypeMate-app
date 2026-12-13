@@ -23,7 +23,7 @@ const {
   createDoubleSpaceCommaCandidateAfterHotstringExpansion,
   isMatchingDoubleSpaceCommaCandidate,
 } = require("./double-space-comma");
-const { readEnabledHotstringSuggestions, readEnabledHotstringTitleWords, areHotstringsFeatureEnabled } = require("./hotstring-catalog");
+const { readEnabledHotstringSuggestions, readEnabledHotstringTitleWords } = require("./hotstring-catalog");
 const {
   findExactHotstringSuggestionForWord,
   formatHotstringExpansionReplacement,
@@ -161,7 +161,7 @@ function withSentenceInitialCapitalization(document, plan, config = vscode.works
 }
 
 function isHotstringExpansionEnabled(config = vscode.workspace.getConfiguration("typemate")) {
-  return config.get("hotstringExpansionEnabled", true) && areHotstringsFeatureEnabled();
+  return config.get("hotstringExpansionEnabled", true);
 }
 
 function buildHotstringExpansionCapitalizationOptions(config = vscode.workspace.getConfiguration("typemate")) {
@@ -220,7 +220,8 @@ async function applySubtitleTypoCorrection(event, subtitleCorrection) {
     moveCursor: false,
     afterApplied: () => {
       armDoubleSpaceCommaAfterWordCorrection(document, change, plan, config);
-      const feedback = correctionReplacementFeedback(subtitleCorrection.typed, plan.replacement);
+      const feedback = correctionReplacementFeedback(subtitleCorrection.typed, plan.replacement, undefined,
+        { editor, start: plan.start, version: document.version });
       if (feedback) showCorrectionMessage(document, feedback);
       afterTypingTextMutation(editor);
     },
@@ -267,7 +268,8 @@ async function applyUniqueSpellingCorrection(event) {
     moveCursor: false,
     afterApplied: () => {
       armDoubleSpaceCommaAfterWordCorrection(document, change, plan, config);
-      const feedback = correctionReplacementFeedback(plan.original, plan.replacement);
+      const feedback = correctionReplacementFeedback(plan.original, plan.replacement, undefined,
+        { editor, start: plan.start, version: document.version });
       if (feedback) showCorrectionMessage(document, feedback);
       afterTypingTextMutation(editor);
     },
@@ -280,7 +282,7 @@ async function applyWrongLayoutCorrection(event, _subtitleCorrection, candidate)
     return false;
   }
   const context = getSingleInsertChangeEditorContext(event);
-  if (!context) {
+  if (!context || isRestoredWordAtBoundary(context.document, { line: candidate.line, character: candidate.end })) {
     return false;
   }
   const { document, editor } = context;

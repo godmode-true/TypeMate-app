@@ -39,8 +39,6 @@ class JobManager {
     static polishPauseJobId := ""
     static polishActiveToken := 0
     static polishProgressLastPostTick := 0
-    static pendingAutoPolishJobId := ""
-    static autoPolishCallback := ""
 
 
     #Include job_manager\lifecycle.ahk
@@ -54,6 +52,7 @@ class JobManager {
     #Include job_manager\prompt.ahk
     #Include job_manager\subtitle_polish.ahk
     #Include job_manager\transcript_cleanup.ahk
+    #Include job_manager\transcript_numbers.ahk
     #Include job_manager\transcript_style.ahk
     #Include job_manager\sona_queue.ahk
     #Include job_manager\adopt_recovery.ahk

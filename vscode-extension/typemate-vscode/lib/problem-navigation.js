@@ -1,10 +1,10 @@
 const vscode = require("vscode");
 const { correctionReplacementFeedback, showCorrectionMessage } = require("./sage-autocorrect-feedback");
+const { sendManualCorrectionSound } = require("./editor-status-bar");
 const { createProblemDiagnostic } = require("./problem-diagnostics");
 const {
-  PROBLEM_KIND_REPEATED_WORD,
   PROBLEM_KIND_UNKNOWN_SPEAKER_NAME,
-  PROBLEM_KIND_SINGLE_LETTER_WORD,
+  PROBLEM_KIND_PARAGRAPH_PUNCTUATION,
   PROBLEM_KIND_TEXT_CORRECTION,
   createProblemHoverMessage,
   createProblemRange,
@@ -13,6 +13,8 @@ const {
   problemIntersectsRange,
 } = require("./problems");
 const { addParticipantName } = require("./participant-names-actions");
+const { createProblemReview } = require("./problem-review-panel");
+const { reviewTargetRange } = require("./problem-review-items");
 const {
   addSpeakerLabelException,
   ensureSpeakerLabelExceptionsFile,
@@ -30,18 +32,18 @@ const {
   applyProblemSuggestion,
   getPreferredProblemSuggestion,
   findQuickFixTarget,
+  isOnQuickFixLine,
+  isQuickFixCandidateLeftOfCaret,
   restoreEditorSelectionAfterFix,
 } = require("./problem-fix-utils");
 const { RUSSIAN_SPELLING_SOURCE } = require("./russian-spelling-problems");
-const { RUSSIAN_CASE_GOVERNMENT_SOURCE } = require("./russian-case-government");
-const { RUSSIAN_AGREEMENT_SOURCE } = require("./russian-agreement");
 const { isSpellingReplacementPair, saveSpellingReplacement, disposeSpellingReplacements } = require("./spelling-replacements");
 const {
-  clearSageDocumentProblems,
+  SAGE_PROBLEM_SOURCE,
   removeSageProblemByKey,
   refreshSageProtectedTermsForOpenDocuments,
 } = require("./sage-correction-problems");
-const { addAcceptedWord, normalizeAcceptedWord, ensureAcceptedWordsFile } = require("./accepted-words");
+const { addAcceptedWordWithForms, normalizeAcceptedWord, ensureAcceptedWordsFile } = require("./accepted-words");
 const { CORRECTION_CATEGORY_SPELLING } = require("./sage-correction-categories");
 const {
   configureProblemNavigation,
@@ -53,7 +55,6 @@ const {
   clearProblemNavigationKey,
   setProblemReviewOutcome,
   getProblemReviewOutcome,
-  isAtProblemReviewEnd,
   withNavigationSelectionGuard,
   shouldClearNavigationHighlightOnSelectionChange,
 } = require("./problem-navigation-shared");
@@ -71,16 +72,15 @@ const {
 } = require("./problem-document-problems");
 const {
   problemReviewSignature,
-  setProblemSignatureHidden,
+  hideProblemInDocument,
+  restoreProblemSkip,
   restoreHiddenProblemSignatures,
   getLastProblemSkipSignature,
   getProblemReviewOffset,
   persistProblemReviewProgress,
   rememberProblemReviewPosition,
   trackProblemReviewEdit,
-  recordProblemSkipUndo,
   getProblemSkipUndo,
-  consumeProblemSkipUndo,
   updateReviewUndoContext,
 } = require("./problem-review-state");
 const { setCurrentProblemHighlight, clearCurrentProblemHighlight, disposeProblemHighlight } = require("./problem-highlight");
@@ -90,7 +90,7 @@ const {
   disposeProblemStatusBars,
   showProblemStatusMenu,
   resolveProblemStatusDisplayProblem,
-  resolveArmedReviewProblem,
+  problemNavigationTargets,
   getProblemStatusDisplayMode,
   PROBLEM_STATUS_DISPLAY_MODE_LAST,
 } = require("./problem-status-bar");
@@ -98,6 +98,7 @@ const {
 const SPELLING_MENU_KIND = "typemate.spelling";
 const SPELLING_QUICK_FIX_PREFIX = SPELLING_MENU_KIND + ".";
 let spellingMenuRequest;
+let reviewPicker;
 let reviewActionInFlight = false;
 
 function registerProblemStatusBars(context) {
@@ -106,6 +107,11 @@ function registerProblemStatusBars(context) {
     undoProblemSkip,
     restoreDismissedProblemsForActiveDocument,
     reviewExceptionCommand,
+    showReview: createProblemReview(context, {
+      select: showNavigatedProblem,
+      dictionaryActions: reviewDictionaryActions,
+      refresh: updateProblemStatusBars,
+    }),
   });
 }
 
@@ -158,9 +164,13 @@ function provideProblemCodeActions(document, range, context, token) {
     if (!isSpellingProblem(problem)) {
       return [];
     }
-    const actions = createProblemCodeActions(document, problem, kind);
     const request = spellingMenuRequest;
     if (request?.kind === kind.value && request.editor.document === document) {
+      if (vscode.window.activeTextEditor !== request.editor || request.version !== document.version ||
+          !isOnQuickFixLine(problem, request.editor.selection.active)) {
+        spellingMenuRequest = undefined;
+        return [];
+      }
       // Return the actions before moving VS Code's initial focus from the first row to the last.
       setImmediate(() => {
         if (request !== spellingMenuRequest) {
@@ -176,13 +186,16 @@ function provideProblemCodeActions(document, range, context, token) {
         });
       });
     }
-    return actions;
+    return createProblemCodeActions(document, problem, kind, problem.start.line);
   }
   const problem = resolveProblemForCodeActions(document, range, config, context);
-  return problem ? createProblemCodeActions(document, problem) : [];
+  if (!problem) return [];
+  const line = range?.start?.line === range?.end?.line ? range?.start?.line : undefined;
+  if (Number.isInteger(line) && !isOnQuickFixLine(problem, { line })) return [];
+  return createProblemCodeActions(document, problem, vscode.CodeActionKind.QuickFix, line);
 }
 
-function createProblemCodeActions(document, problem, kind = vscode.CodeActionKind.QuickFix) {
+function createProblemCodeActions(document, problem, kind = vscode.CodeActionKind.QuickFix, line) {
   const actions = [];
   const diagnostic = createProblemDiagnostic(problem);
   const suggestions = buildProblemSuggestions(document, problem);
@@ -197,37 +210,38 @@ function createProblemCodeActions(document, problem, kind = vscode.CodeActionKin
     fixAction.command = {
       command: "typemate.fixProblem",
       title,
-      arguments: [document.uri.toString(), problem.key, suggestion.id, document.version],
+      arguments: [document.uri.toString(), problem.key, suggestion.id, document.version, false, line],
     };
     fixAction.diagnostics = [diagnostic];
     fixAction.isPreferred = suggestion.isPreferred === true;
     actions.push(fixAction);
   });
   const extraActions = [];
-  const addDictionaryAction = createAddToDictionaryAction(document, problem, diagnostic);
+  const addDictionaryAction = createAddToDictionaryAction(document, problem, diagnostic, line);
   if (addDictionaryAction) {
     extraActions.push(addDictionaryAction);
   }
   const preferred = getPreferredProblemSuggestion({ suggestions });
-  if (problem.source === RUSSIAN_SPELLING_SOURCE && isSpellingReplacementPair(problem.fragment, preferred?.replacement)) {
+  if (problem.source === RUSSIAN_SPELLING_SOURCE && !preferred?.requiresSelection && !problem.rankedFixes?.some((fix) => fix.requiresSelection) &&
+      isSpellingReplacementPair(problem.fragment, preferred?.replacement)) {
     const title = `Всегда исправлять на «${preferred.replacement}»`;
     const rememberAction = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
     rememberAction.command = {
       command: "typemate.fixProblem",
       title,
-      arguments: [document.uri.toString(), problem.key, preferred.id, document.version, true],
+      arguments: [document.uri.toString(), problem.key, preferred.id, document.version, true, line],
     };
     rememberAction.diagnostics = [diagnostic];
     extraActions.push(rememberAction);
   }
   extraActions.push(...createTextCorrectionExceptionActions(problem, document.version));
   extraActions.push(...createSpeakerNameDictionaryActions(document, problem));
-  extraActions.push(...createSpeakerNameReplacementActions(document, problem, diagnostic, seenTitles));
+  extraActions.push(...createSpeakerNameReplacementActions(document, problem, diagnostic, seenTitles, line));
   const dismissAction = new vscode.CodeAction("Пропустить", vscode.CodeActionKind.QuickFix);
   dismissAction.command = {
     command: "typemate.dismissProblem",
     title: "Пропустить",
-    arguments: [document.uri.toString(), problem.key, document.version],
+    arguments: [document.uri.toString(), problem.key, document.version, line],
   };
   dismissAction.diagnostics = [diagnostic];
   const bottomFirst = kind.value?.startsWith(SPELLING_QUICK_FIX_PREFIX);
@@ -246,11 +260,16 @@ function createProblemCodeActions(document, problem, kind = vscode.CodeActionKin
 }
 
 function sageCorrectionExceptionFromProblem(problem) {
+  // Keep untagged legacy corrections, but never send another provider's
+  // fragment (for example a comma from the spacing check) to Sage.
   if (!problem || problem.kind !== PROBLEM_KIND_TEXT_CORRECTION ||
-      [RUSSIAN_SPELLING_SOURCE, RUSSIAN_CASE_GOVERNMENT_SOURCE, RUSSIAN_AGREEMENT_SOURCE].includes(problem.source)) {
+      (problem.source && problem.source !== SAGE_PROBLEM_SOURCE)) {
     return "";
   }
-  return normalizeSageCorrectionIgnoreEntry(problem.ignoreFragment || problem.fragment);
+  const value = normalizeSageCorrectionIgnoreEntry(problem.ignoreFragment || problem.fragment);
+  // Commas delimit entries in the shared list. A lone mark must never
+  // suppress punctuation corrections across all transcripts.
+  return !value.includes(",") && /\p{L}/u.test(value) && /\p{L}/u.test(problem.fragment) ? value : "";
 }
 
 function createTextCorrectionExceptionActions(problem, documentVersion) {
@@ -272,6 +291,11 @@ function resolveProblemForCodeActions(document, range, config, context) {
   const active = vscode.window.activeTextEditor;
   const editor = active?.document === document ? active : null;
   if (editor) {
+    if (editor.selection?.start && !editor.selection.isEmpty && range?.start && range.end &&
+        comparePositions(range.start, editor.selection.start) === 0 && comparePositions(range.end, editor.selection.end) === 0) {
+      const exact = exactSelectedProblem(editor, getVisibleDocumentProblems(document, editor, config));
+      if (exact) return exact;
+    }
     const selected = getNavigatedProblem(getNavigableDocumentProblems(document, editor, config), editor);
     if (selected && (problemIntersectsRange(selected, range) ||
         (range?.isEmpty && comparePositions(range.start, selected.end) === 0))) {
@@ -289,8 +313,8 @@ function resolveProblemForCodeActions(document, range, config, context) {
   if (!position) {
     return null;
   }
-  const problems = getVisibleDocumentProblems(document, editor, config);
-  return findProblemForCodeActionCursor(problems, position, getProblemStatusDisplayMode());
+  const local = getVisibleDocumentProblems(document, editor, config).filter((problem) => isOnQuickFixLine(problem, position));
+  return findProblemForCodeActionCursor(local, position, getProblemStatusDisplayMode());
 }
 
 function findNearestProblemLeftOfCaret(problems, position) {
@@ -377,7 +401,7 @@ function speakerLabelExceptionDuplicatesName(label, name) {
   return Boolean(label && name && normalizedSpeakerActionKey(label) === normalizedSpeakerActionKey(name));
 }
 
-function createSpeakerNameReplacementActions(document, problem, diagnostic, seenTitles = new Set()) {
+function createSpeakerNameReplacementActions(document, problem, diagnostic, seenTitles, line) {
   if (!problem || problem.kind !== PROBLEM_KIND_UNKNOWN_SPEAKER_NAME) {
     return [];
   }
@@ -403,7 +427,7 @@ function createSpeakerNameReplacementActions(document, problem, diagnostic, seen
       action.command = {
         command: "typemate.fixProblem",
         title: actionLabel,
-        arguments: [document.uri.toString(), problem.key, `speaker:${replacement}`, document.version],
+        arguments: [document.uri.toString(), problem.key, `speaker:${replacement}`, document.version, false, line],
       };
       action.diagnostics = diagnostic ? [diagnostic] : undefined;
       action.isPreferred = index === 0;
@@ -459,7 +483,7 @@ function acceptedWordFromProblem(problem) {
   return word;
 }
 
-function createAddToDictionaryAction(document, problem, diagnostic) {
+function createAddToDictionaryAction(document, problem, diagnostic, line) {
   const word = acceptedWordFromProblem(problem);
   if (!word) {
     return null;
@@ -469,7 +493,7 @@ function createAddToDictionaryAction(document, problem, diagnostic) {
   action.command = {
     command: "typemate.addWordToDictionary",
     title: label,
-    arguments: [document.uri.toString(), problem.key, document.version],
+    arguments: [document.uri.toString(), problem.key, document.version, line],
   };
   action.diagnostics = [diagnostic];
   return action;
@@ -507,11 +531,8 @@ function navigateToPrevProblem() {
     updateProblemStatusBars();
     return;
   }
-  const displayed = isAtProblemReviewEnd(problems, editor) ? null : resolveProblemStatusDisplayProblem(problems, editor);
-  const previous = problems.at(problems.indexOf(displayed) > 0 ? problems.indexOf(displayed) - 1 : -1);
-  if (previous) {
-    showNavigatedProblem(editor, previous);
-  }
+  const { prevIndex } = problemNavigationTargets(problems, editor);
+  showNavigatedProblem(editor, problems[prevIndex]);
 }
 
 function activeReviewProblem(problems, editor) {
@@ -532,20 +553,24 @@ async function advanceProblemReview(start = "displayed", target) {
   const problems = getNavigableDocumentProblems(document, editor, config);
   let next;
   if (start === "displayed") {
-    const atEnd = isAtProblemReviewEnd(problems, editor);
-    const displayed = atEnd ? problems[0] : resolveProblemStatusDisplayProblem(problems, editor);
-    const armed = atEnd ? null : resolveArmedReviewProblem(problems, editor);
+    const { displayed, armed, nextIndex } = problemNavigationTargets(problems, editor);
     if (target) {
+      const stepOnly = target.step && !target.skip && !target.actions;
       if (target.documentId !== documentProblemDocumentId(document) || target.version !== document.version ||
-          target.problemKey !== displayed?.key) {
+          (!stepOnly && target.problemKey !== displayed?.key)) {
         updateProblemStatusBars();
         return false;
       }
       if (target.skip) {
         return armed === displayed ? skipDocumentProblem(editor, armed, true) : false;
       }
+      if (target.actions) {
+        if (!armed || problems.length !== 1) return false;
+        await showCurrentProblemActions();
+        return true;
+      }
     }
-    next = armed ? problems[(problems.indexOf(armed) + 1) % problems.length] : displayed;
+    next = problems[nextIndex];
   } else if (start === "first") {
     next = problems[0];
   } else {
@@ -579,13 +604,8 @@ async function skipDocumentProblem(editor, problem, reviewing) {
   try {
     const { document, selection } = editor;
     reviewing ??= isReviewingProblem(editor, problem);
-    const signature = problemReviewSignature(document, problem);
     const version = document.version;
-    const offset = document.offsetAt(new vscode.Position(problem.start.line, problem.start.character));
-    if (!await setProblemSignatureHidden(document, signature, true)) {
-      return false;
-    }
-    recordProblemSkipUndo(document, signature, offset, version);
+    if (!await hideProblemInDocument(document, problem)) return false;
     if (vscode.window.activeTextEditor !== editor || document.version !== version ||
         (typeof selection.isEqual === "function" && !selection.isEqual(editor.selection))) {
       getNavigationConfig().scheduleDocumentDecorationsUpdate(document, { immediate: true });
@@ -620,10 +640,7 @@ async function undoProblemSkip(restoreLast = false) {
   const step = recent?.signature === signature ? recent : null;
   reviewActionInFlight = true;
   try {
-    const restoredSkip = await setProblemSignatureHidden(document, signature, false);
-    if (step) {
-      consumeProblemSkipUndo(document, step);
-    }
+    const restoredSkip = await restoreProblemSkip(document, signature, step);
     if (!restoredSkip) {
       updateProblemStatusBars();
       return false;
@@ -631,7 +648,7 @@ async function undoProblemSkip(restoreLast = false) {
     getNavigationConfig().scheduleDocumentDecorationsUpdate(document, { immediate: true });
     if (step && vscode.window.activeTextEditor === editor && document.version === step.version) {
       const config = vscode.workspace.getConfiguration("typemate");
-      const items = getNavigableDocumentProblems(document, editor, config);
+      const items = getNavigableDocumentProblems(document, undefined, config);
       const position = document.positionAt(step.offset);
       const restored = items.find((problem) => comparePositions(problem.start, position) === 0 &&
         problemReviewSignature(document, problem) === step.signature);
@@ -657,7 +674,8 @@ async function undoProblemSkip(restoreLast = false) {
   }
 }
 
-function showNavigatedProblem(editor, problem) {
+function showNavigatedProblem(editor, problem, keepSelection = false) {
+  reviewPicker?.cancel();
   rememberProblemReviewPosition(editor.document, problem.start);
   setProblemNavigationState({
     documentId: documentProblemDocumentId(editor.document),
@@ -665,16 +683,22 @@ function showNavigatedProblem(editor, problem) {
     problemKey: problem.key,
     navigationHighlightActive: true,
   });
-  revealNavigatedProblem(editor, problem);
+  if (!keepSelection) revealNavigatedProblem(editor, problem);
   updateProblemStatusBars();
 }
 
 function revealNavigatedProblem(editor, problem) {
   withNavigationSelectionGuard(() => {
-    const range = createProblemRange(problem);
+    const range = reviewTargetRange(editor.document, problem);
     const landing = navigatedProblemCursorPosition(range);
-    editor.selection = new vscode.Selection(landing, landing);
-    editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+    // A missing period highlights the last word. A multi-line diagnostic
+    // can include entire turns. In either case typing must not erase them.
+    editor.selection = range.start.line === landing.line && problem.kind !== PROBLEM_KIND_PARAGRAPH_PUNCTUATION
+      ? new vscode.Selection(range.start, landing)
+      : new vscode.Selection(landing, landing);
+    if (!editor.visibleRanges?.some((view) => view.contains(range))) {
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+    }
   });
   setCurrentProblemHighlight(editor, problem);
 }
@@ -703,13 +727,14 @@ async function showCurrentProblemActions() {
     vscode.window.setStatusBarMessage("В текущем файле нет замечаний.", 1800);
     return;
   }
-  if (!exactSelectedProblem(editor, [problem])) {
-    showNavigatedProblem(editor, problem);
-  }
-  await showProblemActionPicker(editor, problem);
+  const selected = Boolean(exactSelectedProblem(editor, [problem]));
+  // Opening fixes for a real selection counts as visiting the remark too.
+  // Leave the selection intact for copying, correcting or cancelling.
+  showNavigatedProblem(editor, problem, selected);
+  await showReviewActions(editor, problem, selected ? problem.start.line : undefined);
 }
 
-async function showProblemActionPicker(editor, problem) {
+async function showProblemActionPicker(editor, problem, line) {
   if (isSpellingProblem(problem)) {
     // Scope the editor menu to this typo while keeping the caret at the typing position.
     const kind = SPELLING_QUICK_FIX_PREFIX + problem.key;
@@ -719,20 +744,68 @@ async function showProblemActionPicker(editor, problem) {
       apply: "never",
     });
   }
-  const items = createProblemCodeActions(editor.document, problem).map((action) => ({
-    label: action.title,
-    command: action.command,
-  }));
-  const picked = await vscode.window.showQuickPick(items, {
-    title: problem.title,
-    placeHolder: problem.fragment ? `Что сделать с «${problem.fragment}»?` : "Выберите действие",
-  });
-  if (picked) {
-    await vscode.commands.executeCommand(picked.command.command, ...picked.command.arguments);
+  return showReviewActions(editor, problem, line);
+}
+
+function reviewActionItem({ title, command }) {
+  let icon = "book";
+  if (command.command === "typemate.fixProblem") {
+    icon = command.arguments[4] === true ? "replace-all" : "replace";
+  } else if (command.command === "typemate.dismissProblem") {
+    icon = "debug-step-over";
+  } else if (command.command === "typemate.addSpeakerNameToDictionary") {
+    icon = "person-add";
   }
+  return { label: `$(${icon}) ${title}`, command };
+}
+
+// A picker can cover the first lines of an editor. Keep the surrounding
+// words in view even there, without scrolling or changing the selection.
+function reviewContext(document, problem) {
+  const { start, end } = problem;
+  if (start.line !== end.line || end.character - start.character > 44) return problem.title;
+  const text = document.lineAt(start.line).text;
+  const from = Math.max(0, start.character - 30);
+  const to = end.character + 30;
+  const before = (from ? "…" : "") + text.slice(from, start.character);
+  const after = text.slice(end.character, to) + (to < text.length ? "…" : "");
+  const fragment = text.slice(start.character, end.character);
+  return fragment.trim() ? `${before}«${fragment}»${after}` : problem.title;
+}
+
+// The native code action widget consumes the first click anywhere outside it,
+// including the status bar. A QuickPick dismisses on blur and passes the click on.
+async function showReviewActions(editor, problem, line) {
+  reviewPicker?.cancel();
+  const { document, selection } = editor;
+  const { version } = document;
+  const items = createProblemCodeActions(document, problem, vscode.CodeActionKind.QuickFix, line)
+    .map(reviewActionItem);
+  const source = new vscode.CancellationTokenSource();
+  reviewPicker = source;
+  let picked;
+  try {
+    void vscode.commands.executeCommand("setContext", "typemate.reviewPicker", true);
+    picked = await vscode.window.showQuickPick(items, {
+      title: reviewContext(document, problem),
+      placeHolder: "Выберите исправление или действие",
+      ignoreFocusOut: false,
+    }, source.token);
+    if (!picked || source.token.isCancellationRequested || reviewPicker !== source ||
+        vscode.window.activeTextEditor !== editor || document.isClosed || document.version !== version ||
+        editor.selections.length !== 1 || !editor.selection.isEqual(selection)) return;
+  } finally {
+    source.dispose();
+    if (reviewPicker === source) {
+      reviewPicker = undefined;
+      void vscode.commands.executeCommand("setContext", "typemate.reviewPicker", false);
+    }
+  }
+  await vscode.commands.executeCommand(picked.command.command, ...picked.command.arguments);
 }
 
 function disposeProblemNavigation() {
+  reviewPicker?.cancel();
   spellingMenuRequest = undefined;
   disposeSpellingReplacements();
   disposeProblemHighlight();
@@ -761,7 +834,7 @@ function isProblemPayload(value) {
   return !!value && typeof value === "object" && typeof value.key === "string" && !!value.kind;
 }
 
-async function fixProblem(documentUriOrProblem, problemKey, suggestionId, documentVersion, remember = false) {
+async function fixProblem(documentUriOrProblem, problemKey, suggestionId, documentVersion, remember = false, line) {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
     return;
@@ -777,13 +850,17 @@ async function fixProblem(documentUriOrProblem, problemKey, suggestionId, docume
     return applyProblemFix(editor, problem, fixId);
   }
   const problem = resolveExplicitProblem(editor, documentUriOrProblem, problemKey, documentVersion);
-  return applyProblemFix(editor, problem, suggestionId, remember === true);
+  return applyProblemFix(editor, problem, suggestionId, remember === true, line);
 }
 
 let problemFixInFlight = false;
 
-async function applyProblemFix(editor, problem, suggestionId, remember = false) {
+async function applyProblemFix(editor, problem, suggestionId, remember = false, line) {
   if (!editor || !problem || problemFixInFlight || reviewActionInFlight) {
+    return false;
+  }
+  // Recheck on acceptance. Moving the caret does not change document.version.
+  if (!matchesQuickFixLine(editor, problem, line)) {
     return false;
   }
 
@@ -807,11 +884,16 @@ async function applyProblemFix(editor, problem, suggestionId, remember = false) 
       vscode.window.setStatusBarMessage("Для этого замечания нет доступного исправления.", 2200);
       return false;
     }
+    if (Number.isInteger(line) && (!isOnQuickFixLine(fix.range, { line }) || /[\r\n]/u.test(fix.replacement))) {
+      return false;
+    }
     const version = editor.document.version;
     const selection = editor.selection;
     const before = fix.replacement ? editor.document.getText(fix.range) : "";
-    const feedback = correctionReplacementFeedback(before, fix.replacement,
-      fix.replacement ? `Исправлено → ${fix.label}` : "Фрагмент удалён");
+    const result = fix.id === "append-period" ? "Точка поставлена" :
+      fix.replacement ? `Исправлено → ${fix.label}` : "Фрагмент удалён";
+    const feedback = correctionReplacementFeedback(before, fix.replacement, result,
+      { editor, start: fix.range.start, version: version + 1 });
     if (reviewing) {
       rememberProblemReviewPosition(editor.document, problem.start);
     }
@@ -819,6 +901,7 @@ async function applyProblemFix(editor, problem, suggestionId, remember = false) 
       vscode.window.setStatusBarMessage("Не удалось применить исправление.", 2200);
       return false;
     }
+    void sendManualCorrectionSound(editor.document, version);
     if (offlineSpelling && !reviewing) {
       if (vscode.window.activeTextEditor === editor && editor.document.version === version + 1 && editor.selections.length === 1) {
         withNavigationSelectionGuard(() => restoreEditorSelectionAfterFix(editor, selection, fix.range, fix.replacement));
@@ -869,11 +952,14 @@ async function applySpeakerNameFix(editor, problem, suggestionId, reviewing) {
   if (reviewing) {
     rememberProblemReviewPosition(editor.document, problem.start);
   }
-  const feedback = correctionReplacementFeedback(problem.fragment, replacement, `Исправлено → ${replacement}`);
+  const version = editor.document.version;
+  const feedback = correctionReplacementFeedback(problem.fragment, replacement, `Исправлено → ${replacement}`,
+    { editor, start: problem.start, version: version + 1 });
   const applied = await editor.edit((editBuilder) => {
     editBuilder.replace(createProblemRange(problem), replacement);
   });
   if (applied) {
+    void sendManualCorrectionSound(editor.document, version);
     finishProblemActionInPlace(
       editor,
       problem,
@@ -912,14 +998,14 @@ async function dismissCurrentProblem() {
   await skipDocumentProblem(editor, problem);
 }
 
-async function dismissProblem(documentUri, problemKey, documentVersion) {
+async function dismissProblem(documentUri, problemKey, documentVersion, line) {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
     return;
   }
   const problem = resolveExplicitProblem(editor, documentUri, problemKey, documentVersion);
-  if (problem) {
-    await skipDocumentProblem(editor, problem);
+  if (problem && matchesQuickFixLine(editor, problem, line)) {
+    await skipDocumentProblem(editor, problem, Number.isInteger(line) ? false : undefined);
   }
 }
 
@@ -1033,27 +1119,63 @@ async function syncSageCorrectionIgnoreWordsConfig() {
   }
 }
 
-async function addProblemSageCorrectionToExceptions(editor, problem) {
+async function saveSageException(document, problem) {
   const value = sageCorrectionExceptionFromProblem(problem);
-  if (!value) {
-    vscode.window.setStatusBarMessage("Это замечание нельзя добавить в исключения Sage.", 2200);
-    return false;
-  }
+  if (!value) return { ok: false, message: "Это замечание нельзя добавить в исключения ИИ." };
   const result = addSageCorrectionIgnoreWord(value);
-  if (!result.ok) {
-    vscode.window.setStatusBarMessage(result.message || "Не удалось добавить исключение Sage.", 2600);
-    return false;
+  if (result.ok) {
+    removeSageProblemByKey(document, problem.key);
+    refreshSageProtectedTermsForOpenDocuments();
+    await syncSageCorrectionIgnoreWordsConfig();
   }
-  if (problem && problem.kind === PROBLEM_KIND_TEXT_CORRECTION) {
-    removeSageProblemByKey(editor.document, problem.key);
+  return result;
+}
+
+function reviewDictionaryActions(document, problem) {
+  if (problem.source === SAGE_PROBLEM_SOURCE) {
+    const value = sageCorrectionExceptionFromProblem(problem);
+    return value ? [{
+      label: "В исключения…",
+      title: `Исключить «${value}» из ИИ-проверки во всех файлах?`,
+      save: () => saveSageException(document, problem),
+    }] : [];
   }
-  if (!finishProblemException(editor, problem)) {
-    vscode.window.setStatusBarMessage(
-      result.added ? `Добавлено в исключения Sage: ${value}` : `Уже есть в исключениях Sage: ${value}`, 2200,
-    );
+  const options = [];
+  const name = speakerNameFromProblem(document, problem);
+  const label = speakerLabelExceptionFromProblem(problem);
+  if (name) {
+    options.push({
+      label: "В словарь имён…", title: `Добавить «${name}» в словарь имён TypeMate?`,
+      save: () => addParticipantName(name),
+    });
   }
-  await syncSageCorrectionIgnoreWordsConfig();
-  return true;
+  if (label && !speakerLabelExceptionDuplicatesName(label, name)) {
+    options.push({
+      label: "В исключения…", title: `Добавить «${label}» в исключения меток говорящих?`,
+      save: () => addSpeakerLabelException(label),
+    });
+  }
+  const word = !name && acceptedWordFromProblem(problem);
+  if (word) {
+    options.push({
+      label: "В словарь…", title: `Добавить «${word}» в личный словарь TypeMate?`,
+      save: async () => {
+        const result = await addAcceptedWordWithForms(word);
+        if (result.ok) refreshSageProtectedTermsForOpenDocuments();
+        return result;
+      },
+    });
+  }
+  return options;
+}
+
+async function addProblemSageCorrectionToExceptions(editor, problem) {
+  const version = editor.document.version;
+  const result = await saveSageException(editor.document, problem);
+  if (!result.ok || editor.document.version !== version || !finishProblemException(editor, problem)) {
+    vscode.window.setStatusBarMessage(result.message, result.ok ? 2200 : 2600);
+  }
+  return result.ok;
 }
 
 async function openSpeakerLabelExceptionsFile() {
@@ -1067,7 +1189,7 @@ async function openSpeakerLabelExceptionsFile() {
   }
 }
 
-async function addWordToDictionary(documentUri, problemKey, documentVersion) {
+async function addWordToDictionary(documentUri, problemKey, documentVersion, line) {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
     return;
@@ -1075,27 +1197,32 @@ async function addWordToDictionary(documentUri, problemKey, documentVersion) {
   const problem = documentUri === undefined
     ? getCurrentProblemForEditor(editor)
     : resolveExplicitProblem(editor, documentUri, problemKey, documentVersion);
-  if (problem) {
-    await addProblemWordToDictionary(editor, problem);
+  if (problem && matchesQuickFixLine(editor, problem, line)) {
+    await addProblemWordToDictionary(editor, problem, line);
   }
 }
 
-async function addProblemWordToDictionary(editor, problem) {
+async function addProblemWordToDictionary(editor, problem, line) {
   const word = acceptedWordFromProblem(problem);
   if (!word) {
     vscode.window.setStatusBarMessage("Это замечание нельзя добавить в словарь слов.", 2200);
     return false;
   }
-  const result = addAcceptedWord(word);
+  const version = editor.document.version;
+  const result = await addAcceptedWordWithForms(word);
   if (!result.ok) {
     vscode.window.setStatusBarMessage(result.message || "Не удалось добавить слово в словарь.", 2200);
     return false;
   }
+  if (editor.document.isClosed || editor.document.version !== version || editor !== vscode.window.activeTextEditor) {
+    refreshSageProtectedTermsForOpenDocuments();
+    return true;
+  }
   removeSageProblemByKey(editor.document, problem.key);
   refreshSageProtectedTermsForOpenDocuments();
-  if (!finishProblemException(editor, problem)) {
+  if (Number.isInteger(line) || !finishProblemException(editor, problem)) {
     vscode.window.setStatusBarMessage(
-      result.added ? `Добавлено в словарь: ${word}` : `Уже есть в словаре: ${word}`, 2200,
+      result.added ? `Добавлено в словарь: ${word} (${result.additions.length})` : `Уже есть в словаре: ${word}`, 2200,
     );
   }
   return true;
@@ -1133,7 +1260,8 @@ function finishProblemActionInPlace(editor, problem, cursor, reviewing = isRevie
   clearProblemNavigationKey();
   if (advance) {
     const config = vscode.workspace.getConfiguration("typemate");
-    const remaining = getNavigableDocumentProblems(document, editor, config);
+    // A skip advances in review order, before the editor gets a new caret.
+    const remaining = getNavigableDocumentProblems(document, undefined, config);
     const next = firstProblemFromPosition(remaining.filter((item) => item.key !== problem.key), problem.start);
     if (next) {
       showNavigatedProblem(editor, next);
@@ -1257,56 +1385,64 @@ function handleProblemNavigationSelectionChange(event) {
   updateProblemStatusBars();
 }
 
-function getQuickFixProblems(document, editor, config) {
-  if (editor && editor.document === document) {
-    return getVisibleDocumentProblems(document, editor, config);
-  }
-  return getNavigableDocumentProblems(document, editor, config);
+function quickFixCandidates(editor, problems) {
+  const caret = editor.selection.active;
+  return problems.filter((item) => isOnQuickFixLine(item, caret) && isQuickFixCandidateLeftOfCaret(item, caret));
+}
+
+function hasSingleQuickFixLine(editor) {
+  return editor && !editor.document.isClosed && editor.selections.length === 1 &&
+    (editor.selection.isEmpty || isOnQuickFixLine(editor.selection, editor.selection.active));
+}
+
+function matchesQuickFixLine(editor, problem, line) {
+  return !Number.isInteger(line) || (hasSingleQuickFixLine(editor) && editor.selection.active.line === line &&
+    isOnQuickFixLine(problem, { line }));
 }
 
 async function applyPreferredQuickFix() {
   const editor = vscode.window.activeTextEditor;
-  if (!editor) {
+  if (!hasSingleQuickFixLine(editor)) {
     return false;
   }
   const caret = editor.selection.active;
   const config = vscode.workspace.getConfiguration("typemate");
-  const problems = getQuickFixProblems(editor.document, editor, config);
-  const selected = getNavigatedProblem(getNavigableDocumentProblems(editor.document, editor, config), editor);
+  const problems = getVisibleDocumentProblems(editor.document, editor, config);
+  const selected = getNavigatedProblem(quickFixCandidates(editor, getNavigableDocumentProblems(editor.document, editor, config)), editor);
   const problem = selected || findQuickFixTarget(editor.document, problems.filter((item) => item.source !== RUSSIAN_SPELLING_SOURCE), caret);
-  return problem?.kind === PROBLEM_KIND_UNKNOWN_SPEAKER_NAME ? showCurrentProblemActions() : applyProblemFix(editor, problem);
+  return problem?.kind === PROBLEM_KIND_UNKNOWN_SPEAKER_NAME
+    ? showProblemActionPicker(editor, problem, caret.line)
+    : applyProblemFix(editor, problem, undefined, false, caret.line);
 }
 
 let lastClassicQuickFix;
 
 async function handleQuickFixTap() {
   const editor = vscode.window.activeTextEditor;
-  if (!editor || editor.document.isClosed) {
+  if (!hasSingleQuickFixLine(editor)) {
     lastClassicQuickFix = undefined;
     return;
   }
-  if (editor.selections.length !== 1 || !editor.selection.isEmpty) {
-    lastClassicQuickFix = undefined;
-    return vscode.commands.executeCommand("editor.action.quickFix");
-  }
   const { document, selection: { active: caret } } = editor;
   const config = vscode.workspace.getConfiguration("typemate");
-  const problems = getVisibleDocumentProblems(document, editor, config);
-  const selected = getNavigatedProblem(problems, editor);
-  let spelling = null;
-  if (!selected) {
-    for (let index = problems.length - 1; index >= 0; index -= 1) {
-      const problem = problems[index];
-      if (isSpellingProblem(problem) && comparePositions(problem.end, caret) <= 0) {
-        spelling = problem;
-        break;
-      }
+  const visible = getVisibleDocumentProblems(document, editor, config);
+  if (!editor.selection.isEmpty) {
+    lastClassicQuickFix = undefined;
+    if (visible.some((item) => isOnQuickFixLine(item, caret) && problemIntersectsRange(item, editor.selection))) {
+      return vscode.commands.executeCommand("editor.action.quickFix");
     }
+    return;
   }
-  const spellingTarget = selected || spelling;
+  const problems = quickFixCandidates(editor, visible);
+  if (!problems.length) {
+    lastClassicQuickFix = undefined;
+    return;
+  }
+  const selected = getNavigatedProblem(problems, editor);
+  const spellingTarget = selected || problems.findLast(isSpellingProblem);
   if (isSpellingProblem(spellingTarget)) {
     lastClassicQuickFix = undefined;
-    return applyProblemFix(editor, spellingTarget);
+    return applyProblemFix(editor, spellingTarget, undefined, false, caret.line);
   }
 
   const now = Date.now();

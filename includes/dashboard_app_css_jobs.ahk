@@ -5,7 +5,9 @@ class DashboardAppCssJobs {
         (
                 .job-workflow {
                     display: grid;
-                    gap: var(--section-gap);
+                    grid-template-rows: 1fr auto;
+                    align-items: start;
+                    gap: var(--page-gap);
                 }
 
                 .job-actions {
@@ -68,12 +70,8 @@ class DashboardAppCssJobs {
                 .job-card-preview {
                     position: relative;
                     box-sizing: border-box;
-                    aspect-ratio: 16 / 9;
-                    height: 100%;
-                    width: auto;
-                    min-width: 148px;
-                    max-width: 228px;
-                    min-height: 100%;
+                    width: clamp(120px, 15vw, 204px);
+                    min-height: 106px;
                     background: #0f1217;
                     overflow: hidden;
                     align-self: stretch;
@@ -93,6 +91,8 @@ class DashboardAppCssJobs {
                 }
 
                 .job-card-preview img {
+                    position: absolute;
+                    inset: 0;
                     display: block;
                     width: 100%;
                     height: 100%;
@@ -122,6 +122,10 @@ class DashboardAppCssJobs {
                     box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
                 }
 
+                .job-card-preview--empty {
+                    background: radial-gradient(ellipse at center, #1f3335 0, #131b22 80%);
+                }
+
                 .job-card-preview--audio::before,
                 .job-card-preview--empty::before {
                     content: '';
@@ -136,7 +140,7 @@ class DashboardAppCssJobs {
                         linear-gradient(currentColor, currentColor) 18px 50% / 3px 14px no-repeat,
                         linear-gradient(currentColor, currentColor) 25px 50% / 3px 22px no-repeat,
                         linear-gradient(currentColor, currentColor) 32px 50% / 3px 12px no-repeat;
-                    color: rgba(154, 164, 178, .72);
+                    color: #7db5ad;
                     pointer-events: none;
                 }
 
@@ -152,8 +156,8 @@ class DashboardAppCssJobs {
                 }
 
                 .job-card:is(.is-active:not(.is-waiting):not(.is-running)) {
-                    border-color: rgba(114, 224, 106, .55);
-                    background: var(--accent-card-bg);
+                    border-color: rgba(114, 224, 106, .35);
+                    background: linear-gradient(95deg, #192925, var(--panel) 80%);
                 }
 
                 .job-card:is(.is-active.is-running, .is-running:not(.is-active), .is-active.is-waiting, .is-waiting.is-active, .is-waiting:not(.is-active)) {
@@ -210,8 +214,8 @@ class DashboardAppCssJobs {
                     min-width: 0;
                     margin: 0;
                     overflow: hidden;
-                    font-size: 15px;
-                    line-height: 1.25;
+                    font-size: 16px;
+                    line-height: 1.35;
                     letter-spacing: 0;
                     text-overflow: ellipsis;
                     white-space: nowrap;
@@ -234,6 +238,14 @@ class DashboardAppCssJobs {
                     white-space: nowrap;
                 }
 
+                .job-card-actions > .job-action {
+                    min-height: var(--control-height);
+                    height: auto;
+                    line-height: 1.3;
+                    padding-block: var(--space-1);
+                    white-space: normal;
+                }
+
                 .job-card-state {
                     flex: 0 0 auto;
                     min-width: 82px;
@@ -244,14 +256,12 @@ class DashboardAppCssJobs {
                     white-space: nowrap;
                 }
 
-                .job-card-polish {
-                    flex: 0 0 auto;
-                    border: 1px solid rgba(114, 224, 106, .38);
-                    border-radius: 999px;
-                    background: rgba(114, 224, 106, .1);
-                    color: var(--accent-text);
-                    font-size: 12px;
-                    white-space: nowrap;
+                .job-card-badges .job-card-state {
+                    white-space: normal;
+                    height: auto;
+                    text-align: center;
+                    padding-block: var(--space-1);
+                    line-height: 1.3;
                 }
 
                 .job-card-state--failed {
@@ -274,8 +284,7 @@ class DashboardAppCssJobs {
                     justify-content: flex-start;
                     flex-wrap: wrap;
                     gap: var(--space-2);
-                    border-top: 1px solid var(--divider);
-                    padding-top: var(--row-gap);
+                    padding-top: var(--space-1);
                     align-items: center;
                 }
 
@@ -328,101 +337,89 @@ class DashboardAppCssJobs {
                     color: var(--accent);
                 }
 
-                .job-empty-hint {
-                    margin: 0;
-                    color: var(--muted);
-                    font-size: 12px;
-                }
-
                 .job-card-more {
                     position: relative;
-                    z-index: 2;
                 }
 
-                .job-card-more[open] {
-                    z-index: 40;
-                }
-
-                .job-card-more > summary {
+                .job-card-more > summary.job-card-more-toggle {
+                    display: grid;
+                    place-items: center;
                     list-style: none;
+                    width: var(--icon-button-size);
+                    height: var(--icon-button-size);
+                    padding: 0;
                     cursor: pointer;
-                    min-width: 2.5rem;
-                    text-align: center;
                     user-select: none;
+                    line-height: 1;
+                    font-size: calc(var(--icon-glyph-size) + 4px);
                 }
 
                 .job-card-more > summary::-webkit-details-marker {
                     display: none;
                 }
 
-                .job-card-more-menu {
-                    position: absolute;
-                    right: 0;
-                    bottom: calc(100% + 6px);
-                    z-index: 50;
-                    display: grid;
-                    gap: var(--space-2);
-                    min-width: 14rem;
-                    max-width: min(20rem, 70vw);
-                    max-height: min(40vh, 280px);
-                    overflow-x: hidden;
-                    overflow-y: auto;
-                    padding: var(--space-2);
-                    border: 1px solid var(--line);
-                    border-radius: var(--radius-card);
-                    background: var(--panel);
-                    box-shadow: var(--card-shadow);
+                .job-card-more[open] > summary {
+                    border-color: var(--accent-border);
+                    color: var(--accent-text);
+                    background: var(--accent-soft);
+                    box-shadow: none;
                 }
 
-                .job-card-more-menu .secondary-button,
-                .job-card-more-menu .primary-button {
+                .job-card-more-menu {
+                    position: fixed;
+                    z-index: 70;
+                    width: min(310px, 100vw - 24px);
+                    max-height: calc(100vh - 24px);
+                    overflow-y: auto;
+                    overscroll-behavior: contain;
+                    padding: var(--space-1);
+                    border: 1px solid var(--line-hover);
+                    border-radius: 10px;
+                    background: var(--panel);
+                    box-shadow: 0 12px 36px rgba(0, 0, 0, .42);
+                }
+
+                .job-card-more-menu .job-action {
+                    display: flex;
                     width: 100%;
+                    min-height: var(--control-height-sm);
+                    height: auto;
+                    padding: var(--space-1) var(--space-3);
                     justify-content: flex-start;
+                    text-align: left;
+                    line-height: 1.35;
                     white-space: normal;
                     overflow-wrap: anywhere;
-                    text-align: left;
-                    height: auto;
-                    min-height: var(--control-height);
-                    line-height: 1.25;
-                    padding-block: 8px;
+                    font-weight: 500;
+                    font-size: var(--text-body);
+                    background: transparent;
+                    border-color: transparent;
+                    box-shadow: none;
                 }
 
-                .job-action-icon {
-                    box-sizing: border-box;
-                    width: var(--icon-button-size);
-                    min-width: var(--icon-button-size);
-                    max-width: var(--icon-button-size);
-                    height: var(--icon-button-size);
-                    min-height: var(--icon-button-size);
-                    max-height: var(--icon-button-size);
-                    padding: 0;
-                    display: inline-grid;
-                    place-items: center;
-                    flex: 0 0 auto;
+                .job-card-more-menu .job-action + .job-action {
+                    margin-top: var(--space-1);
                 }
 
-                .job-card-more > summary.job-card-more-toggle {
-                    box-sizing: border-box;
-                    width: var(--icon-button-size);
-                    min-width: var(--icon-button-size);
-                    max-width: var(--icon-button-size);
-                    height: var(--icon-button-size);
-                    min-height: var(--icon-button-size);
-                    max-height: var(--icon-button-size);
-                    padding: 0;
-                    display: inline-grid;
-                    place-items: center;
-                    font-size: calc(var(--icon-glyph-size) + 4px);
-                    line-height: 1;
-                    letter-spacing: 0;
+                .job-card-more-menu .job-action:not(:disabled):is(:hover, :focus-visible) {
+                    background: var(--line);
+                    box-shadow: none;
                 }
 
-                .job-trash-icon {
-                    display: block;
-                    width: var(--icon-glyph-size);
-                    height: var(--icon-glyph-size);
-                    margin: 0;
-                    flex: 0 0 auto;
+                .job-card-more-menu .job-action.danger-button:not(:disabled):is(:hover, :focus-visible) {
+                    background: var(--danger-soft);
+                }
+
+                .job-card-more-menu .job-action:focus-visible {
+                    outline: 2px solid var(--accent);
+                    outline-offset: -2px;
+                }
+
+                .job-card-more-menu hr {
+                    height: 1px;
+                    margin: 4px 8px;
+                    border: 0;
+                    background: var(--line-strong);
                 }
 
         )"

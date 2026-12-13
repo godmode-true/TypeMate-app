@@ -318,6 +318,8 @@ async function applyDocumentReplacePlan(
   if (setApplyingFlag) {
     setApplyingFlag(true);
   }
+  const caret = editor.selection?.active;
+  const caretAhead = caret && (caret.line > end.line || (caret.line === end.line && caret.character > end.character));
   const edit = beginTypeMateDocumentEdit(editor.document, start, end, plan.replacement, wordCorrection);
   try {
     const changed = await withTimeout(
@@ -336,7 +338,9 @@ async function applyDocumentReplacePlan(
     if (!changed) {
       return false;
     }
-    if (moveCursor && plan.cursor) {
+    // VS Code already tracks the selection through the edit. Keep that
+    // position if the user typed beyond the replacement, even on another line.
+    if (moveCursor && plan.cursor && !caretAhead && !(editor.document.version > edit.version + 1)) {
       const active = editor.selection && editor.selection.active;
       const resolved = resolveTypingCorrectionCursorAfterApply(active, plan, { preserveCaretIfAhead });
       if (resolved) {
@@ -365,6 +369,17 @@ async function applyDocumentReplacePlan(
 async function runTypingCorrectionsPipeline(event, subtitleCorrection, wrongLayoutCandidate) {
   if (isTypeMateSelfEditEvent(event)) {
     return false;
+  }
+  const change = event.contentChanges[0];
+  if (change && typingChangeInputs.get(change)?.version !== event.document.version) {
+    // An edit queued before Backspace must never act on the new text
+    // at the same offset. Space corrections rebase their own positions.
+    const { line, character } = change.range.start;
+    if (line >= event.document.lineCount ||
+        (change.rangeLength === 0 && change.text !== " " && isSingleTypingChangeFn(change.text) &&
+         !/[\r\n]/u.test(change.text) && !event.document.lineAt(line).text.startsWith(change.text, character))) {
+      return false;
+    }
   }
   let applied = false;
   for (const handlerName of TYPING_CORRECTION_PIPELINE) {
@@ -396,7 +411,7 @@ async function runTypingCorrectionsPipeline(event, subtitleCorrection, wrongLayo
 function rememberTypingInput(event) {
   const change = event?.contentChanges?.[0];
   if (!change || typingChangeInputs.has(change)) return;
-  const input = { at: Date.now(), generation: spaceSequenceGeneration };
+  const input = { at: Date.now(), version: event.document.version, generation: spaceSequenceGeneration };
   if (change.text === " " && change.rangeLength === 0) {
     const { line, character } = change.range.start;
     const text = event.document.lineAt(line).text;
@@ -418,6 +433,10 @@ function interruptTypingSpaceSequence() {
 }
 
 function runTypingCorrectionsOnDocumentChange(event, subtitleCorrection = null) {
+  if (event?.reason !== undefined) {
+    interruptTypingSpaceSequence();
+    return Promise.resolve(false);
+  }
   rememberTypingInput(event);
   const wrongLayoutCandidate = captureWrongLayoutCandidate(event);
   const run = () => runTypingCorrectionsPipeline(event, subtitleCorrection, wrongLayoutCandidate);

@@ -3,102 +3,61 @@ class DashboardAppCssHotstrings {
     static Part() {
         return "
         (
+                #hotstringsPanel:not(.is-hidden) {
+                    height: 100%;
+                    display: flex;
+                    flex-direction: column;
+                }
+
+                #hotstringsPanel > :is(.page-header, .hotstring-management) {
+                    flex: none;
+                }
+
+                #hotstringsPanel .page-heading {
+                    flex-basis: 180px;
+                }
+
                 .hotstring-dashboard {
                     display: grid;
-                    gap: var(--section-gap);
-                    margin-bottom: 0;
+                    gap: var(--page-gap);
                 }
 
-                #hotstringsPanel.is-feature-disabled .feature-state {
-                    color: var(--danger-text);
+                #hotstringsPanel > .hotstring-dashboard {
+                    display: flex;
+                    flex-direction: column;
+                    flex: 1 0 auto;
                 }
 
-                #hotstringsPanel.is-feature-disabled .feature-toggle:not(:checked) + .feature-switch-track {
-                    border-color: rgba(255, 102, 102, .55);
-                    background: rgba(255, 102, 102, .14);
-                }
-
-                #hotstringsPanel.is-feature-disabled .feature-toggle:not(:checked) + .feature-switch-track .feature-switch-thumb {
-                    background: var(--danger-text);
-                }
-
-                #hotstringsPanel.is-feature-disabled .feature-control {
-                    border-color: rgba(255, 102, 102, .55);
-                }
-
-                #hotstringsPanel.is-feature-disabled .feature-control:hover {
-                    border-color: rgba(255, 102, 102, .72);
-                }
-
-                #hotstringsPanel.is-feature-disabled .feature-control:focus-within {
-                    border-color: rgba(255, 102, 102, .55);
-                    box-shadow: 0 0 0 3px rgba(255, 102, 102, .14);
-                }
-
-                #hotstringsPanel.is-feature-disabled .feature-control,
-                #hotstringsPanel.is-feature-disabled .feature-control * {
-                    cursor: pointer;
-                }
-
-                #hotstringsPanel.is-feature-disabled .hotstring-dashboard,
-                #hotstringsPanel.is-feature-disabled .topic-list,
-                #hotstringsPanel.is-feature-disabled .page-actions > :not(.feature-control, [data-user-config]),
-                #hotstringsPanel.is-feature-disabled .page-heading > p {
-                    cursor: not-allowed;
-                    opacity: var(--feature-disabled-opacity);
-                    filter: saturate(var(--feature-disabled-saturate));
-                }
-
-                #hotstringsPanel.is-feature-disabled .hotstring-dashboard *,
-                #hotstringsPanel.is-feature-disabled .topic-list *,
-                #hotstringsPanel.is-feature-disabled .page-actions > :not(.feature-control, [data-user-config]) * {
-                    cursor: not-allowed;
-                }
-
-                #hotstringsPanel.is-feature-disabled .page-title-row,
-                #hotstringsPanel.is-feature-disabled .page-title-row * {
-                    cursor: default;
-                }
-
-                #hotstringsPanel.is-feature-disabled .page-title-row .section-message.settings-message:not(:empty) {
-                    opacity: 1;
-                    filter: none;
-                    cursor: default;
-                }
-
-                #hotstringsPanel.is-feature-disabled .topic-row.is-active {
-                    border-color: var(--line);
-                    background: rgba(15, 19, 26, .72);
-                    box-shadow: none;
-                }
-
-                #hotstringsPanel.is-feature-disabled .topic-row.is-active .topic-count,
-                #hotstringsPanel.is-feature-disabled .topic-count {
-                    color: var(--muted);
-                }
-
-                #hotstringsPanel.is-feature-disabled .topic-row.is-active .topic-manage,
-                #hotstringsPanel.is-feature-disabled .topic-manage,
-                #hotstringsPanel.is-feature-disabled .topic-archive,
-                #hotstringsPanel.is-feature-disabled .search-input-shell {
-                    opacity: 1;
-                    filter: none;
-                }
-
-                #hotstringsPanel.is-feature-disabled .page-actions > .primary-button:disabled {
-                    opacity: .45;
-                    filter: none;
-                    cursor: not-allowed;
-                    border-color: var(--line-control);
-                    background: var(--panel-2);
-                    color: var(--muted);
-                    box-shadow: none;
-                }
-
-                .hotstring-dashboard-toolbar {
+                .hotstring-dashboard > .hotstring-dashboard-toolbar {
                     min-width: 0;
                     width: 100%;
-                    display: block;
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr) 12rem;
+                    gap: var(--row-gap);
+                }
+
+                .hotstring-management > summary,
+                .names-history > summary {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    min-height: var(--group-toggle-height);
+                    gap: var(--space-2);
+                    list-style: none;
+                    cursor: pointer;
+                    font-weight: var(--font-weight-semibold);
+                    padding: var(--space-2) var(--space-3);
+                    border: 1px solid var(--line);
+                    border-radius: var(--radius-card);
+                    background: var(--panel-2);
+                }
+
+                :is(.hotstring-management, .names-history) > summary:is(:hover, :focus-visible) {
+                    border-color: var(--accent-border-soft);
+                }
+
+                .hotstring-management > button {
+                    margin-block: var(--section-gap);
                 }
 
                 .hotstring-global-search,
@@ -307,10 +266,25 @@ class DashboardAppCssHotstrings {
                 }
 
                 .hotstring-global-results:has(.hotstring-result-row) {
-                    max-height: min(58vh, 640px);
                     overflow-y: auto;
                     overflow-x: hidden;
                     scrollbar-gutter: auto;
+                }
+
+                #hotstringGlobalResults:has(.hotstring-result-row) {
+                    /* Reserve two usable rows and give the list all remaining room. */
+                    flex: 1 0 152px;
+                    min-height: 152px;
+                    height: 0;
+                }
+
+                .name-global-results:has(.hotstring-result-row) {
+                    max-height: min(58vh, 640px);
+                }
+
+                .hotstring-global-results > .hotstring-result-row {
+                    content-visibility: auto;
+                    contain-intrinsic-block-size: auto 52px;
                 }
 
                 .hotstring-conflicts:empty,
@@ -408,15 +382,9 @@ class DashboardAppCssHotstrings {
                 .hotstring-category-results-header,
                 .hotstring-category-result-row {
                     display: grid;
-                    grid-template-columns: var(--hotstring-result-grid);
                     align-items: center;
                     gap: var(--space-3);
                     min-width: 0;
-                }
-
-                .hotstring-category-results-header,
-                .hotstring-category-result-row {
-                    grid-template-columns: var(--hotstring-category-result-grid);
                 }
 
                 .hotstring-category-results {
@@ -442,7 +410,11 @@ class DashboardAppCssHotstrings {
                     overflow-y: auto;
                     overflow-x: hidden;
                     scrollbar-gutter: auto;
-                    padding-right: 0;
+                }
+
+                :is(.hotstring-global-results, .hotstring-category-results):has(.hotstring-global-results-header) {
+                    padding-inline-end: var(--scroll-gutter);
+                    scroll-padding-top: var(--control-height);
                 }
 
                 .hotstring-category-results-header {
@@ -473,46 +445,6 @@ class DashboardAppCssHotstrings {
                     white-space: nowrap;
                 }
 
-                .hotstring-global-results-header > :nth-child(2),
-                .hotstring-global-results-header > :nth-child(3),
-                .hotstring-global-results-header > :nth-child(4) {
-                    text-align: center;
-                }
-
-                .hotstring-result-replacement {
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    text-align: center;
-                }
-
-                .hotstring-result-trailing {
-                    display: contents;
-                }
-
-                .hotstring-result-mode {
-                    min-width: 0;
-                    width: 100%;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    text-align: center;
-                }
-
-                .hotstring-result-category {
-                    min-width: 0;
-                    width: 100%;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    text-align: center;
-                }
-
-                .hotstring-result-actions {
-                    justify-self: end;
-                    width: var(--hotstring-actions-content-width);
-                }
-
                 .hotstring-result-row {
                     box-sizing: border-box;
                     min-height: calc(var(--control-height-sm) + var(--space-3) * 2);
@@ -528,7 +460,7 @@ class DashboardAppCssHotstrings {
                     min-width: 0;
                 }
 
-                .hotstring-result-row > :is(.hotstring-result-abbr, .hotstring-result-replacement, .hotstring-result-mode, .hotstring-result-category, .hotstring-result-actions) {
+                .hotstring-result-row > :is(.hotstring-result-abbr, .hotstring-result-actions) {
                     display: flex;
                     align-items: center;
                     align-self: center;
@@ -617,8 +549,7 @@ class DashboardAppCssHotstrings {
                     line-height: 1.35;
                 }
 
-                .hotstring-conflict-item,
-                .hotstring-result-replacement {
+                .hotstring-conflict-item {
                     min-width: 0;
                     overflow: hidden;
                     text-overflow: ellipsis;
@@ -657,17 +588,10 @@ class DashboardAppCssHotstrings {
                     font-size: 12px;
                 }
 
-                .hotstring-result-mode,
-                .hotstring-result-category {
-                    color: var(--muted);
-                    font-size: var(--text-caption);
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-
                 .hotstring-result-actions {
                     display: flex;
+                    justify-self: end;
+                    width: var(--hotstring-actions-content-width);
                     align-items: center;
                     justify-content: center;
                     flex-wrap: wrap;
@@ -689,6 +613,117 @@ class DashboardAppCssHotstrings {
                     line-height: 1;
                     text-align: center;
                     transform: none;
+                }
+
+                :is(.hotstring-global-results, .hotstring-category-results):has(.hotstring-entry-grid) {
+                    container: hotstring-list / inline-size;
+                    gap: var(--space-1);
+                    scroll-padding-block: var(--control-height) var(--space-2);
+                }
+
+                .hotstring-entry-grid {
+                    --entry-actions: calc(var(--hotstring-action-width) + var(--space-2) + var(--control-height-sm));
+                    grid-template-columns: clamp(100px, 17%, 180px) minmax(0, 1fr) var(--entry-actions);
+                    column-gap: var(--space-4);
+                }
+
+                .hotstring-entry-grid.with-category {
+                    grid-template-columns: clamp(100px, 17%, 180px) minmax(0, 1fr) 20% var(--entry-actions);
+                }
+
+                .hotstring-actions-title {
+                    text-align: center;
+                }
+
+                .hotstring-result-row.hotstring-entry-grid {
+                    padding-block: var(--space-2);
+                    min-height: 0;
+                }
+
+                .hotstring-entry-grid > :is(.hotstring-result-abbr, .hotstring-result-replacement, .hotstring-result-category) {
+                    display: block;
+                    min-height: 0;
+                    white-space: pre-wrap;
+                    overflow-wrap: anywhere;
+                    line-height: var(--leading-ui);
+                    text-align: start;
+                }
+
+                .hotstring-entry-grid .hotstring-result-category,
+                .hotstring-result-mode {
+                    color: var(--muted);
+                    font-size: var(--text-caption);
+                }
+
+                .hotstring-result-mode {
+                    display: block;
+                    margin-top: var(--space-1);
+                }
+
+                .hotstring-entry-grid .hotstring-result-actions {
+                    width: auto;
+                    flex-wrap: nowrap;
+                }
+
+                .hotstring-result-actions .hotstring-remove {
+                    min-height: var(--control-height-sm);
+                    flex: 0 0 var(--control-height-sm);
+                    display: inline-grid;
+                    place-items: center;
+                    width: var(--control-height-sm);
+                    min-width: var(--control-height-sm);
+                    height: var(--control-height-sm);
+                    padding: 0;
+                    color: var(--muted);
+                    background: transparent;
+                    border-color: transparent;
+                }
+
+                .hotstring-remove .hotstring-delete-icon {
+                    width: 17px;
+                    height: 17px;
+                }
+
+                .hotstring-result-actions .hotstring-remove:is(:hover, :focus-visible):enabled {
+                    color: var(--danger);
+                    border-color: currentColor;
+                }
+
+                @container hotstring-list (max-width: 620px) {
+                    .hotstring-entry-grid.hotstring-global-results-header {
+                        display: none;
+                    }
+
+                    .hotstring-result-row.hotstring-entry-grid {
+                        grid-template-columns: minmax(0, 1fr) auto;
+                        gap: var(--space-1) var(--space-3);
+                    }
+
+                    .hotstring-entry-grid > :not(.hotstring-result-actions) {
+                        grid-column: 1;
+                    }
+
+                    .hotstring-entry-grid .hotstring-result-actions {
+                        grid-column: 2;
+                        grid-row: 1 / span 2;
+                    }
+
+                    .hotstring-entry-grid.with-category .hotstring-result-actions {
+                        grid-row: 1 / span 3;
+                    }
+                }
+
+                @container hotstring-list (max-width: 350px) {
+                    .hotstring-entry-grid.hotstring-result-row {
+                        grid-template-columns: minmax(0, 1fr);
+                    }
+
+                    .hotstring-entry-grid.hotstring-result-row .hotstring-result-actions {
+                        grid-column: 1;
+                        grid-row: auto;
+                        margin-top: var(--space-1);
+                        justify-self: start;
+                    }
                 }
 
                 .hotstring-conflict-count {
@@ -828,17 +863,19 @@ class DashboardAppCssHotstrings {
                     cursor: pointer;
                 }
 
-                .topic-row:focus,
-                .topic-row:focus-within {
-                    outline: none;
-                }
-
-                .topic-row:focus-visible {
+                .topic-toggle:focus-visible {
                     outline: 2px solid var(--accent-border);
-                    outline-offset: 2px;
+                    outline-offset: var(--space-1);
                 }
 
                 .topic-toggle {
+                    background: transparent;
+                    text-align: left;
+                    padding: 0;
+                    border: 0;
+                    font: inherit;
+                    color: inherit;
+                    cursor: pointer;
                     min-width: 0;
                     height: 100%;
                     display: flex;

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const { api, assert, config, textDocument } = require("./helpers");
 const { loadRussianSpellingDictionary } = require("../vscode-extension/typemate-vscode/lib/russian-spelling-dictionary");
-const { RUSSIAN_SPELLING_SOURCE, russianSpellingSuggestions, createRememberedSpellingPlan } = require("../vscode-extension/typemate-vscode/lib/russian-spelling-problems");
+const { RUSSIAN_SPELLING_SOURCE, russianSpellingSuggestions, createRememberedSpellingPlan, createUniqueRussianSpellingPlan } = require("../vscode-extension/typemate-vscode/lib/russian-spelling-problems");
 const { RUSSIAN_CASE_GOVERNMENT_SOURCE } = require("../vscode-extension/typemate-vscode/lib/russian-case-government");
 const { RUSSIAN_AGREEMENT_SOURCE } = require("../vscode-extension/typemate-vscode/lib/russian-agreement");
 const { isSpellingReplacementPair, readSpellingReplacements, saveSpellingReplacement, disposeSpellingReplacements } = require("../vscode-extension/typemate-vscode/lib/spelling-replacements");
@@ -84,6 +84,84 @@ test("the local dictionary finds Russian typos and respects names, links and pri
   assert.deepEqual(spellingProblems({ ...document, languageId: "javascript" }), []);
 });
 
+test("dictionary collisions are checked in context without changing units, names or abbreviations", async () => {
+  const lines = [
+    "Акмаль: Даже карту там показывают. атм ",
+    "Вы атм были? Они джае не заметили.",
+    "Давление в атм измеряют прибором. Показание 2,5\u00a0атм.",
+    "Сдали ент, обсуждали вступление в вто и разработку тэо проекта.",
+    "АТМ, ЕНТ, ВТО, ТЭО. Тут кот, вес, пир и сеть.",
+    "Атм: Посмотрите https://пример.рф/атм и атм@example.org.",
+  ];
+  const document = { ...textDocument(lines), languageId: "plaintext", version: 1, uri: { scheme: "file" } };
+  spellingProblems(document);
+  await loadRussianSpellingDictionary();
+  const problems = spellingProblems(document);
+  assert.deepEqual(problems.map(({ fragment, rankedFixes }) => [fragment, rankedFixes[0].replacement]),
+    [["атм", "Там"], ["атм", "там"], ["джае", "даже"]]);
+  assert.equal(russianSpellingSuggestions("атм")[0].replacement, "там");
+  assert.equal(createUniqueRussianSpellingPlan(document, 0, lines[0].length - 1, " "), null);
+  api.configureProblemNavigation({ readParticipantNames: () => ["Атм"] });
+  try {
+    assert.deepEqual(spellingProblems(document).map(({ fragment }) => fragment), ["джае"]);
+  } finally {
+    api.configureProblemNavigation({ readParticipantNames: () => [] });
+  }
+});
+
+test("particle and verb checks cover known forms and offer context-dependent edits only on request", async () => {
+  const lines = [
+    "Это как-будто что‑ли потому-что вряд-ли почему-бы.",
+    "Всетаки зачемто ктонибудь какимлибо чьёто изза професионального опыта.",
+    "В течении двух часов надо учится. Мне нравиться цвет. Хотим вернутся.",
+    "В течении реки есть изменения. Он учится. Они вернутся. Мне будет нравиться цвет.",
+    "Где-то всё-таки кое-кто что-нибудь как раз и сделал.",
+  ];
+  const document = { ...textDocument(lines), languageId: "plaintext", version: 1, uri: { scheme: "file" } };
+  spellingProblems(document);
+  await loadRussianSpellingDictionary();
+  const issues = spellingProblems(document);
+  assert.deepEqual(issues.map((problem) => problem.rankedFixes[0].replacement), [
+    "как будто", "что ли", "потому что", "вряд ли", "почему бы",
+    "Все-таки", "зачем-то", "кто-нибудь", "каким-либо", "чьё-то", "из-за", "профессионального",
+    "течение", "учиться", "нравится", "вернуться",
+  ]);
+  for (const { start, end, fragment, rankedFixes } of issues) {
+    assert.equal(lines[start.line].slice(start.character, end.character), fragment);
+    assert.ok(rankedFixes[0].requiresSelection);
+    assert.equal(createUniqueRussianSpellingPlan(document, end.line, end.character, lines[end.line][end.character]), null);
+  }
+  assert.equal(russianSpellingSuggestions("Говориш")[0].replacement, "Говоришь");
+  assert.equal(russianSpellingSuggestions("боишся")[0].replacement, "боишься");
+});
+
+test("missing letters and doubled keys rank ordinary words above rare dictionary collisions", async () => {
+  const document = { ...textDocument([
+    "Это предложние для итересного разговора. Ты поимаешь его?",
+    "Гооворить с ним было трудо. Вопрос о трудо- и энергозатратах.",
+  ]), languageId: "plaintext", version: 1 };
+  spellingProblems(document);
+  await loadRussianSpellingDictionary();
+  const corrections = spellingProblems(document).map(({ fragment }) => [fragment, russianSpellingSuggestions(fragment)[0].replacement]);
+  assert.deepEqual(corrections, [
+    ["предложние", "предложение"], ["итересного", "интересного"], ["поимаешь", "понимаешь"],
+    ["Гооворить", "Говорить"], ["трудо", "трудно"],
+  ]);
+  assert.ok(russianSpellingSuggestions("поимаешь").some((fix) => fix.replacement === "поймаешь"));
+});
+
+test("pasted proper names can be reviewed without capitalizing homonyms or URLs", async () => {
+  const document = { ...textDocument([
+    "Приехала карина из китая. Побывали в алматы и германии.",
+    "Есть надежда, вера, любовь, мир и роман. Друзья из Китая.",
+    "Ссылка https://пример.рф/казахстан и адрес никита@example.org.",
+  ]), languageId: "plaintext", version: 1 };
+  spellingProblems(document);
+  await loadRussianSpellingDictionary();
+  assert.deepEqual(spellingProblems(document).map((p) => p.rankedFixes[0].replacement),
+    ["Карина", "Китая", "Алматы", "Германии"]);
+});
+
 test("an adjacent-letter swap can be preferred, while an ambiguous spelling needs a choice", () => {
   const exact = russianSpellingSuggestions("Пирвет").filter((fix) => fix.isPreferred);
   assert.deepEqual(exact.map((fix) => fix.replacement), ["Привет"]);
@@ -91,6 +169,32 @@ test("an adjacent-letter swap can be preferred, while an ambiguous spelling need
   assert.equal(ambiguous[0].replacement, "корова");
   assert.ok(ambiguous.length > 1 && ambiguous.every((fix) => !fix.isPreferred));
   assert.deepEqual(russianSpellingSuggestions("эат")[0], { replacement: "эта", isPreferred: false });
+});
+
+test("short swaps keep genuine alternatives and protect names, acronyms and ambiguous words", async () => {
+  const lines = [
+    "Тут ыбл ", "Ыбл!", "Вариант ыбл", "Тут ЫБЛ ", "Это тко ", "И дла ", "Тут ырт ",
+    "Сайт https://домен.рф/ыбл ", "Мне такого уже понарассказывали. ", "Тут был ",
+  ];
+  const doc = { ...textDocument(lines), languageId: "srt", version: 1, uri: { scheme: "file" } };
+  spellingProblems(doc);
+  await loadRussianSpellingDictionary();
+  const plan = (i) => i === 2 ? createUniqueRussianSpellingPlan(doc, i, lines[i].length, "\r\n")
+    : createUniqueRussianSpellingPlan(doc, i, lines[i].length - 1, lines[i].at(-1));
+  assert.deepEqual([0, 1, 2].map((i) => plan(i)?.replacement), ["был", "Был", "был"]);
+  for (let i = 3; i < lines.length; i += 1) assert.equal(plan(i), null, lines[i]);
+  // A missing double consonant should survive a crowded list of one-letter edits.
+  assert.ok(russianSpellingSuggestions("груп").some((fix) => fix.replacement === "групп" && fix.requiresSelection));
+  const alternatives = russianSpellingSuggestions("тко").map((fix) => fix.replacement);
+  assert.ok(alternatives.includes("кто") && alternatives.includes("ток"));
+  assert.ok(!russianSpellingSuggestions("трол").some((fix) => fix.replacement === "троё"));
+  assert.ok(!spellingProblems(doc).some(({ fragment }) => fragment === "понарассказывали"));
+  api.configureProblemNavigation({ readParticipantNames: () => ["Ыбл"] });
+  try {
+    assert.equal(plan(0), null);
+  } finally {
+    api.configureProblemNavigation({ readParticipantNames: () => [] });
+  }
 });
 
 test("inflected forms are recognized and stem corrections preserve the typed ending", async () => {

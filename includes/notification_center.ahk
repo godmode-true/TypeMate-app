@@ -1,3 +1,6 @@
+#Include %A_LineFile%\..\notification_surface.ahk
+#Include %A_LineFile%\..\speaker_block_sound.ahk
+
 class NotificationSettings {
     static section := "Notifications"
     static initialized := false
@@ -53,8 +56,10 @@ class NotificationSettings {
             this.Init()
         IniWrite(enabled ? 1 : 0, this.SettingsPath(), this.section, "taskSoundsEnabled")
         this.taskSoundsValue := !!enabled
-        if !enabled
+        if !enabled {
             TaskNotificationSound.Clear()
+            SpeakerBlockSound.Release()
+        }
         return this.taskSoundsValue
     }
 
@@ -62,9 +67,9 @@ class NotificationSettings {
         if !this.initialized
             this.Init()
 
-        seconds := Max(1, Min(30, Round(value + 0)))
-        this.displayDurationSeconds := seconds
+        seconds := this.NormalizeDuration(value, this.displayDurationSeconds)
         IniWrite(seconds, this.SettingsPath(), this.section, "durationSeconds")
+        this.displayDurationSeconds := seconds
         return this.displayDurationSeconds
     }
 
@@ -86,9 +91,13 @@ class NotificationSettings {
         }
     }
 
+    static NormalizeDuration(value, fallback) {
+        return IsNumber(value) ? Max(1, Min(30, Round(value))) : fallback
+    }
+
     static ReadDurationSeconds(key, defaultValue) {
         raw := IniRead(this.SettingsPath(), this.section, key, defaultValue)
-        seconds := Max(1, Min(30, Round(raw + 0)))
+        seconds := this.NormalizeDuration(raw, defaultValue)
         IniWrite(seconds, this.SettingsPath(), this.section, key)
         return seconds
     }
@@ -102,6 +111,7 @@ class TaskNotificationSound {
     static kind := ""
     static expiresAt := 0
     static nextPlayAt := 0
+    static lastManualFixAt := 0
     static timer := (*) => TaskNotificationSound.TryPlay()
 
     static Queue(kind) {
@@ -145,9 +155,33 @@ class TaskNotificationSound {
             return
         path := AppPaths.TaskSoundPath(this.kind)
         this.Clear()
-        ; Preserve any current waveform, including the reward chime.
-        if DllCall("winmm\PlaySoundW", "Str", path, "Ptr", 0, "UInt", 0x00020013, "Int")
+        if this.Play(path)
             this.nextPlayAt := A_TickCount + 3000
+    }
+
+    static TryPlayManualFix(stamp, now) {
+        ; A late acknowledgement would seem to confirm a different edit. Never queue it.
+        if (stamp > now || now - stamp > 350 || now - this.lastManualFixAt < 300
+            || !NotificationSettings.TaskSoundsEnabled())
+            return false
+        if !this.Play(AppPaths.TaskSoundPath("manual-fix"))
+            return false
+        this.lastManualFixAt := now
+        return true
+    }
+
+    static TryPlaySpeakerBlock(stamp, now) {
+        if (stamp > now || now - stamp > 100 || !NotificationSettings.TaskSoundsEnabled())
+            return false
+        ; A blocked key is direct feedback. Retrigger even during key repeat.
+        return this.Play(AppPaths.TaskSoundPath("speaker-blocked"), true)
+    }
+
+    static Play(path, restart := false) {
+        if restart
+            return SpeakerBlockSound.Play(path)
+        ; SND_FILENAME | SND_NODEFAULT | SND_ASYNC | SND_NOSTOP.
+        return DllCall("winmm\PlaySoundW", "Str", path, "Ptr", 0, "UInt", 0x00020013, "Int")
     }
 }
 
@@ -157,16 +191,28 @@ class NotificationCenter {
     static maxVisible := 3
     static maxQueued := 18
     static tickTimer := ""
+    static tickPeriod := 0
     static monitor := 0
+    static area := ""
+    static dpi := 0
+    static nextAreaCheck := 0
     static corner := ""
     static motion := false
     static editorFeedback := ""
     static progressItem := ""
 
-    static FormatTenge(tenths) {
-        whole := RegExReplace(String(tenths // 10), "\B(?=(?:\d{3})+$)", Chr(0x202F))
-        fraction := Mod(tenths, 10)
-        return whole (fraction ? "," fraction : "") " ₸"
+    static FormatTenge(tiyn) {
+        whole := RegExReplace(String(tiyn // 100), "\B(?=(?:\d{3})+$)", Chr(0x202F))
+        fraction := RTrim(Format("{:02}", Mod(tiyn, 100)), "0")
+        return whole (fraction != "" ? "," fraction : "") " ₸"
+    }
+
+    static ReadingTime(kind, length, hasAction := false) {
+        base := NotificationSettings.DurationMs()
+        if (kind = "success" && !hasAction && length <= 60)
+            return Max(1000, Round(base * .7))
+        extra := hasAction ? 4000 : kind = "error" ? 2500 : kind = "warning" ? 1000 : 0
+        return Min(30000, base + extra + Min(8000, Max(0, length - 70) * 35))
     }
 
     static Show(title, message := "", kind := "info", durationMs := 0, editorStatusBar := "",
@@ -179,13 +225,15 @@ class NotificationCenter {
                 title: Trim(title) != "" ? Trim(title) : "TypeMate",
                 message: Trim(message),
                 kind: StrLower(Trim(kind)),
-                duration: durationMs > 0 ? durationMs : NotificationSettings.DurationMs(),
+                duration: durationMs,
                 createdAt: now,
                 count: 1,
                 editorAnchor: "",
                 action: action,
                 progress: progress
             }
+            if (item.duration <= 0)
+                item.duration := this.ReadingTime(item.kind, StrLen(item.title) + StrLen(item.message), IsObject(action))
             if (item.kind = "reward") {
                 try DllCall("winmm\PlaySoundW", "Str", AppPaths.TranscriptRewardSoundPath(), "Ptr", 0,
                     "UInt", 0x00020003, "Int")
@@ -197,14 +245,23 @@ class NotificationCenter {
             if (item.kind = "progress") {
                 if IsObject(this.progressItem) {
                     current := this.progressItem
-                    if (current.title = item.title && current.message = item.message && current.progress = item.progress)
+                    if (current.title == item.title && current.message == item.message) {
+                        if (current.progress != item.progress) {
+                            current.progress := item.progress
+                            for card in this.visible {
+                                if (card.item = current)
+                                    card.progressControl.Value := current.progress
+                            }
+                        }
                         return true
+                    }
                     current.title := item.title
                     current.message := item.message
                     current.progress := item.progress
                 } else {
                     this.progressItem := item
                     this.queue.InsertAt(1, item)
+                    this.TrimQueue()
                 }
             } else if !this.Coalesce(item, now)
                 this.Enqueue(item)
@@ -235,7 +292,8 @@ class NotificationCenter {
         for index, pending in this.queue {
             if (ObjPtr(pending) = ObjPtr(item)) {
                 this.queue.RemoveAt(index)
-                break
+                this.LayoutStack()
+                return
             }
         }
         for card in this.visible {
@@ -247,9 +305,19 @@ class NotificationCenter {
     }
 
     static StartTickTimer() {
-        if !IsObject(this.tickTimer) {
+        fast := IsObject(this.editorFeedback) && this.editorFeedback.Animating()
+        for card in this.visible {
+            if card.Animating() {
+                fast := true
+                break
+            }
+        }
+        period := fast ? 16 : 50
+        if !IsObject(this.tickTimer)
             this.tickTimer := ObjBindMethod(this, "Tick")
-            SetTimer(this.tickTimer, 50)
+        if (period != this.tickPeriod) {
+            this.tickPeriod := period
+            SetTimer(this.tickTimer, period)
         }
     }
 
@@ -265,8 +333,11 @@ class NotificationCenter {
                 return
             now := this.Now()
             card := this.editorFeedback
+            if IsObject(card) && kind != "speaker-block" && (card.speakerBlock || kind = "count-copy")
+                && card.item.previewPath != "" && FileExist(card.item.previewPath)
+                return false
             if previewSignal != "" {
-                if IsObject(card) && card.item.kind = "correction"
+                if IsObject(card) && card.item.kind = "correction" && kind != "speaker-block"
                     return false
                 ; Claim a preview only when it can be displayed. The extension removes it when the input changes.
                 previewPath := previewSignal ".preview"
@@ -274,20 +345,22 @@ class NotificationCenter {
                 catch
                     return false
             }
+            duration := previewPath != "" ? 30000 : Min(3750, 1750 + Max(0, StrLen(original) + StrLen(replacement) - 32) * 35)
             if previewPath = "" && IsObject(card) && !card.closingAt && card.item.kind = kind && card.item.editorAnchor.hwnd = hwnd {
                 card.item.editorAnchor := anchor
-                card.titleControl.Text := original
-                card.messageControl.Text := replacement
-                card.deadline := now + card.item.duration
+                card.titleControl.Text := card.item.title := original
+                card.messageControl.Text := card.item.message := replacement
+                card.item.duration := duration
+                card.deadline := now + duration
             } else {
                 this.DismissEditorFeedback()
                 card := this.editorFeedback := NotificationToast({
                     title: original, message: replacement, kind: kind, count: 1,
-                    duration: previewPath = "" ? 1750 : 30000, editorAnchor: anchor, previewPath: previewPath
+                    duration: duration, editorAnchor: anchor, previewPath: previewPath
                 })
             }
             this.LayoutEditorCard(card)
-            card.ShowAt(this.EditorCardBounds(card, anchor), now, this.ClientAnimationEnabled(), 0)
+            card.ShowAt(this.EditorCardBounds(card, anchor), now, !card.speakerBlock && this.ClientAnimationEnabled())
             this.StartTickTimer()
             return true
         } catch {
@@ -311,12 +384,14 @@ class NotificationCenter {
     }
 
     static Coalesce(item, now) {
-        if (item.kind = "reward")
+        if (item.kind = "reward" || IsObject(item.action))
             return false
         for card in this.visible {
             if !card.closingAt && this.SameMessage(card.item, item, now) {
                 card.item.count += 1
-                card.deadline := now + Max(card.item.duration, item.duration)
+                card.item.createdAt := now
+                card.item.duration := Max(card.item.duration, item.duration)
+                card.deadline := now + card.item.duration
                 if card.pausedAt
                     card.pausedAt := now
                 return true
@@ -325,6 +400,7 @@ class NotificationCenter {
         for pending in this.queue {
             if this.SameMessage(pending, item, now) {
                 pending.count += 1
+                pending.createdAt := now
                 pending.duration := Max(pending.duration, item.duration)
                 return true
             }
@@ -333,7 +409,7 @@ class NotificationCenter {
     }
 
     static SameMessage(first, second, now) {
-        return first.kind = second.kind
+        return !IsObject(first.action) && first.kind = second.kind
             && first.title == second.title
             && first.message == second.message
             && now - first.createdAt <= 3000
@@ -342,7 +418,7 @@ class NotificationCenter {
     static Enqueue(item) {
         if (item.kind = "error") {
             index := 1
-            while (index <= this.queue.Length && this.queue[index].kind = "error")
+            while (index <= this.queue.Length && (this.queue[index].kind = "error" || this.queue[index].kind = "progress"))
                 index += 1
             this.queue.InsertAt(index, item)
         } else {
@@ -353,10 +429,21 @@ class NotificationCenter {
 
     static TrimQueue() {
         while (this.queue.Length > this.maxQueued) {
-            index := this.queue.Length
-            while (index > 1 && this.queue[index].kind = "error")
-                index -= 1
-            this.queue.RemoveAt(index)
+            ; Keep the live progress item and prefer recent results to stale confirmations.
+            oldest := 0
+            for index, item in this.queue {
+                if (item.kind = "progress")
+                    continue
+                if !oldest
+                    oldest := index
+                if (item.kind != "error" && !IsObject(item.action)) {
+                    oldest := index
+                    break
+                }
+            }
+            if !oldest
+                break
+            this.queue.RemoveAt(oldest)
         }
     }
 
@@ -407,24 +494,39 @@ class NotificationCenter {
 
     static LayoutEditorCard(card) {
         anchor := card.item.editorAnchor
-        card.Layout(Min(Round(anchor.width * .45), Round(480 * anchor.scale)), anchor.height, anchor.scale)
+        limit := Min(Round(anchor.width * .45), Round(480 * anchor.scale))
+        if card.item.kind = "speaker-block"
+            limit := Min(limit, Max(Round(anchor.width * .29), Round(300 * anchor.scale)))
+        card.Layout(limit, anchor.height, anchor.scale)
+    }
+
+    static WorkAreaChanged(now) {
+        if (now < this.nextAreaCheck)
+            return false
+        this.nextAreaCheck := now + 1000
+        if (this.monitor > MonitorGetCount() || this.dpi != this.MonitorDpi(this.monitor))
+            return true
+        area := this.SafeArea(this.monitor)
+        return area.left != this.area.left || area.top != this.area.top
+            || area.right != this.area.right || area.bottom != this.area.bottom
     }
 
     static LayoutStack() {
         if (this.monitor > MonitorGetCount())
             this.monitor := WindowBounds.PrimaryMonitor()
         this.corner := NotificationSettings.Corner()
-        area := this.SafeArea(this.monitor)
-        dpi := this.MonitorDpi(this.monitor)
+        area := this.area := this.SafeArea(this.monitor)
+        dpi := this.dpi := this.MonitorDpi(this.monitor)
+        this.nextAreaCheck := this.Now() + 1000
         scale := (dpi > 0 ? dpi : A_ScreenDPI) / 96
         margin := Round(16 * scale)
         gap := Round(9 * scale)
         availableWidth := Max(1, area.right - area.left - 2 * margin)
-        width := Min(Round(354 * scale), availableWidth)
+        width := Min(Round(392 * scale), availableWidth)
         rewardWidth := Min(Round(480 * scale), availableWidth)
         remaining := Max(1, area.bottom - area.top - 2 * margin)
-        heightLimit := Round(200 * scale)
-        minHeight := Round(74 * scale)
+        heightLimit := Min(Round(224 * scale), remaining)
+        minHeight := Round(56 * scale)
 
         ; A smaller work area can move the upper cards back into the queue.
         keep := 0
@@ -437,7 +539,9 @@ class NotificationCenter {
             reward := card.item.kind = "reward"
             if (keep > 0 && remaining < (reward ? Round(44 * scale) : minHeight))
                 break
-            card.Layout(reward ? rewardWidth : width, Min(heightLimit, Max(1, remaining)), scale)
+            card.Layout(reward ? rewardWidth : width, heightLimit, scale, card.pending)
+            if (card.height > remaining)
+                break
             remaining -= card.height + gap
             keep += 1
         }
@@ -465,10 +569,14 @@ class NotificationCenter {
                 if anchored
                     this.LayoutEditorCard(card)
                 else
-                    card.Layout(reward ? rewardWidth : width, Min(heightLimit, Max(1, remaining)), scale)
+                    card.Layout(reward ? rewardWidth : width, heightLimit, scale)
             } catch as err {
                 card.Destroy()
                 throw err
+            }
+            if (!anchored && card.height > remaining) {
+                card.Destroy()
+                break
             }
             if !anchored
                 remaining -= card.height + gap
@@ -481,16 +589,25 @@ class NotificationCenter {
             if !IsObject(card.item.editorAnchor)
                 stack.Push(card)
         }
+        ; Only a card that can display the counter should give up any title space.
+        pending := this.queue.Length
+        for card in stack {
+            if card.reward
+                continue
+            if (card.pending != pending)
+                card.Layout(width, Min(heightLimit, card.height + Max(0, remaining + gap)), scale, pending)
+            pending := 0
+        }
         bounds := this.StackBounds(stack, area, this.corner, margin, gap)
         now := this.Now()
         stackIndex := 0
         for card in this.visible {
             anchor := card.item.editorAnchor
             if IsObject(anchor)
-                card.ShowAt(this.EditorCardBounds(card, anchor), now, this.motion, 0)
+                card.ShowAt(this.EditorCardBounds(card, anchor), now, this.motion)
             else {
                 stackIndex += 1
-                card.ShowAt(bounds[stackIndex], now, this.motion, stackIndex = 1 ? this.queue.Length : 0)
+                card.ShowAt(bounds[stackIndex], now, this.motion)
             }
         }
     }
@@ -534,7 +651,7 @@ class NotificationCenter {
                     || current.height != anchor.height || current.scale != anchor.scale) {
                     feedback.item.editorAnchor := current
                     this.LayoutEditorCard(feedback)
-                    feedback.ShowAt(this.EditorCardBounds(feedback, current), now, this.ClientAnimationEnabled(), 0)
+                    feedback.ShowAt(this.EditorCardBounds(feedback, current), now, this.ClientAnimationEnabled())
                 }
             }
             changed := false
@@ -560,12 +677,15 @@ class NotificationCenter {
                 index -= 1
             }
             if (!this.visible.Length && !this.queue.Length) {
-                if !IsObject(this.editorFeedback)
+                this.monitor := 0
+                if !IsObject(this.editorFeedback) {
                     this.Shutdown()
-                return
-            }
-            if (changed || this.corner != NotificationSettings.Corner())
+                    return
+                }
+            } else if (changed || this.corner != NotificationSettings.Corner() || this.WorkAreaChanged(now)) {
                 this.LayoutStack()
+            }
+            this.StartTickTimer()
         } finally {
             Critical(previousCritical ? previousCritical : "Off")
         }
@@ -581,6 +701,7 @@ class NotificationCenter {
         if IsObject(this.tickTimer)
             SetTimer(this.tickTimer, 0)
         this.tickTimer := ""
+        this.tickPeriod := 0
         for card in this.visible
             card.Destroy()
         this.visible := []
@@ -706,7 +827,8 @@ class NotificationCenter {
 }
 
 class NotificationToast {
-    static fadeMs := 145
+    static fadeInMs := 140
+    static fadeOutMs := 120
     static compactHeight := 20
 
     __New(item) {
@@ -714,13 +836,17 @@ class NotificationToast {
         this.shownAt := 0
         this.deadline := 0
         this.pausedAt := 0
+        this.pending := 0
+        this.measurements := Map()
         this.closingAt := 0
         this.closeHovered := false
         this.hasLayer := false
         this.motion := false
         this.scale := 0
         this.bounds := ""
-        this.editorFeedback := item.kind = "hotstring" || item.kind = "correction"
+        this.speakerBlock := item.kind = "speaker-block"
+        this.countCopy := item.kind = "count-copy"
+        this.editorFeedback := this.speakerBlock || this.countCopy || item.kind = "hotstring" || item.kind = "correction"
         this.statusBarCard := item.HasOwnProp("editorAnchor") && IsObject(item.editorAnchor)
         this.compactReward := item.kind = "reward" && this.statusBarCard
         styles := "-DPIScale -Caption +AlwaysOnTop +ToolWindow -SysMenu -Border +E0x08000000"
@@ -739,24 +865,26 @@ class NotificationToast {
         gui := this.window
         this.reward := this.item.kind = "reward"
         this.surface := this.reward ? "173426" : this.item.kind = "hotstring" ? "202E4B"
-            : this.editorFeedback ? "3B2E24" : UiNative.Panel
+            : this.speakerBlock ? "52242E" : this.countCopy ? "173B32" : this.editorFeedback ? "3B2E24" : "191D23"
         gui.BackColor := this.surface
         gui.MarginX := 0
         gui.MarginY := 0
         bounds := "x0 y0 w1 h1"
+        ; WS_CLIPSIBLINGS makes child controls paint within their rounded regions.
+        clipped := bounds " +0x04000000"
         ; Fluent Emoji's color rendering of U+1F911, bundled with its MIT license.
         this.emojiPath := this.reward ? AppPaths.TranscriptRewardEmojiPath() : ""
         if this.emojiPath != "" && FileExist(this.emojiPath) {
             this.iconControl := gui.AddPicture(bounds " BackgroundTrans")
         } else {
             this.emojiPath := ""
-            iconColor := UiNative.KindColor(this.reward ? "success" : this.item.kind)
-            this.iconControl := gui.AddText(bounds " Center +0x200 Background" (this.reward ? this.surface : UiNative.Panel2)
+            iconColor := this.StatusColor()
+            this.iconControl := gui.AddText(clipped " Center +0x200 Background" this.surface
                 " c" iconColor, this.StatusGlyph())
         }
-        this.closeControl := gui.AddText(bounds " Center +0x200 Background" this.surface, Chr(0xE711))
+        this.closeControl := gui.AddText(clipped " Center +0x200 Background" this.surface, Chr(0xE711))
         this.closeControl.OnEvent("Click", ObjBindMethod(NotificationCenter, "CloseCard", this))
-        this.queueBadgeControl := gui.AddText(bounds " Right +0x200 Background" UiNative.Panel)
+        this.queueBadgeControl := gui.AddText(bounds " Right +0x200 Background" this.surface)
         this.queueBadgeControl.Visible := false
         if this.reward {
             options := bounds " +0x200 Background" this.surface
@@ -770,36 +898,54 @@ class NotificationToast {
             this.messageControl := gui.AddText(options, this.item.message)
             this.iconControl.Visible := false
             this.closeControl.Visible := false
-            gui.Title := "TypeMate — " (this.item.kind = "hotstring" ? "Подсказка сокращения" : "Текст исправлен")
+            gui.Title := "TypeMate — " (this.speakerBlock ? "Повтор участника" : this.countCopy ? "Количество СБП скопировано"
+                : this.item.kind = "hotstring" ? "Подсказка сокращения" : "Текст исправлен")
         } else {
             options := bounds " Multi ReadOnly -VScroll -Border -E0x200 -TabStop Background" this.surface
             this.titleControl := gui.AddEdit(options)
             this.messageControl := gui.AddEdit(options)
+            for control in [this.titleControl, this.messageControl]
+                DllCall("uxtheme\SetWindowTheme", "Ptr", control.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)
         }
         if (this.item.kind = "progress") {
             this.closeControl.Visible := false
-            this.progressControl := gui.AddProgress(bounds " Range0-100 -Theme c" UiNative.Accent
+            this.progressControl := gui.AddProgress(clipped " Range0-100 -Theme -E0x200 +0x1 c" this.StatusColor()
                 " Background" UiNative.LineStrong)
         }
         if this.item.HasOwnProp("action") && IsObject(this.item.action) {
-            this.actionControl := gui.AddButton(bounds, this.item.action.label)
+            this.actionControl := gui.AddButton(clipped, this.item.action.label)
+            this.customAction := NotificationSurface.StyleAction(this.actionControl)
+            if !this.customAction
+                DllCall("uxtheme\SetWindowTheme", "Ptr", this.actionControl.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)
             this.actionControl.OnEvent("Click", ObjBindMethod(this, "InvokeAction"))
         }
         gui.OnEvent("Close", ObjBindMethod(NotificationCenter, "CloseCard", this))
         gui.Show("NA Hide x-32000 y-32000 w1 h1")
     }
 
+    StatusColor() {
+        switch this.item.kind {
+            case "success": return "7CDBAF"
+            case "progress": return "ADBDFE"
+            case "warning": return "FFD166"
+            case "error": return "FF998F"
+            default: return "98C8FF"
+        }
+    }
+
     StatusGlyph() {
         switch this.item.kind {
             case "reward": return "🤑"
             case "success": return Chr(0xE73E)
+            case "progress": return Chr(0xE896)
             case "warning": return Chr(0xE7BA)
-            case "error": return Chr(0xEA39)
-            default: return Chr(0xE946)
+            case "error": return Chr(0xE7BA)
+            default: return this.item.HasOwnProp("action") && IsObject(this.item.action)
+                ? Chr(0xE896) : Chr(0xE946)
         }
     }
 
-    Layout(width, heightLimit, scale) {
+    Layout(width, heightLimit, scale, pending := 0) {
         this.UpdateScale(scale)
         if this.reward {
             this.LayoutReward(width, heightLimit)
@@ -809,54 +955,79 @@ class NotificationToast {
             this.LayoutEditorFeedback(width, heightLimit)
             return
         }
+        this.pending := pending
         this.width := width
-        pad := this.Px(14)
-        extraHeight := this.HasOwnProp("progressControl") ? this.Px(12)
-            : this.HasOwnProp("actionControl") ? this.Px(34) : 0
-        contentLimit := Max(1, heightLimit - extraHeight)
+        hasMessage := this.item.message != ""
+        progress := this.HasOwnProp("progressControl")
+        action := this.HasOwnProp("actionControl")
+        rowHeight := progress ? this.Px(4) : action ? this.Px(34) : 0
+        rowGap := rowHeight ? this.Px(12) : 0
         icon := this.Px(28)
-        closeSize := this.Px(28)
-        closeX := Max(pad, width - pad - closeSize)
-        badgeWidth := this.Px(47)
-        badgeX := Max(pad, closeX - badgeWidth - this.Px(4))
-        textX := Min(pad + icon + this.Px(10), closeX)
-        titleY := pad + this.Px(4)
-        titleLimit := Max(1, Min(this.titleLineHeight * 2 + this.Px(4), contentLimit - titleY - pad))
-        titleWidth := Max(1, badgeX - textX - this.Px(6))
+        gap := this.Px(8)
+        titleOffset := Max(0, (icon - this.titleLineHeight) // 2)
+        messageGap := this.Px(4)
+        minBody := hasMessage ? this.messageLineHeight + messageGap : 0
+        minContent := Max(icon, titleOffset + this.titleLineHeight + minBody)
+        pad := Max(0, Min(this.Px(14), (heightLimit - rowHeight - rowGap - minContent) // 2))
+        contentLimit := heightLimit - pad - rowHeight - rowGap
+        textX := pad + icon + gap
+        textWidth := Max(1, width - textX - pad)
+        closeX := width - pad - icon
+        headerEnd := progress ? width - pad : closeX - gap
+        badge := this.item.HasOwnProp("count") && this.item.count > 1 ? "×" this.item.count : ""
+        if pending
+            badge .= (badge != "" ? "  " : "") "+" pending
+        this.queueBadgeControl.Text := badge
+        this.queueBadgeControl.Visible := badge != ""
+        if (badge != "") {
+            badgeWidth := this.SingleLineWidth(this.queueBadgeControl)
+            this.queueBadgeControl.Move(headerEnd - badgeWidth, pad, badgeWidth, icon)
+            headerEnd -= badgeWidth + gap
+        }
+        titleY := pad + titleOffset
+        titleLimit := Max(1, Min(this.titleLineHeight * 2, contentLimit - titleY - minBody))
+        titleWidth := Max(1, headerEnd - textX)
         titleHeight := this.MeasureEditText(this.titleControl, this.item.title, titleWidth,
             titleLimit, this.titleLineHeight)
-        this.titleControl.Move(textX, titleY, titleWidth, titleHeight)
+        this.titleControl.Move(textX, titleY, , titleHeight)
         this.iconControl.Move(pad, pad, icon, icon)
-        this.closeControl.Move(closeX, pad, closeSize, closeSize)
-        this.queueBadgeControl.Move(badgeX, pad, badgeWidth, closeSize)
-        headerBottom := Max(pad + closeSize, titleY + titleHeight)
-        hasMessage := this.item.message != ""
-        this.height := Min(contentLimit, headerBottom + pad)
+        if !progress {
+            this.closeControl.Move(closeX, pad, icon, icon)
+            this.ApplyWindowShape(this.closeControl.Hwnd, icon, icon, 28)
+        }
+        bottom := Max(pad + icon, titleY + titleHeight)
         if hasMessage {
-            messageY := headerBottom + this.Px(5)
-            messageWidth := Max(1, width - textX - pad)
-            messageLimit := Max(1, contentLimit - messageY - pad)
-            messageHeight := this.MeasureEditText(this.messageControl, this.item.message, messageWidth,
+            messageY := Max(bottom, titleY + titleHeight + messageGap)
+            messageLimit := Max(1, contentLimit - messageY)
+            messageHeight := this.MeasureEditText(this.messageControl, this.item.message, textWidth,
                 messageLimit, this.messageLineHeight)
-            this.messageControl.Move(textX, messageY, messageWidth, messageHeight)
-            this.height := Min(contentLimit, messageY + messageHeight + pad)
+            this.messageControl.Move(textX, messageY, , messageHeight)
+            bottom := messageY + messageHeight
         }
         this.messageControl.Visible := hasMessage
-        if this.HasOwnProp("progressControl") {
-            rowY := Max(0, this.height - pad + this.Px(6))
-            this.progressControl.Move(textX, rowY, Max(1, width - textX - pad), this.Px(6))
+        if progress {
+            ; Clip the square system frame, preserving the native progress and button controls.
+            this.progressControl.Move(textX - 2, bottom + rowGap - 2, textWidth + 4, rowHeight + 4)
+            this.ApplyWindowShape(this.progressControl.Hwnd, textWidth, rowHeight, 5, 2)
             this.progressControl.Value := this.item.progress
-            this.height := rowY + this.Px(6) + pad
+        } else if action {
+            actionWidth := Min(textWidth, Max(this.Px(96), this.SingleLineWidth(this.actionControl) + this.Px(32)))
+            if this.customAction {
+                this.actionControl.Move(textX, bottom + rowGap, actionWidth, rowHeight)
+                this.ApplyWindowShape(this.actionControl.Hwnd, actionWidth, rowHeight, 18)
+            } else {
+                this.actionControl.Move(textX - 2, bottom + rowGap - 2, actionWidth + 4, rowHeight + 4)
+                this.ApplyWindowShape(this.actionControl.Hwnd, actionWidth, rowHeight, 12, 2)
+            }
         }
-        if this.HasOwnProp("actionControl") {
-            rowY := Max(0, this.height - pad + this.Px(6))
-            this.actionControl.Move(textX, rowY, Max(1, Min(this.Px(108), width - textX - pad)), this.Px(28))
-            this.height := rowY + this.Px(28) + pad
-        }
+        this.height := Min(heightLimit, bottom + rowGap + rowHeight + pad)
     }
 
     InvokeAction(*) {
+        if this.closingAt
+            return
         NotificationCenter.CloseCard(this)
+        this.actionControl.Enabled := false
         this.item.action.callback.Call()
     }
 
@@ -896,14 +1067,28 @@ class NotificationToast {
         this.rewardCaption.Move(captionX, 0, Max(1, caption), this.height)
         this.titleControl.Move(increaseX, 0, increase, this.height)
         this.closeControl.Visible := !this.compactReward
-        if !this.compactReward
+        if !this.compactReward {
             this.closeControl.Move(closeX, Max(0, (this.height - closeSize) // 2), closeSize, Min(closeSize, this.height))
+            this.ApplyWindowShape(this.closeControl.Hwnd, closeSize, Min(closeSize, this.height), 12)
+        }
     }
 
     LayoutEditorFeedback(limit, heightLimit) {
         this.height := Min(heightLimit, this.Px(NotificationToast.compactHeight))
         pad := Round(this.height / 3)
         gap := this.Px(5)
+        if this.speakerBlock {
+            this.titleControl.Text := this.item.title
+            this.messageControl.Text := this.item.message
+            remaining := limit - 2 * pad - gap - this.SingleLineWidth(this.titleControl)
+            if this.SingleLineWidth(this.messageControl) > remaining {
+                this.messageControl.Text := "Ctrl+Backspace"
+                if this.SingleLineWidth(this.messageControl) > remaining {
+                    this.titleControl.Text := "Повтор имени"
+                    this.messageControl.Text := "Ctrl+Backspace — убрать"
+                }
+            }
+        }
         before := this.SingleLineWidth(this.titleControl)
         after := this.SingleLineWidth(this.messageControl)
         this.width := Min(limit, 2 * pad + before + gap + after)
@@ -914,24 +1099,19 @@ class NotificationToast {
         this.messageControl.Move(pad + left + gap, 0, right, this.height)
     }
 
-    ShowAt(bounds, now, motion, pending) {
-        badge := this.item.count > 1 ? "×" this.item.count : ""
-        if (pending > 0)
-            badge .= (badge != "" ? " " : "") "+" pending
-        this.queueBadgeControl.Text := badge
-        this.queueBadgeControl.Visible := badge != "" && !this.reward
+    ShowAt(bounds, now, motion) {
         if !this.shownAt {
             this.shownAt := now
-            this.deadline := now + this.item.duration
             this.motion := motion
             if this.motion {
                 try {
-                    WinSetTransparent(56, this.window.Hwnd)
+                    WinSetTransparent(1, this.window.Hwnd)
                     this.hasLayer := true
                 } catch {
                     this.motion := false
                 }
             }
+            this.deadline := now + this.item.duration + (this.motion ? NotificationToast.fadeInMs : 0)
             if this.statusBarCard && !this.hasLayer
                 try WinSetTransparent(255, this.window.Hwnd)
         }
@@ -940,9 +1120,13 @@ class NotificationToast {
             && previous.w = bounds.w && previous.h = bounds.h
             return
         if !IsObject(previous) || previous.w != bounds.w || previous.h != bounds.h
-            this.ApplyWindowShape(this.window.Hwnd, bounds.w, bounds.h)
+            this.ApplyWindowShape(this.window.Hwnd, bounds.w, bounds.h, this.reward || this.editorFeedback ? 24 : 30)
         this.bounds := bounds
         this.window.Show("NoActivate x" bounds.x " y" bounds.y " w" bounds.w " h" bounds.h)
+    }
+
+    Animating() {
+        return this.motion && (this.hasLayer || this.closingAt)
     }
 
     Tick(now, mouseWindow, mouseControl) {
@@ -954,6 +1138,13 @@ class NotificationToast {
             this.closeControl.Opt("Background" (closeHover ? hoverColor : this.surface))
             this.closeControl.Redraw()
         }
+        if this.HasOwnProp("actionControl") && this.customAction {
+            actionHover := hovering && mouseControl = this.actionControl.Hwnd
+            if (actionHover != this.actionControl.toastHover) {
+                this.actionControl.toastHover := actionHover
+                this.actionControl.Redraw()
+            }
+        }
         if hovering {
             if !this.pausedAt
                 this.pausedAt := now
@@ -961,23 +1152,38 @@ class NotificationToast {
             this.deadline += now - this.pausedAt
             this.pausedAt := 0
         }
+        ; A live lock renews its preview lease. An exited host cannot leave it behind.
+        if this.speakerBlock && now >= this.deadline {
+            try {
+                if DateDiff(A_Now, FileGetTime(this.item.previewPath), "Seconds") < 25
+                    this.deadline := now + 15000
+            }
+        }
         if (this.item.kind != "progress" && !this.closingAt && !hovering && now >= this.deadline)
             this.closingAt := now
         if this.closingAt {
             elapsed := now - this.closingAt
-            if (!this.motion || elapsed >= NotificationToast.fadeMs)
+            if (!this.motion || elapsed >= NotificationToast.fadeOutMs)
                 return true
-            try WinSetTransparent(Max(1, Round(255 * (1 - elapsed / NotificationToast.fadeMs))), this.window.Hwnd)
+            opacity := (1 - elapsed / NotificationToast.fadeOutMs) ** 2
+            if this.hasLayer
+                opacity *= this.EntranceOpacity(this.closingAt - this.shownAt)
+            try WinSetTransparent(Max(1, Round(255 * opacity)), this.window.Hwnd)
         } else if this.hasLayer {
             elapsed := now - this.shownAt
-            if (elapsed >= NotificationToast.fadeMs) {
+            if (elapsed >= NotificationToast.fadeInMs) {
                 try WinSetTransparent(this.statusBarCard ? 255 : "Off", this.window.Hwnd)
                 this.hasLayer := false
             } else {
-                try WinSetTransparent(Round(56 + 199 * elapsed / NotificationToast.fadeMs), this.window.Hwnd)
+                opacity := this.EntranceOpacity(elapsed)
+                try WinSetTransparent(Max(1, Round(255 * opacity)), this.window.Hwnd)
             }
         }
         return false
+    }
+
+    EntranceOpacity(elapsed) {
+        return 1 - (1 - Min(1, elapsed / NotificationToast.fadeInMs)) ** 3
     }
 
     Destroy() {
@@ -989,9 +1195,16 @@ class NotificationToast {
             return
         this.scale := scale
         ratio := scale * 96 / A_ScreenDPI
+        if this.speakerBlock {
+            this.titleControl.SetFont("s" Round(9.5 * ratio, 2) " w600 cFFF0F2", "Segoe UI")
+            this.messageControl.SetFont("s" Round(9.5 * ratio, 2) " cFFC7D2", "Segoe UI")
+            return
+        }
         if this.editorFeedback {
-            this.titleControl.SetFont("s" Round(9.5 * ratio, 2) " c" (this.item.kind = "hotstring" ? "B5C7EB" : "DBC0A4"), "Segoe UI")
-            this.messageControl.SetFont("s" Round(10 * ratio, 2) " w600 c" (this.item.kind = "hotstring" ? "ECF3FF" : "FFE4B9"), "Segoe UI")
+            labelColor := this.countCopy ? "A4E7CE" : this.item.kind = "hotstring" ? "B5C7EB" : "DBC0A4"
+            valueColor := this.countCopy ? "EDFFF7" : this.item.kind = "hotstring" ? "ECF3FF" : "FFE4B9"
+            this.titleControl.SetFont("s" Round(9.5 * ratio, 2) " c" labelColor, "Segoe UI")
+            this.messageControl.SetFont("s" Round(10 * ratio, 2) " w600 c" valueColor, "Segoe UI")
             return
         }
         if this.reward {
@@ -1007,13 +1220,14 @@ class NotificationToast {
             this.closeControl.SetFont("s" Round(9.5 * ratio, 2) " cB3E8C7", "Segoe MDL2 Assets")
             return
         }
-        this.titleControl.SetFont("s" Round(11 * ratio, 2) " w600 c" UiNative.Text, "Segoe UI")
-        this.messageControl.SetFont("s" Round(10 * ratio, 2) " c" UiNative.Muted, "Segoe UI")
-        this.iconControl.SetFont("s" Round(11 * ratio, 2), "Segoe MDL2 Assets")
-        this.closeControl.SetFont("s" Round(10 * ratio, 2) " c" UiNative.Text, "Segoe MDL2 Assets")
-        this.queueBadgeControl.SetFont("s" Round(9 * ratio, 2) " c" UiNative.Muted, "Segoe UI")
+        this.titleControl.SetFont("s" Round(12 * ratio, 2) " w600 cFBFCFF", "Segoe UI")
+        this.messageControl.SetFont("s" Round(11 * ratio, 2) " cE1E6EE", "Segoe UI")
+        this.iconControl.SetFont("s" Round(14 * ratio, 2), "Segoe MDL2 Assets")
+        muted := "C2CBD6"
+        this.closeControl.SetFont("s" Round(9.5 * ratio, 2) " c" muted, "Segoe MDL2 Assets")
+        this.queueBadgeControl.SetFont("s" Round(9 * ratio, 2) " c" muted, "Segoe UI")
         if this.HasOwnProp("actionControl")
-            this.actionControl.SetFont("s" Round(10 * ratio, 2), "Segoe UI")
+            this.actionControl.SetFont("s" Round(10.5 * ratio, 2) " w600", "Segoe UI")
         this.titleLineHeight := this.EditLineHeight(this.titleControl)
         this.messageLineHeight := this.EditLineHeight(this.messageControl)
     }
@@ -1029,17 +1243,50 @@ class NotificationToast {
 
     MeasureEditText(control, text, width, heightLimit, lineHeight) {
         hwnd := control.Hwnd
+        previous := this.measurements.Get(hwnd, "")
+        sameText := IsObject(previous) && previous.text == text
+        if sameText && previous.width = width && previous.limit = heightLimit && previous.lineHeight = lineHeight
+            return previous.height
         DllCall("ShowScrollBar", "Ptr", hwnd, "Int", 1, "Int", false) ; SB_VERT
         control.Move(, , width, heightLimit)
-        control.Value := StrReplace(RegExReplace(text, "\r\n?|\n", "`n"), "`n", "`r`n")
+        if !sameText
+            control.Value := StrReplace(RegExReplace(text, "\r\n?|\n", "`n"), "`n", "`r`n")
         this.SendControlMessage(hwnd, 0xD3, 3) ; EM_SETMARGINS, both sides to zero
         lines := this.SendControlMessage(hwnd, 0xBA) ; EM_GETLINECOUNT includes soft wraps
-        wantedHeight := Max(1, lines) * lineHeight + this.Px(4)
-        if (wantedHeight > heightLimit)
+        height := Max(1, lines) * lineHeight
+        if (height > heightLimit) {
+            height := Max(1, heightLimit // lineHeight) * lineHeight
             DllCall("ShowScrollBar", "Ptr", hwnd, "Int", 1, "Int", true)
-        this.SendControlMessage(hwnd, 0xB1) ; EM_SETSEL at start
-        this.SendControlMessage(hwnd, 0xB7) ; EM_SCROLLCARET
-        return Min(wantedHeight, heightLimit)
+        } else if lines > 1 && !RegExMatch(text, "[\r\n]")
+            this.BalanceLines(control, text, width, lines)
+        if !sameText {
+            this.SendControlMessage(hwnd, 0xB1) ; EM_SETSEL at start
+            this.SendControlMessage(hwnd, 0xB7) ; EM_SCROLLCARET
+        }
+        this.measurements[hwnd] := { text: text, width: width, limit: heightLimit, lineHeight: lineHeight, height: height }
+        return height
+    }
+
+    BalanceLines(control, text, width, lines) {
+        ; Narrow the edit, never rewrite the selectable text or add another line.
+        hwnd := control.Hwnd
+        last := this.SendControlMessage(hwnd, 0xBB, lines - 1) ; EM_LINEINDEX
+        if (last <= 0 || (StrLen(text) - last) * lines >= StrLen(text) * 0.65)
+            return
+        for fraction in [0.65, 0.4, 0.2] {
+            control.Move(, , Round(width * (1 - fraction / lines)))
+            if (this.SendControlMessage(hwnd, 0xBA) != lines)
+                continue
+            loop lines - 1 {
+                split := this.SendControlMessage(hwnd, 0xBB, A_Index)
+                if split <= 0 || SubStr(text, split, 1) != " "
+                    || RegExMatch(SubStr(text, 1, split), "i)(^| )(в|с|к|у|о|и|а|на|из|за|по|при|от|для|не) $")
+                    break
+                if (A_Index = lines - 1 && split < last)
+                    return
+            }
+        }
+        control.Move(, , width)
     }
 
     EditLineHeight(control) {
@@ -1066,9 +1313,10 @@ class NotificationToast {
         return DllCall("SendMessageW", "Ptr", hwnd, "UInt", message, "UPtr", wParam, "Ptr", 0, "Ptr")
     }
 
-    ApplyWindowShape(hwnd, width, height) {
-        cornerDiameter := this.Px(20)
-        region := DllCall("gdi32\CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", width, "Int", height,
+    ApplyWindowShape(hwnd, width, height, diameter := 24, inset := 0) {
+        cornerDiameter := Min(height, this.Px(diameter))
+        region := DllCall("gdi32\CreateRoundRectRgn", "Int", inset, "Int", inset,
+            "Int", width + inset + 1, "Int", height + inset + 1,
             "Int", cornerDiameter, "Int", cornerDiameter, "Ptr")
         if region && !DllCall("SetWindowRgn", "Ptr", hwnd, "Ptr", region, "Int", false)
             DllCall("gdi32\DeleteObject", "Ptr", region)

@@ -54,9 +54,13 @@ function hasPlainTextBeforePunctuation(text) {
 
 function isMissingPunctuationSpace(line, index, mark) {
   const before = line.slice(0, index);
-  if (!hasPlainTextBeforePunctuation(before)) return false;
   const next = line.slice(index + mark.length);
-  if (!/^[а-яё]/iu.test(next)) return false;
+  if (mark === ",") {
+    // Brand and participant lists can switch alphabets on either side of a comma.
+    return /\p{L}[»”")\]]*$/u.test(before) && /^[«„“"(\[]?\p{L}/u.test(next) &&
+      !hasTechnicalPunctuationContext(before);
+  }
+  if (!hasPlainTextBeforePunctuation(before) || !/^[а-яё]/iu.test(next)) return false;
   if (mark !== ".") return PROSE_MARK.test(mark);
   const previousWord = before.match(/[а-яё-]{2,}[»”")\]]*$/iu)?.[0].replace(/[»”")\]]+$/u, "").toLowerCase();
   const nextWord = next.match(/^[А-ЯЁ][А-ЯЁа-яё-]*/u)?.[0];
@@ -190,15 +194,20 @@ function findMisplacedTerminalSeparator(lineText) {
   };
 }
 
-function normalizeSubtitleSuggestionSpacing(value, before, after, { keepTrailingComma = false } = {}) {
+function normalizeSubtitleSuggestionSpacing(value, before, after, { keepSourceCommas = false } = {}) {
   const text = String(value || "").replace(/,/gu, (_, index, source) => {
     const left = index === 0 ? before.slice(-1) : source[index - 1];
     const right = source[index + 1] || "";
     if (/\d/u.test(left) && /\d/u.test(right)) return ",";
-    if (keepTrailingComma && /\p{L}/u.test(left) && /^\s*$/u.test(source.slice(index + 1)) && !/^\s*[,.;:!?…]/u.test(after)) {
-      return ",";
+    const rest = source.slice(index + 1);
+    const purposeClause = /^[ \t\u00a0\u202f]*чтобы[ \t\u00a0\u202f]+/iu.exec(rest);
+    if (keepSourceCommas && /[\p{L}\p{N}%‰»”')\]]/u.test(left)) {
+      if (/^\s*$/u.test(rest) && !/^\s*[,.;:!?…]/u.test(after)) return ",";
+      if (/^\s*[\p{L}\p{N}«“"(]/u.test(rest) &&
+          !(purposeClause && /(?:^|\s)не\s+то$/iu.test(before + source.slice(0, index)))) {
+        return /^\s/u.test(rest) ? "," : ", ";
+      }
     }
-    const purposeClause = /^[ \t\u00a0\u202f]*чтобы[ \t\u00a0\u202f]+/iu.exec(source.slice(index + 1));
     if (index > 0 && /[а-яё]$/iu.test(source.slice(0, index)) && purposeClause &&
         isClearPurposeClause(before + source.slice(0, index), source.slice(index + 1 + purposeClause[0].length))) return /^\s/u.test(purposeClause[0]) ? "," : ", ";
     return /\S/u.test(left) && /\S/u.test(right) ? " " : "";

@@ -4,22 +4,12 @@ const {
   api,
   packageJson,
   assert,
-  childProcess,
   config,
-  duplicates,
-  escapeRegExp,
   fs,
-  hyphenPlan,
-  hyphenSuffixRules,
   os,
-  parseJsonc,
   path,
-  repeatedWords,
-  sourceHasStatusBarCommand,
   textDocument,
   insertionChange,
-  capitalizationPlan,
-  assertCapPlan,
 } = require("./helpers");
 
 test("hotstring catalog entries produce editor badge hints", () => {
@@ -89,15 +79,6 @@ test("hotstring hints keep quoted replacements but hide quotes in display text",
   }
 
   assert.equal(api.findHotstringHintForLinePrefix("беме", "", suggestions), null);
-});
-
-test("hotstring runtime loads catalog entries without registering AHK hotstrings", () => {
-  const runtimeSource = fs.readFileSync(path.resolve(__dirname, "../includes/hotstring_runtime.ahk"), "utf8");
-
-  assert.match(runtimeSource, /static CatalogEntries\(categoryId := ""\) \{/u);
-  assert.match(runtimeSource, /static CanRegisterEntry\(entry\) \{/u);
-  assert.match(runtimeSource, /HotstringGuard\.LoadAbbreviations\(\)/u);
-  assert.doesNotMatch(runtimeSource, /Hotstring\(|EnableEntry|GeneratedVariantEntries|HandlerOptions|ActivateGeneratedVariants/u);
 });
 
 test("hotstring suffix variants yield to exact abbreviation conflicts", () => {
@@ -339,7 +320,7 @@ test("hotstring runtime keeps catalog data only for VS Code expansion", () => {
   const typeMateSource = fs.readFileSync(path.resolve(__dirname, "../TypeMate.ahk"), "utf8");
 
   assert.match(runtimeSource, /static CatalogEntries\(/u);
-  assert.match(runtimeSource, /HotstringGuard\.LoadAbbreviations\(\)/u);
+  assert.doesNotMatch(runtimeSource, /GeneratedVariantEntries|HandlerOptions/u);
   assert.doesNotMatch(runtimeSource, /ActivateGeneratedVariants|EnableEntry|WithCategory|Hotstring\(/u);
   assert.doesNotMatch(guardSource, /InputHook|CanExpand|TryExpandEditedWord|OnChar\(/u);
   assert.match(guardSource, /static ClearPostUndoSignal\(/u);
@@ -470,7 +451,7 @@ test("hotstring catalog revision makes dashboard additions available without rel
       path.join(tempDir, "settings.ini"),
       [
         "[Hotstrings]",
-        "__enabled=1",
+        "__enabled=0",
         "imena=1",
         "[HotstringCategories]",
         "Order=imena",
@@ -856,12 +837,10 @@ test("hotstring category defaults match TypeMate settings", () => {
   assert.equal(defaults.has("base"), true);
   assert.equal(defaults.has("cars"), true);
 
-  const disabled = api.createEnabledHotstringCategoriesFromSettings(["[Hotstrings]", "__enabled=0"].join("\n"));
-  assert.equal(disabled.size, 0);
-
   const custom = api.createEnabledHotstringCategoriesFromSettings(
     [
       "[Hotstrings]",
+      "__enabled=0",
       "cars=0",
       "custom=1",
       "[HotstringCategories]",
@@ -875,6 +854,7 @@ test("hotstring category defaults match TypeMate settings", () => {
   assert.equal(custom.has("cars"), false);
   assert.equal(custom.has("custom"), true);
   assert.equal(custom.has("kids"), true);
+  assert.deepEqual(api.createEnabledHotstringCategoriesFromSettings("[Hotstrings]\n__enabled=1"), defaults);
 });
 
 test("ordinary Tab stays with VS Code's inline completion, snippets, and indentation", () => {
@@ -885,7 +865,16 @@ test("ordinary Tab stays with VS Code's inline completion, snippets, and indenta
 
   assert.ok(command);
   assert.equal(binding, undefined);
-  assert.ok(bindings.every((entry) => entry.key !== "tab"));
+  const tabBindings = bindings.filter((entry) => entry.key === "tab");
+  assert.deepEqual(tabBindings.map((entry) => entry.command), ["typemate.blockSpeakerInput"]);
+  // No branch may take Tab outside an active lock, or while Tab moves focus.
+  for (const clause of tabBindings[0].when.split("||")) {
+    const conditions = clause.split("&&").map((condition) => condition.trim());
+    for (const condition of ["editorTextFocus", "!editorReadonly", "!editorHasSelection",
+      "!editorHasMultipleSelections", "typemate.repeatedSpeakerDraft", "!editorTabMovesFocus"]) {
+      assert.ok(conditions.includes(condition), clause);
+    }
+  }
 });
 
 test("Ctrl/Cmd+Right navigate words instead of accepting inline ghosts", () => {
@@ -1001,6 +990,11 @@ test("skip-word hotkey resolves secondary ghost text and replaces a typed primar
 });
 
 test("inline completion IPC writes and clears AutoHotkey signal files", async () => {
+  api.configureInlineCompletionIpc({ getDataDir: () => "" });
+  assert.equal(api.getInlineCompletionSignalPath(), "");
+  assert.equal(api.getPostUndoHotstringSignalPath(), "");
+  assert.equal(api.extractInlineCompletionFindWord({ insertText: "— это " }), "это");
+  assert.equal(api.extractInlineCompletionFindWord({ insertText: "12,5 " }), "12,5");
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-inline-ipc-"));
   const waitForSignalFlush = () => new Promise((resolve) => setTimeout(resolve, 100));
   try {

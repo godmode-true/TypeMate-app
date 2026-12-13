@@ -26,7 +26,6 @@ class HiddenProcess {
         redirectOutput := stdoutPath != "" || stderrPath != ""
         hStdOut := 0
         hStdErr := 0
-        activeHwnd := WinExist("A")
         commandBuffer := Buffer((StrLen(command) + 1) * 2, 0)
         StrPut(command, commandBuffer, "UTF-16")
 
@@ -44,9 +43,8 @@ class HiddenProcess {
 
         startupInfo := this.StartupInfo(hStdOut, hStdErr)
         processInfo := Buffer(A_PtrSize = 8 ? 24 : 16, 0)
+        ; Keep a hidden console for tools that expect one, even when output is redirected.
         creationFlags := 0x08000000 ; CREATE_NO_WINDOW
-        if redirectOutput
-            creationFlags |= 0x00000008 ; DETACHED_PROCESS
 
         success := DllCall(
             "CreateProcessW",
@@ -80,7 +78,6 @@ class HiddenProcess {
         this.CloseHandleIfOpen(hStdOut)
         if (hStdErr != hStdOut)
             this.CloseHandleIfOpen(hStdErr)
-        this.ScheduleFocusRestore(activeHwnd, pid)
 
         if waitForExit {
             ; Slice the wait so AHK can still service hotkeys/timers while Sage/ffmpeg/etc run.
@@ -181,42 +178,5 @@ class HiddenProcess {
     static CloseHandleIfOpen(handle) {
         if handle && handle != -1
             try DllCall("CloseHandle", "Ptr", handle)
-    }
-
-    static ScheduleFocusRestore(activeHwnd, pid) {
-        if !activeHwnd
-            return
-
-        for delay in [60, 250, 750, 1500, 3000, 6000, 10000]
-            SetTimer(ObjBindMethod(this, "RestoreFocusIfStolen", activeHwnd, pid), -delay)
-    }
-
-    static RestoreFocusIfStolen(activeHwnd, pid, *) {
-        if !activeHwnd || !WinExist("ahk_id " activeHwnd)
-            return
-
-        currentHwnd := WinExist("A")
-        if !currentHwnd || currentHwnd = activeHwnd
-            return
-
-        try currentPid := WinGetPID("ahk_id " currentHwnd)
-        catch
-            return
-
-        if (pid && currentPid = pid) || this.IsBackgroundProcess(currentHwnd)
-            try WinActivate("ahk_id " activeHwnd)
-    }
-
-    static IsBackgroundProcess(hwnd) {
-        try processName := StrLower(WinGetProcessName("ahk_id " hwnd))
-        catch
-            return false
-
-        switch processName {
-            case "cmd.exe", "conhost.exe", "openconsole.exe", "powershell.exe", "pwsh.exe", "wt.exe", "windowsterminal.exe", "winget.exe", "vibe.exe", "sona.exe", "ffmpeg.exe", "tar.exe", "python.exe", "py.exe":
-                return true
-            default:
-                return false
-        }
     }
 }

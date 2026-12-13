@@ -1,18 +1,14 @@
 class NamesManager {
-    static section := "Names"
-    static featureEnabledKey := "__enabled"
     static namesPath := ""
     static namesFileSnapshot := ""
     static names := []
     static participantCount := 12
-    static featureEnabled := true
     static namesLockTimeoutMs := 1500
     static namesLockStaleSeconds := 10
 
     static Init() {
         DirCreate(AppPaths.PersistentUserDataDir())
         this.namesPath := AppPaths.NamesFile()
-        this.featureEnabled := this.ReadFeatureEnabled()
         this.names := this.LoadNames()
         legacyMigrationPending := this.LegacyMigrationPending()
         changed := this.PurgeLegacyDictionary()
@@ -24,32 +20,6 @@ class NamesManager {
             this.SaveNames()
         if legacyMigrationPending
             this.MarkLegacyMigrationComplete()
-    }
-
-    static SettingsPath() {
-        return AppPaths.UserDataFile("settings.ini")
-    }
-
-    static IsFeatureEnabled() {
-        this.EnsureLoaded()
-        return this.featureEnabled
-    }
-
-    static SetFeatureEnabled(enabled) {
-        this.EnsureLoaded()
-        enabled := !!enabled
-        this.featureEnabled := enabled
-        IniWrite(enabled ? "1" : "0", this.SettingsPath(), this.section, this.featureEnabledKey)
-        return enabled
-    }
-
-    static ReadFeatureEnabled() {
-        value := IniRead(this.SettingsPath(), this.section, this.featureEnabledKey, "__missing__")
-        if (value = "__missing__")
-            value := "1"
-        enabled := value != "0"
-        IniWrite(enabled ? "1" : "0", this.SettingsPath(), this.section, this.featureEnabledKey)
-        return enabled
     }
 
     static DefaultNames() {
@@ -154,7 +124,6 @@ class NamesManager {
         if (this.namesPath = "") {
             DirCreate(AppPaths.PersistentUserDataDir())
             this.namesPath := AppPaths.NamesFile()
-            this.featureEnabled := this.ReadFeatureEnabled()
         }
         if (this.names.Length = 0)
             this.names := this.LoadNames()
@@ -251,8 +220,6 @@ class NamesManager {
     }
 
     static ChangeName(i) {
-        if !this.IsFeatureEnabled()
-            return
         this.EnsureLoaded()
         targetHwnd := WinExist("A")
         assignmentFile := this.ActiveAssignmentFile(targetHwnd)
@@ -282,11 +249,11 @@ class NamesManager {
         result.preserveDrafts := true
         try Dashboard.PostNamesResult(result)
 
-        try NotificationCenter.Show("Участник сохранен", "Участник " i " — " name, "success")
+        message := "Участник " i " — " name
         if (duplicate)
-            try NotificationCenter.Show("Имя уже в словаре", "«" name "» уже используется.", "info")
+            message .= ". Это имя уже используется."
+        try NotificationCenter.Show("Участник сохранен", message, "success")
         this.MaybeInsertSavedNameAtVSCodeLineStart(targetHwnd, name)
-        HotstringGuard.Reset()
     }
 
     static MaybeInsertSavedNameAtVSCodeLineStart(targetHwnd, name) {
@@ -831,7 +798,7 @@ class NamesManager {
         selectedPath := ""
         try {
             try Dashboard.BeginNativeDialog()
-            selectedPath := FileSelect(1, , "Импортирование списка участников", "Текст (*.txt)")
+            selectedPath := FileSelect(1, , "Импорт участников из TXT", "Текст (*.txt)")
         } finally {
             try Dashboard.EndNativeDialog()
         }
@@ -842,32 +809,46 @@ class NamesManager {
             if !FileExist(selectedPath)
                 return this.Snapshot(false, "Файл не найден.")
 
-            content := FileRead(selectedPath, "UTF-8")
-            if (Trim(content, " `t`r`n" Chr(0xFEFF)) = "")
-                return this.Snapshot(false, "Файл с именами пуст.")
-            result := this.SetNamesFromText(content)
-            result.message := "Имена участников импортированы."
-            return result
+            return this.ImportAssignments(FileRead(selectedPath, "UTF-8"))
         } catch as err {
             return this.Snapshot(false, "Не удалось импортировать имена: " err.Message)
         }
     }
 
+    static ImportAssignments(content) {
+        ; Older TXT files may contain the personal dictionary after the last shortcut.
+        defaults := this.DefaultNames()
+        rows := StrSplit(StrReplace(this.RepairLiteralNewlines(content), "`r`n", "`n"), ["`r", "`n"], , defaults.Length + 1)
+        if (rows.Length > defaults.Length)
+            rows.Pop()
+        for index, row in rows {
+            if RegExMatch(RegExReplace(Trim(row), "[:：]+$"), "[:：" Chr(0xFFFD) "]")
+                return this.Snapshot(false, "Проверьте строку " index ". В каждой строке должно быть только имя участника.")
+        }
+        assignments := this.NormalizeNamesArray(rows)
+        if (this.AssignmentText(assignments) = this.AssignmentText(defaults))
+            return this.Snapshot(false, "В файле нет назначенных участников. Текущие имена сохранены.")
+        result := this.SetNamesFromText(this.AssignmentText(assignments))
+        result.message := "Имена участников импортированы."
+        return result
+    }
+
     static ExportToFile(versionId := "") {
-        this.EnsureLoaded()
-        sourcePath := this.namesPath
-        versionContent := ""
+        this.RefreshExternalChanges()
+        names := this.names
         if (versionId != "") {
-            sourcePath := this.HistoryVersionPath(versionId)
-            versionContent := this.ReadStableNamesText(sourcePath)
+            versionContent := this.ReadStableNamesText(this.HistoryVersionPath(versionId))
             if !this.IsUsableNamesContent(versionContent)
                 return this.Snapshot(false, "Эта версия недоступна.")
+            names := this.NamesFromText(versionContent)
         }
+        if (this.AssignmentText(names) = this.AssignmentText(this.DefaultNames()))
+            return this.Snapshot(false, "Для экспорта назначьте хотя бы одно имя участника.")
         defaultPath := A_Desktop "\typemate-participants" (versionId = "" ? "" : "-" SubStr(versionId, 1, 13)) ".txt"
         selectedPath := ""
         try {
             try Dashboard.BeginNativeDialog()
-            selectedPath := FileSelect("S", defaultPath, "Экспортировать имена участников", "Текст (*.txt)")
+            selectedPath := FileSelect("S", defaultPath, "Экспорт участников в TXT", "Текст (*.txt)")
         } finally {
             try Dashboard.EndNativeDialog()
         }
@@ -878,15 +859,27 @@ class NamesManager {
         if (ext = "")
             selectedPath .= ".txt"
 
+        return this.ExportAssignments(selectedPath, names)
+    }
+
+    static ExportAssignments(selectedPath, names) {
         try {
-            if (StrLower(selectedPath) = StrLower(this.namesPath) || StrLower(selectedPath) = StrLower(this.namesPath ".context")
-                || InStr(StrLower(selectedPath), StrLower(this.namesPath ".history\")) = 1)
-                return this.Snapshot(false, "Выберите отдельный файл для экспорта.")
-            if (versionId = "")
-                FileCopy(sourcePath, selectedPath, true)
-            else if !AppUtil.WriteTextAtomic(selectedPath, this.AssignmentText(this.NamesFromText(versionContent)))
+            if (selectedPath = this.namesPath || selectedPath = this.NamesBackupPath()
+                || selectedPath = this.NamesLockPath() || selectedPath = this.namesPath ".context"
+                || InStr(selectedPath, this.namesPath ".history\") = 1)
+                return this.Snapshot(false, "Выберите отдельный файл для экспорта участников.")
+            ; Blank rows keep each name on its shortcut, including a leading gap.
+            rows := []
+            for index, defaultName in this.DefaultNames() {
+                name := names.Length >= index ? names[index] : ""
+                rows.Push(name = defaultName ? "" : name)
+            }
+            content := RTrim(this.NamesContent(rows), "`r`n")
+            if (content = "")
+                return this.Snapshot(false, "Для экспорта назначьте хотя бы одно имя участника.")
+            if !AppUtil.WriteTextAtomic(selectedPath, content "`n")
                 throw Error("Не удалось записать файл с назначениями.")
-            return this.Snapshot(true, "Имена участников экспортированы.")
+            return this.Snapshot(true, "Назначенные имена сохранены в TXT.")
         } catch as err {
             return this.Snapshot(false, "Не удалось экспортировать имена: " err.Message)
         }

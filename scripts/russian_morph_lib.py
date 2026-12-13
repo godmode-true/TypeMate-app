@@ -1286,6 +1286,113 @@ def propose_word_forms(find: str, replacement: str) -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
+@lru_cache(maxsize=1)
+def _dictionary_analyzer():
+    # Older installations still support single-word additions.
+    try:
+        from rumorph import Analyzer
+    except ImportError:
+        return None
+    return Analyzer()
+
+
+def _predicted_verb(analyses):
+    # A short participle and a finite verb may be the same word (чекаем).
+    # Count support for a lemma, not for a particular grammatical reading.
+    for entry in analyses:
+        if entry.source != "guess" or entry.pos != "VERB" or entry.feats.get("VerbForm") not in {"Fin", "Inf"}:
+            continue
+        if sum(a.prob for a in analyses if a.pos == "VERB" and a.lemma == entry.lemma) >= 0.9:
+            return entry
+    return None
+
+
+def _dictionary_family(word: str) -> tuple[str, list[str]]:
+    """Return the headword and full spellings, keeping the user's spelling first."""
+    exact = word, [word]
+    if not _CYRILLIC_WORD.fullmatch(word) or len(word) < 4 or not (word.islower() or word.istitle()):
+        return exact
+    analyzer = _dictionary_analyzer()
+    if analyzer is None:
+        return exact
+    entries = [a for a in analyzer.analyze(word) if a.source == "dictionary"]
+    if entries:
+        if len({(a.lemma, a.pos, a.feats.get("NameType"), a.feats.get("Aspect")) for a in entries}) != 1:
+            return exact
+        entry = entries[0]
+    else:
+        # New colloquial verbs are often absent from the published dictionary.
+        # Require both the input and its infinitive to lead to the same verb.
+        entry = _predicted_verb(analyzer.analyze(word.lower()))
+        if not entry:
+            return exact
+        infinitive = _predicted_verb(analyzer.analyze(entry.lemma))
+        if not infinitive or infinitive.lemma != entry.lemma or infinitive.feats.get("VerbForm") != "Inf":
+            return exact
+        entry = infinitive
+    if entry.pos not in {"NOUN", "ADJ", "PROPN", "VERB"}:
+        return exact
+    if entry.pos == "PROPN" and (
+        not word.istitle() or normalize_word(entry.lemma) != normalize_word(word.lower())
+        or entry.feats.get("NameType") not in {"Giv", "Geo"}
+        or len({a.feats.get("Gender") for a in entries}) > 1
+    ):
+        return exact
+    if entry.pos != "PROPN" and any(a.feats.get("Variant") == "Short" for a in entries):
+        return exact
+
+    key = normalize_word(word.lower())
+    forms = {key: word}
+    matched = False
+    for form in entry.forms():
+        if form.pos != entry.pos or form.lemma != entry.lemma or form.source != entry.source:
+            continue
+        if form.labels & {"Erro", "Dist", "Arch"} or (form.source == "dictionary" and "Infr" in form.labels):
+            continue
+        if entry.pos == "VERB":
+            # Avoid hundreds of participles and unrelated reflexive derivatives.
+            if form.feats.get("VerbForm") not in {"Inf", "Fin"} or form.feats.get("Voice") != entry.feats.get("Voice"):
+                continue
+            if form.feats.get("Aspect") != entry.feats.get("Aspect"):
+                continue
+            if form.word != entry.lemma and (form.labels ^ entry.labels) & {"tran", "intr"}:
+                continue
+            if entry.source == "guess":
+                reverse = _predicted_verb(analyzer.analyze(form.word))
+                if not reverse or reverse.lemma != entry.lemma:
+                    continue
+        elif form.feats.get("Case") not in {"Nom", "Gen", "Dat", "Acc", "Ins", "Loc"}:
+            continue
+        if entry.pos == "PROPN" and form.feats.get("Number") != "Sing":
+            continue
+        if form.feats.get("Variant") or form.feats.get("Degree", "Pos") != "Pos":
+            continue
+        if _CYRILLIC_WORD.fullmatch(form.word) and 4 <= len(form.word) <= 64:
+            form_key = normalize_word(form.word.lower())
+            matched |= form_key == key
+            forms.setdefault(form_key, preserve_case(word, form.word))
+    if not matched or len(forms) > 32:
+        return exact
+    return forms.get(normalize_word(entry.lemma.lower()), word), list(forms.values())
+
+
+def dictionary_forms(word: str) -> list[str]:
+    return _dictionary_family(word)[1]
+
+
+def dictionary_families(words: list[str]) -> list[list[str]]:
+    # One local process for the whole menu. Reconstruct groups from the plain
+    # word list so old entries and manual edits need no metadata or migration.
+    families = {}
+    for word in words:
+        head, forms = _dictionary_family(word)
+        if len(forms) > 1:
+            family = [head] + [form for form in forms if form != head]
+            signature = frozenset(normalize_word(form.lower()) for form in forms)
+            families.setdefault(signature, family)
+    return list(families.values())
+
+
 def engine_ready() -> bool:
     try:
         _get_morph()
@@ -1302,6 +1409,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "Usage:\n"
             "  russian-morph-cli.py propose <find> <replacement>\n"
+            "  russian-morph-cli.py dictionary <word>\n"
+            "  russian-morph-cli.py dictionary-families < words.json\n"
             "  russian-morph-cli.py similar <find1||find2> <document-path> [limit]\n"
             "  russian-morph-cli.py ready",
             file=sys.stderr,
@@ -1312,6 +1421,17 @@ def main(argv: list[str] | None = None) -> int:
     if command == "ready":
         print(json.dumps({"ok": engine_ready(), "engine": "pymorphy3"}, ensure_ascii=False))
         return 0 if engine_ready() else 1
+
+    if command == "dictionary" and len(args) == 2:
+        print(json.dumps({"forms": dictionary_forms(args[1])}, ensure_ascii=False))
+        return 0
+
+    if command == "dictionary-families" and len(args) == 1:
+        words = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        if not isinstance(words, list) or not all(isinstance(w, str) for w in words):
+            return 2
+        print(json.dumps(dictionary_families(words), ensure_ascii=False))
+        return 0
 
     if command == "similar" and len(args) >= 3:
         try:

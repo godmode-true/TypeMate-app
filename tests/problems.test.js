@@ -5,20 +5,11 @@ const {
   assert,
   childProcess,
   config,
-  duplicates,
-  escapeRegExp,
   fs,
-  hyphenPlan,
-  hyphenSuffixRules,
-  os,
-  parseJsonc,
   path,
   repeatedWords,
   sourceHasStatusBarCommand,
   textDocument,
-  insertionChange,
-  capitalizationPlan,
-  assertCapPlan,
 } = require("./helpers");
 
 
@@ -172,7 +163,7 @@ test("problem navigation commands are contributed", () => {
   assert.equal(packageJson.contributes.configuration.properties["typemate.sageCorrectionTimeoutMs"].default, 45000);
   assert.equal(packageJson.contributes.configuration.properties["typemate.sageModelId"].default, "ai-forever/sage-fredt5-distilled-95m");
   assert.equal(packageJson.contributes.configuration.properties["typemate.sageCheckScope"].default, "paragraph");
-  assert.equal(packageJson.contributes.configuration.properties["typemate.sageBatchSize"].default, 1);
+  assert.equal(packageJson.contributes.configuration.properties["typemate.sageBatchSize"].default, 4);
   assert.equal(packageJson.contributes.configuration.properties["typemate.sageBatchSize"].maximum, 32);
   assert.equal(packageJson.contributes.configuration.properties["typemate.sageThreads"].default, "auto");
   assert.equal(packageJson.contributes.configuration.properties["typemate.sageProcessPriority"].default, "normal");
@@ -724,7 +715,10 @@ test("Sage service prefers a windowless Python launcher on Windows", () => {
   assert.match(serviceSource, /detached:\s*process\.platform !== "win32"/u);
   assert.match(serviceSource, /windowsHide:\s*true/u);
   assert.match(serviceSource, /DEFAULT_MODEL_ID = "ai-forever\/sage-fredt5-distilled-95m"/u);
-  assert.match(serviceSource, /DEFAULT_SAGE_BATCH_SIZE = 1/u);
+  assert.equal(
+    require("../vscode-extension/typemate-vscode/lib/sage-correction-service").DEFAULT_SAGE_BATCH_SIZE,
+    packageJson.contributes.configuration.properties["typemate.sageBatchSize"].default,
+  );
   assert.match(serviceSource, /function resolveSageBatchSize\(/u);
   assert.match(serviceSource, /TYPEMATE_SAGE_THREADS:\s*threads/u);
   assert.match(serviceSource, /applyWindowsSageProcessPriority\(child,\s*serviceState\.processPriority\)/u);
@@ -741,7 +735,7 @@ test("Sage document scan and backend use real batch inference", () => {
   assert.match(sageProblemsSource, /configureSageCorrectionService\(\{[\s\S]*batchSize:[\s\S]*threads:[\s\S]*processPriority:/u);
   assert.match(sageProblemsSource, /readSageTargetOptions\(config\)/u);
   assert.match(sageProblemsSource, /collectDocumentSageTargets\(document,\s*readSageTargetOptions\(config\)\)/u);
-  assert.match(sageProblemsSource, /scanSageTargetBatch\(document,\s*\[targets\[index\]\],\s*generation,\s*timeoutMs\)/u);
+  assert.match(sageProblemsSource, /scanSageTargetBatch\(document,\s*batch,\s*generation,\s*timeoutMs\)/u);
   assert.match(sageProblemsSource, /bounceSharedSageServerAfterStuckRequest/u);
   assert.match(sageProblemsSource, /state\.targets = targets/u);
   assert.match(sageProblemsSource, /function canContinueSageDocumentScan\(state\)/u);
@@ -750,14 +744,13 @@ test("Sage document scan and backend use real batch inference", () => {
   assert.match(sageProblemsSource, /runSageDocumentScan\(document,\s*config,\s*targets,\s*generation,\s*scanned\)/u);
   assert.match(sageProblemsSource, /async function restartCurrentSageDocumentScan\(/u);
   assert.match(sageProblemsSource, /async function scanSageTargetBatch\(/u);
-  assert.match(sageProblemsSource, /requestSageCorrections\(\s*items\.map\(\(item\) => item\.payload\.requestText\)/u);
+  assert.match(sageProblemsSource, /requestSageCorrections\(items\.map\(\(target\) => target\.text\)/u);
   assert.doesNotMatch(sageProblemsSource, /promptDeleteMediaAfterSage|requestTypeMateDeleteJob/u);
 
   assert.match(sageLibSource, /def generate_corrections\(/u);
   assert.match(sageLibSource, /def _generate_correction_batch\(/u);
   assert.match(sageLibSource, /DEFAULT_MODEL_ID = "ai-forever\/sage-fredt5-distilled-95m"/u);
-  assert.match(sageLibSource, /FAST_MODEL_ID = "ai-forever\/sage-fredt5-distilled-95m"/u);
-  assert.match(sageLibSource, /FALLBACK_MODEL_ID = "ai-forever\/sage-fredt5-distilled-95m"/u);
+  assert.doesNotMatch(sageLibSource, /(?:FAST|FALLBACK)_MODEL_ID/u);
   assert.match(sageLibSource, /def prepare_sage_model_for_device\(/u);
   assert.match(sageLibSource, /torch\.cuda\.is_bf16_supported\(\)/u);
   assert.match(sageLibSource, /dtype=torch\.bfloat16/u);
@@ -878,6 +871,7 @@ test("Sage punctuation diff keeps only low-risk comma suggestions", () => {
     ? ["-X", "utf8", "-c", pythonScript]
     : ["-3", "-X", "utf8", "-c", pythonScript];
   const pythonResult = childProcess.execFileSync(pythonCommand, pythonArgs, {
+    windowsHide: true,
     cwd: path.resolve(__dirname, ".."),
     encoding: "utf8",
   });
@@ -1239,6 +1233,10 @@ test("unknown speaker name check uses participant names and skips technical labe
 test("reference names recognise native spellings and leave unfamiliar labels for review", () => {
   const document = textDocument([
     "Аружан: Да.",
+    "Арианұр: Да.",
+    "Дьулуур: Да.",
+    "Белек‑Айым: Да.",
+    "Нектария: Да.",
     "Нилуфар: Да.",
     "Бобомурод: Да.",
     "Абдулази: Да.",
@@ -2029,6 +2027,10 @@ test("quick fix target ignores missing punctuation in the active paragraph", () 
   const visible = api.filterVisibleDocumentProblems([typo, paragraph], editor);
   const { findQuickFixTarget } = require("../vscode-extension/typemate-vscode/lib/problem-fix-utils");
   assert.equal(findQuickFixTarget(document, visible, editor.selection.active), typo);
+  assert.equal(findQuickFixTarget(document, visible, { line: 0, character: 0 }), null);
+  assert.equal(findQuickFixTarget(document, visible, { line: 1, character: 5 }), null);
+  const spanning = { ...typo, end: { line: 1, character: 3 } };
+  assert.equal(findQuickFixTarget(document, [spanning], { line: 1, character: 5 }), null);
 });
 
 test("quick fix suggestions cover punctuation, delete-word, and avoid sage duplicates", async () => {
@@ -2174,35 +2176,17 @@ test("quick fix suggestions cover punctuation, delete-word, and avoid sage dupli
   }
 });
 
-test("diagnostics hide paragraph punctuation for the active paragraph", () => {
-  const document = textDocument(["Модератор: первая строка", "без завершения", ""]);
+test("paragraph punctuation is hidden during typing and shown when the cursor leaves the paragraph", () => {
+  const document = textDocument(["Модератор: первая строка", "без завершения", "", "Респондент: Да."]);
   const problems = api.collectDocumentProblems(document, { paragraphPunctuationCheckEnabled: true });
   const paragraph = problems.find((problem) => problem.kind === "paragraphPunctuation");
   assert.ok(paragraph);
-
-  const Module = require("node:module");
-  const originalLoad = Module._load;
-  Module._load = function mockLoad(request) {
-    if (request === "vscode") {
-      return {
-        window: {
-          activeTextEditor: {
-            document,
-            selection: { active: { line: 0, character: 5 } },
-          },
-        },
-      };
-    }
-    return originalLoad.apply(this, arguments);
-  };
-  try {
-    delete require.cache[require.resolve("../vscode-extension/typemate-vscode/lib/problem-diagnostics")];
-    const { visibleDiagnosticProblems } = require("../vscode-extension/typemate-vscode/lib/problem-diagnostics");
-    assert.equal(visibleDiagnosticProblems(document, problems).some((problem) => problem === paragraph), false);
-  } finally {
-    Module._load = originalLoad;
-    delete require.cache[require.resolve("../vscode-extension/typemate-vscode/lib/problem-diagnostics")];
-  }
+  const visible = (line) => api.filterVisibleDocumentProblems(problems, {
+    document, selection: { active: { line, character: 5 } },
+  }).includes(paragraph);
+  assert.equal(visible(0), false);
+  assert.equal(visible(1), false);
+  assert.equal(visible(3), true);
 });
 
 test("navigable problem navigation keeps a stable count and index", () => {
@@ -2212,7 +2196,6 @@ test("navigable problem navigation keeps a stable count and index", () => {
     "Айзере: Нет",
     "",
   ]);
-  const config = { get: () => true };
   const allProblems = api.collectDocumentProblems(document);
   assert.equal(allProblems.length, 3);
 

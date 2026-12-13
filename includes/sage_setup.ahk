@@ -1,8 +1,6 @@
 class SageSetup {
     static settingsSection := "Sage"
     static defaultModelId := "ai-forever/sage-fredt5-distilled-95m"
-    static defaultFastModelId := "ai-forever/sage-fredt5-distilled-95m"
-    static fallbackModelId := "ai-forever/sage-fredt5-distilled-95m"
     static setupPid := 0
     static serverPid := 0
     static serverStarting := false
@@ -143,11 +141,6 @@ class SageSetup {
     static ModelId() {
         value := IniRead(this.SettingsPath(), this.settingsSection, "modelId", this.defaultModelId)
         return value != "" ? value : this.defaultModelId
-    }
-
-    static FastModelId() {
-        value := IniRead(this.SettingsPath(), this.settingsSection, "fastModelId", this.defaultFastModelId)
-        return value != "" ? value : this.defaultFastModelId
     }
 
     static SettingsPath() {
@@ -424,7 +417,6 @@ class SageSetup {
                 . this.QuoteArg(scriptPath)
                 . " -ProgressPath " this.QuoteArg(this.ProgressPath())
                 . " -ModelId " this.QuoteArg(this.ModelId())
-                . " -FastModelId " this.QuoteArg(this.FastModelId())
                 . " -LogPath " this.QuoteArg(logPath)
                 . " -DownloadScriptPath " this.QuoteArg(this.DownloadModelScriptPath())
             HiddenProcess.Run(command, this.InstallDir(), &pid)
@@ -774,19 +766,10 @@ class SageSetup {
         return lock
     }
 
-    static FindRunningSageServerPid() {
-        try {
-            for process in ComObjGet("winmgmts:").ExecQuery(
-                "Select ProcessId, CommandLine from Win32_Process where Name='python.exe' or Name='pythonw.exe' or Name='pyw.exe'"
-            ) {
-                commandLine := process.CommandLine
-                if (commandLine != "" && InStr(commandLine, "sage-correction-server"))
-                    return Integer(process.ProcessId)
-            }
-        } catch {
-            return 0
-        }
-        return 0
+    static ClientPython() {
+        ; The server has already started. Skip the version probe for its installed interpreter.
+        marker := this.ReadReadyMarker()
+        return marker.python != "" && FileExist(marker.python) ? this.QuoteArg(marker.python) : this.FindPython()
     }
 
     static IsServerRunning() {
@@ -808,8 +791,8 @@ class SageSetup {
             return this.pingReadyUntilTick && A_TickCount < this.pingReadyUntilTick
 
         clientPath := this.ClientScriptPath()
-        installed := this.FindInstallation()
-        if (clientPath = "" || installed.python = "")
+        python := this.ClientPython()
+        if (clientPath = "" || python = "")
             return false
 
         tempDir := AppPaths.UserDataDir() "\sage-temp"
@@ -821,8 +804,7 @@ class SageSetup {
         try {
             try FileDelete(outPath)
             try FileDelete(errPath)
-            ; installed.python is already QuoteArg'd by FindPython().
-            command := installed.python " " this.QuoteArg(clientPath)
+            command := python " " this.QuoteArg(clientPath)
                 . " --endpoint-file " this.QuoteArg(this.EndpointFilePath())
                 . " --ping"
             exitCode := HiddenProcess.RunWithOutputWait(command, tempDir, outPath, errPath, 12000)
@@ -848,7 +830,7 @@ class SageSetup {
 
         ; Reentrancy guard: the Sleep loops below yield to other AHK timers and
         ; hotkeys, so a second trigger could otherwise enter during the model
-        ; load window and spawn a duplicate 1.7B server. If a start is already in
+        ; load window and spawn a duplicate server. If a start is already in
         ; progress, just wait for it instead of launching another process.
         if this.serverStarting {
             deadline := A_TickCount + timeoutMs
@@ -882,85 +864,21 @@ class SageSetup {
         if (serverPath = "" || clientPath = "")
             return false
 
-        ; Reuse a live server only when it is already serving the configured
-        ; accurate model. If the model changed (e.g. an upgrade switched the
-        ; default from the 95M model to sage-fredt5-large), the old process is
-        ; killed and restarted so the new model actually takes effect.
+        ; Only wait for a peer using this profile. The Python starter owns the
+        ; exclusive lock and will refuse to load a second copy if VS Code races us.
         endpoint := this.ReadServerEndpoint()
-        endpointModel := endpoint.Has("model") ? endpoint["model"] : ""
-        modelMatches := (endpointModel = "" || endpointModel = this.ModelId())
-        if endpoint.Has("pid") && endpoint["pid"] && ProcessExist(endpoint["pid"]) && modelMatches {
-            this.serverPid := endpoint["pid"]
-            deadline := A_TickCount + Min(timeoutMs, 15000)
-            while (A_TickCount < deadline) {
-                if (cancelCallback != "" && cancelCallback.Call())
-                    return false
-                if this.IsServerRunning()
-                    return true
-                Sleep 300
-            }
-        }
-
         starting := this.ReadStartingLock()
-        if starting.Has("pid") && starting["pid"] && ProcessExist(starting["pid"]) {
-            this.serverPid := starting["pid"]
-            deadline := A_TickCount + Max(timeoutMs, 300000)
-            while (A_TickCount < deadline) {
-                if (cancelCallback != "" && cancelCallback.Call())
-                    return false
-                if this.IsServerRunning()
-                    return true
-                if !ProcessExist(starting["pid"])
-                    break
-                Sleep 300
-            }
-            ; Peer is still loading the model — do not start a second copy.
-            if ProcessExist(starting["pid"])
-                return this.IsServerRunning()
-            if this.IsServerRunning()
-                return true
+        pid := starting.Get("pid", endpoint.Get("pid", 0))
+        if !pid || !ProcessExist(pid) {
+            command := installed.python " " this.QuoteArg(serverPath)
+                . " --serve --endpoint-file " this.QuoteArg(this.EndpointFilePath())
+                . " --model " this.QuoteArg(this.ModelId())
+                . " --threads auto"
+            HiddenProcess.Run(command, this.InstallDir(), &pid)
+            try ProcessSetPriority("Normal", pid)
         }
-
-        ; Last-chance guard: do not spawn a second model while any Sage
-        ; server process is still loading (endpoint not written yet).
-        existingSagePid := this.FindRunningSageServerPid()
-        if (existingSagePid) {
-            this.serverPid := existingSagePid
-            deadline := A_TickCount + Max(timeoutMs, 300000)
-            while (A_TickCount < deadline) {
-                if (cancelCallback != "" && cancelCallback.Call())
-                    return false
-                if this.IsServerRunning()
-                    return true
-                if !ProcessExist(existingSagePid)
-                    break
-                Sleep 300
-            }
-            if ProcessExist(existingSagePid)
-                return this.IsServerRunning()
-            if this.IsServerRunning()
-                return true
-        }
-
-        if endpoint.Has("pid") && endpoint["pid"] && ProcessExist(endpoint["pid"]) && !modelMatches {
-            try ProcessClose(endpoint["pid"])
-        }
-        if this.serverPid && ProcessExist(this.serverPid) {
-            try ProcessClose(this.serverPid)
-        }
-        this.serverPid := 0
-        ; Do not delete a live starter lock here — only clear a stale endpoint.
-        try FileDelete(this.EndpointFilePath())
-
-        command := installed.python " " this.QuoteArg(serverPath)
-            . " --serve --endpoint-file " this.QuoteArg(this.EndpointFilePath())
-            . " --model " this.QuoteArg(this.ModelId())
-            . " --threads auto"
-        HiddenProcess.Run(command, this.InstallDir(), &pid)
         this.serverPid := pid
-        try ProcessSetPriority("Normal", pid)
-
-        deadline := A_TickCount + Max(timeoutMs, 180000)
+        deadline := A_TickCount + timeoutMs
         while (A_TickCount < deadline) {
             if (cancelCallback != "" && cancelCallback.Call())
                 return false
@@ -987,10 +905,6 @@ class SageSetup {
         try FileDelete(this.StartingFilePath())
     }
 
-    static ApplyToTexts(texts, &appliedCount := 0, &reviewRows := unset, progressCallback := "", cancelCallback := "") {
-        return this.ApplyToTextsInternal(texts, &appliedCount, &reviewRows, progressCallback, cancelCallback, true)
-    }
-
     static ApplyToTextsInternal(texts, &appliedCount := 0, &reviewRows := unset, progressCallback := "", cancelCallback := "", ensureServer := true) {
         appliedCount := 0
         if IsSet(reviewRows)
@@ -998,67 +912,25 @@ class SageSetup {
         if !IsObject(texts) || texts.Length = 0
             return texts
 
-        ; One unit at a time keeps X/X honest; warm the model before the first 0/total.
-        if (texts.Length > 1) {
-            if ensureServer {
-                ready := this.EnsureReady()
-                if !ready.ok
-                    return texts
-                if !this.EnsureServerRunning()
-                    return texts
-            }
-            output := []
-            total := texts.Length
-            if (progressCallback != "")
-                progressCallback.Call(0, total)
-            index := 1
-            while (index <= total) {
-                if (cancelCallback != "" && cancelCallback.Call()) {
-                    while (index <= total) {
-                        output.Push(texts[index])
-                        index += 1
-                    }
-                    return output
-                }
-                batch := [texts[index]]
-                oneApplied := 0
-                oneRows := []
-                chunk := this.ApplyToTextsInternal(batch, &oneApplied, &oneRows, "", "", false)
-                if IsObject(chunk) && chunk.Length >= 1
-                    output.Push(chunk[1])
-                else
-                    output.Push(texts[index])
-                appliedCount += oneApplied
-                if IsSet(reviewRows) && IsObject(oneRows) {
-                    for row in oneRows
-                        reviewRows.Push(row)
-                }
-                if (progressCallback != "")
-                    progressCallback.Call(index, total)
-                index += 1
-            }
-            return output
-        }
-
+        if (cancelCallback != "" && cancelCallback.Call())
+            return texts
         if ensureServer {
             ready := this.EnsureReady()
-            if !ready.ok
+            if !ready.ok || !this.EnsureServerRunning(120000, cancelCallback)
                 return texts
-            if !this.EnsureServerRunning()
-                return texts
-            installed := ready.ready
+            python := ready.ready.python
         } else {
-            installed := this.FindInstallation()
-            if !installed.ready && !(installed.markerReady && installed.python != "" && installed.cliPath != "")
-                return texts
+            python := this.ClientPython()
         }
 
         clientPath := this.ClientScriptPath()
-        if (clientPath = "" || installed.python = "")
-            return texts
+        if (clientPath = "" || python = "")
+            throw Error("Не найден локальный клиент Sage.")
+        if (progressCallback != "")
+            progressCallback.Call(0, texts.Length)
         tempDir := AppPaths.UserDataDir() "\sage-temp"
         DirCreate(tempDir)
-        stamp := FormatTime(A_Now, "yyyyMMdd-HHmmss") "-" A_TickCount
+        stamp := ProcessExist() "-" A_TickCount
         inputPath := tempDir "\input-" stamp ".txt"
         outputPath := tempDir "\output-" stamp ".json"
         stderrPath := tempDir "\error-" stamp ".txt"
@@ -1071,38 +943,36 @@ class SageSetup {
             inputText .= (index > 1 ? "`n" : "") line
         }
 
-        try FileDelete(inputPath)
-        try FileDelete(outputPath)
-        try FileDelete(stderrPath)
-        ; UTF-8-RAW avoids a BOM on every unit — the extension never sends one.
-        try FileAppend(inputText, inputPath, "UTF-8-RAW")
-
-        ; Do not shell-redirect via cmd.exe: `> "C:\path\file"` fails with
-        ; «Синтаксическая ошибка в имени файла» and Sage never writes --output.
-        ; Same CreateProcess redirect pattern as PingServer.
-        ; installed.python is already QuoteArg'd by FindPython().
-        command := installed.python " " this.QuoteArg(clientPath)
+        command := python " " this.QuoteArg(clientPath)
             . " --endpoint-file " this.QuoteArg(this.EndpointFilePath())
             . " --input " this.QuoteArg(inputPath)
             . " --output " this.QuoteArg(outputPath)
-        exitCode := HiddenProcess.RunWithOutputWait(command, tempDir, stderrPath, stderrPath)
-        if (exitCode != 0 || !FileExist(outputPath))
-            return texts
+        try {
+            ; Never reuse an earlier response or leave transcript fragments on disk.
+            if FileExist(outputPath)
+                FileDelete(outputPath)
+            if !AppUtil.WriteTextAtomic(inputPath, inputText, "UTF-8-RAW")
+                throw Error("Не удалось подготовить текст для Sage.")
+            exitCode := HiddenProcess.RunWithOutputWait(command, tempDir, stderrPath, stderrPath)
+            if (exitCode != 0 || !FileExist(outputPath))
+                throw Error("Не удалось проверить группу субтитров в Sage.")
+            jsonLines := StrSplit(RTrim(FileRead(outputPath, "UTF-8"), "`r`n"), "`n", "`r")
+        } finally {
+            for filePath in [inputPath, outputPath, stderrPath]
+                try FileDelete(filePath)
+        }
 
-        try jsonLines := StrSplit(FileRead(outputPath, "UTF-8"), "`n", "`r")
-        catch
-            return texts
-
-        if (jsonLines.Length < texts.Length)
-            return texts
+        if (jsonLines.Length != texts.Length)
+            throw Error("Sage вернул неполную группу субтитров.")
 
         output := []
         for index, original in texts {
-            line := index <= jsonLines.Length ? Trim(StrReplace(jsonLines[index], Chr(0xFEFF))) : ""
-            item := line != "" ? this.ParseJsonObject(line) : Map()
+            item := this.ParseJsonObject(jsonLines[index])
             originalLine := StrReplace(StrReplace(StrReplace(original, "`r`n", " "), "`r", " "), "`n", " ")
+            if !item.Has("original") || StrCompare(item["original"], originalLine, true) != 0
+                throw Error("Ответ Sage не соответствует исходному субтитру.")
             ; Silent SRT polish: write the same safe suggestion spans VS Code shows.
-            if IsObject(item) && item.Has("auto_applied") && item["auto_applied"] && item.Has("applied")
+            if item.Has("auto_applied") && item["auto_applied"] && item.Has("applied")
                 && item["applied"] != "" && StrCompare(item["applied"], originalLine, true) != 0 {
                 output.Push(item["applied"])
                 appliedCount += 1
@@ -1110,7 +980,7 @@ class SageSetup {
                     reviewRows.Push({ before: originalLine, after: item["applied"], kind: "auto" })
             } else {
                 output.Push(original)
-                if IsSet(reviewRows) && IsObject(item) && item.Has("changed") && item["changed"]
+                if IsSet(reviewRows) && item.Has("changed") && item["changed"]
                     && item.Has("corrected") && item["corrected"] != ""
                     && StrCompare(item["corrected"], originalLine, true) != 0 {
                     reviewRows.Push({ before: originalLine, after: item["corrected"], kind: "suggest" })
@@ -1130,8 +1000,6 @@ class SageSetup {
             object["corrected"] := this.JsonUnescape(match[1])
         if RegExMatch(jsonText, '"applied"\s*:\s*"((?:\\.|[^"\\])*)"', &match)
             object["applied"] := this.JsonUnescape(match[1])
-        if RegExMatch(jsonText, '"accepted"\s*:\s*(true|false)', &match)
-            object["accepted"] := match[1] = "true"
         if RegExMatch(jsonText, '"auto_applied"\s*:\s*(true|false)', &match)
             object["auto_applied"] := match[1] = "true"
         if RegExMatch(jsonText, '"changed"\s*:\s*(true|false)', &match)
@@ -1140,12 +1008,16 @@ class SageSetup {
     }
 
     static JsonUnescape(value) {
-        value := StrReplace(value, '\\"', '"')
-        value := StrReplace(value, '\\n', "`n")
-        value := StrReplace(value, '\\r', "`r")
-        value := StrReplace(value, '\\t', "`t")
-        value := StrReplace(value, '\\\\', '\')
-        return value
+        ; Decode once so a literal backslash followed by "n" stays literal.
+        static escapes := Map('"', '"', "\", "\", "/", "/", "n", "`n", "t", "`t", "r", "`r", "b", "`b", "f", "`f")
+        start := 1
+        text := ""
+        while (pos := InStr(value, "\", , start)) {
+            code := SubStr(value, pos + 1, 1)
+            text .= SubStr(value, start, pos - start) escapes.Get(code, "\" code)
+            start := pos + 2
+        }
+        return text SubStr(value, start)
     }
 
     static QuoteArg(value) {

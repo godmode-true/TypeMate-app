@@ -15,6 +15,24 @@ class DashboardScriptShell {
 
                 var dashboardModalTriggers = new WeakMap();
                 var quickStartScrollTop = 0;
+                var guideReturn = null;
+
+                function toggleDashboardGuide() {
+                    if (!guideReturn) {
+                        showPanel('helpPanel', true);
+                        return;
+                    }
+                    var previous = guideReturn;
+                    showPanel(previous.panel.id, false, true, function () {
+                        dashboardContent.scrollTop = previous.top;
+                        var target = previous.focus;
+                        if (target && target.isConnected && visibleElement(target)) {
+                            target.focus({ preventScroll: true });
+                        } else {
+                            focusPanel(previous.panel.id);
+                        }
+                    });
+                }
 
                 function activeModalBackdrop() {
                     var openModals = document.querySelectorAll('.modal-backdrop:not(.is-hidden)');
@@ -37,6 +55,8 @@ class DashboardScriptShell {
                 }
 
                 function showDashboardModal(modal, initialFocus) {
+                    closeJobMenus();
+                    hideDashboardTooltip(true);
                     if (modal.classList.contains('is-hidden')) {
                         dashboardModalTriggers.set(modal, document.activeElement);
                         // The last backdrop paints above earlier dialogs at the same z-index.
@@ -188,7 +208,7 @@ class DashboardScriptShell {
                 }
 
                 function repairStructuredControlLayout() {
-                    Array.prototype.slice.call(document.querySelectorAll('.feature-control > .control-label, .dashboard-select-button > .control-label, .tab > .control-label')).forEach(function (label) {
+                    Array.prototype.slice.call(document.querySelectorAll('.dashboard-select-button > .control-label, .tab > .control-label')).forEach(function (label) {
                         var parent = label.parentElement;
                         if (!parent) {
                             return;
@@ -204,8 +224,7 @@ class DashboardScriptShell {
                     if (!element || element.querySelector(':scope > .control-label')) {
                         return;
                     }
-                    if (element.classList.contains('feature-control')
-                        || element.classList.contains('dashboard-select-button')
+                    if (element.classList.contains('dashboard-select-button')
                         || element.classList.contains('tab')) {
                         return;
                     }
@@ -268,7 +287,7 @@ class DashboardScriptShell {
                     ensureControlLabel(element);
                     var badge = document.createElement('span');
                     badge.className = 'quick-key-badge';
-                    if (element.disabled || (element.closest && element.closest('.is-feature-disabled'))) {
+                    if (element.disabled) {
                         badge.classList.add('is-inactive');
                     }
                     badge.setAttribute('aria-hidden', 'true');
@@ -354,12 +373,6 @@ class DashboardScriptShell {
                     if (visibleModal && !visibleModal.contains(element)) {
                         return false;
                     }
-                    if (element.closest && element.closest('#hotstringsPanel') && typeof isHotstringsFeatureEnabled === 'function' && !isHotstringsFeatureEnabled()) {
-                        return false;
-                    }
-                    if (element.closest && element.closest('#namesPanel') && typeof isNamesFeatureEnabled === 'function' && !isNamesFeatureEnabled()) {
-                        return false;
-                    }
                     if (element.dataset.quickFocus) {
                         var detailsHost = element.tagName === 'SUMMARY'
                             ? element.parentElement
@@ -404,7 +417,9 @@ class DashboardScriptShell {
                 }
 
                 function showPanel(panelId, moveFocus, skipRespondentCheck, onShown) {
-                    if (!skipRespondentCheck
+                    closeJobMenus();
+                    var guide = panelId === 'helpPanel' || panelId === 'quickStartPanel';
+                    if (!guide && !skipRespondentCheck
                         && panelId !== 'namesPanel'
                         && hasDirtyRespondentChanges()
                         && confirmPendingRespondentChanges(function () {
@@ -418,6 +433,12 @@ class DashboardScriptShell {
                     closeDashboardSelect();
                     var nextPanel = document.getElementById(panelId);
                     var panelChanged = nextPanel && nextPanel.classList.contains('is-hidden');
+                    if (guide && !guideReturn) {
+                        var previous = panels.find(item => !item.classList.contains('is-hidden'));
+                        guideReturn = { panel: previous || document.getElementById('jobPanel'), top: dashboardContent.scrollTop, focus: document.activeElement };
+                    } else if (!guide) {
+                        guideReturn = null;
+                    }
                     var quickStart = document.getElementById('quickStartPanel');
                     if (panelChanged && quickStart && !quickStart.classList.contains('is-hidden')) {
                         quickStartScrollTop = dashboardContent.scrollTop;
@@ -457,6 +478,10 @@ class DashboardScriptShell {
                 }
 
                 function activateShortcut(key) {
+                    if (key === '9') {
+                        toggleDashboardGuide();
+                        return true;
+                    }
                     var tab = tabs.find(function (item) {
                         return item.dataset.shortcut === key && !item.disabled;
                     });

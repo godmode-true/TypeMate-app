@@ -1,4 +1,5 @@
 class ThemedDialog {
+    static shell := {}
     static activeGui := ""
     static activeState := ""
     static numberError := "Укажите число минут больше нуля в пределах записи."
@@ -122,21 +123,16 @@ class ThemedDialog {
             if !referenceHwnd
                 referenceHwnd := WinExist("A")
 
-            WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
-            dialog := WebViewToo(this.Html(title, message, primaryText, secondaryText, details, numberInput), "", this.Script(preferCancel), false)
-            try dialog.DefaultBackgroundColor := "111318"
-            dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
+            html := this.Html(title, message, primaryText, secondaryText, details, numberInput)
+            dialog := NameInputDialog.ReuseDialog(this.shell, html, "", this.Script(preferCancel),
+                value => this.OnWebMessage(state, dialog, numberInput, value), (*) => this.ResolveWeb(state, "cancel"))
             dialog.Gui.Title := title != "" ? title : "TypeMate"
-            dialog.WebMessageReceived(ObjBindMethod(this, "OnWebMessage", state, dialog, numberInput))
-            dialog.Gui.OnEvent("Close", (*) => this.ResolveWeb(state, "cancel"), 1)
-            dialog.Gui.OnEvent("Escape", (*) => this.ResolveWeb(state, "cancel"), 1)
             dialogHwnd := dialog.Hwnd
             escHotkey := NameInputDialog.InstallEscHotkey(dialogHwnd, state)
 
             this.activeGui := dialog
             this.activeState := state
 
-            NameInputDialog.ApplyWindowChrome(dialog.Hwnd)
             if !NameInputDialog.ShowPrepared(dialog, 560, this.ContentHeight(message, details), referenceHwnd, state,
                 () => NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result != "")
@@ -151,7 +147,7 @@ class ThemedDialog {
                     lastSeq := state.layoutSeq
                     NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
                 }
-                Sleep(25)
+                NameInputDialog.WaitForEvent()
             }
 
             return state
@@ -163,12 +159,7 @@ class ThemedDialog {
                 this.activeGui := ""
             if (IsObject(this.activeState) && ObjPtr(this.activeState) = ObjPtr(state))
                 this.activeState := ""
-            try {
-                if IsObject(dialog) {
-                    try NameInputDialog.HideDialog(dialog)
-                    NameInputDialog.DestroyDialog(dialog)
-                }
-            }
+            NameInputDialog.ReleaseDialog(dialog, state)
         }
     }
 
@@ -230,12 +221,7 @@ class ThemedDialog {
         return Min(520, Max(240, height))
     }
 
-    static OnWebMessage(state, dialog, numberInput, sender, args) {
-        message := ""
-        try message := args.TryGetWebMessageAsString()
-        catch
-            return
-
+    static OnWebMessage(state, dialog, numberInput, message) {
         if NameInputDialog.ReadMeasuredWebViewLayout(state, message)
             return
 
@@ -425,7 +411,7 @@ class ThemedDialog {
             }
             resolved = true;
             try {
-                window.chrome.webview.postMessage(action);
+                chrome.webview.postMessage(action);
             } catch (error) {
                 // Ignore closed host.
             }
@@ -452,7 +438,7 @@ class ThemedDialog {
                 }
             }
 
-            window.chrome.webview.addEventListener('message', function (event) {
+            chrome.webview.addEventListener('message', function (event) {
                 const reply = event.data;
                 if (reply === 'invalid-number') {
                     updatePreview(null, '', true);
@@ -466,7 +452,7 @@ class ThemedDialog {
                 previewId += 1;
                 confirmButton.disabled = true;
                 if (numberInput.value.trim()) {
-                    window.chrome.webview.postMessage('number-preview|' + previewId + '|' + numberInput.value);
+                    chrome.webview.postMessage('number-preview|' + previewId + '|' + numberInput.value);
                 } else {
                     updatePreview(null, '', false);
                 }
@@ -475,7 +461,7 @@ class ThemedDialog {
         if (confirmButton) {
             confirmButton.addEventListener('click', function () {
                 if (numberInput && !resolved) {
-                    window.chrome.webview.postMessage('number|' + numberInput.value);
+                    chrome.webview.postMessage('number|' + numberInput.value);
                 } else {
                     post('confirm');
                 }
@@ -491,7 +477,7 @@ class ThemedDialog {
             } else if (event.key === 'Enter' && !event.target.closest?.('button')) {
                 event.preventDefault();
                 if (numberInput && event.target === numberInput && numberInput.value.trim() && !resolved) {
-                    window.chrome.webview.postMessage('number|' + numberInput.value);
+                    chrome.webview.postMessage('number|' + numberInput.value);
                 } else {
                     defaultButton.click();
                 }

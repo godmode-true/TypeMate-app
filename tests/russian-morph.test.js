@@ -18,7 +18,7 @@ function resolvePython() {
     ? path.join(process.env.APPDATA, "TypeMate", "Sage", "sage.ready")
     : "";
   if (markerPath && fs.existsSync(markerPath)) {
-    const match = fs.readFileSync(markerPath, "utf8").match(/^python=(.+)$/mu);
+    const match = fs.readFileSync(markerPath, "utf8").replace(/^\uFEFF/u, "").match(/^python=(.+)$/mu);
     if (match && fs.existsSync(match[1].trim())) {
       return match[1].trim();
     }
@@ -28,8 +28,60 @@ function resolvePython() {
 
 const pythonCommand = resolvePython();
 
+test("dictionary additions expand attested forms without guessing names or acronyms", () => {
+  const result = spawnSync(pythonCommand, ["-X", "utf8", "-c", `
+import sys
+sys.path.insert(0, ${JSON.stringify(path.dirname(libPath))})
+import russian_morph_lib as morph
+forms = morph.dictionary_forms
+for word in ("Сауле", "Мырзайым", "Камила", "Алматы", "ОСМС", "Red Bull", "производетля"):
+    assert forms(word) == [word], (word, forms(word))
+if morph._dictionary_analyzer() is not None:
+    assert {"Шымкенте", "Шымкентом"} <= set(forms("Шымкент"))
+    assert {"синяя", "синее", "синими"} <= set(forms("синий"))
+    assert {"футболку", "футболками"} <= set(forms("футболка"))
+morph._dictionary_analyzer = lambda: None
+assert forms("футболка") == ["футболка"]
+assert forms("чекает") == ["чекает"]
+`], { windowsHide: true, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("personal vocabulary expands regular and colloquial verbs and rejects unrelated forms", (t) => {
+  const result = spawnSync(pythonCommand, ["-X", "utf8", "-c", `
+import sys
+sys.path.insert(0, ${JSON.stringify(path.dirname(libPath))})
+import russian_morph_lib as m
+if m._dictionary_analyzer() is None:
+    sys.exit(77)
+forms = m.dictionary_forms
+expected = set("чекать чекаю чекаешь чекает чекаем чекаете чекают чекал чекала чекало чекали чекай чекайте".split())
+for word in expected:
+    assert forms(word)[0] == word and set(forms(word)) == expected, (word, forms(word))
+assert {"Чекаешь", "Чекать"} <= set(forms("Чекает"))
+assert {"лайкать", "лайкаю"} <= set(forms("лайкает"))
+assert "лайчу" not in forms("лайкает")
+assert "смотрят" in forms("смотрю") and "смотрют" not in forms("смотрю")
+assert "пишешь" in forms("пишу") and "писаю" not in forms("пишу")
+assert forms("еду") == ["еду"]
+assert forms("чекающий") == ["чекающий"]
+assert forms("ЧЕКАЕТ") == ["ЧЕКАЕТ"]
+assert "чекает" not in forms("чекаются")
+`], { windowsHide: true, encoding: "utf8" });
+  if (result.status === 77) return t.skip("rumorph is not installed");
+  assert.equal(result.status, 0, result.stderr);
+  const batch = spawnSync(pythonCommand, [cliPath, "dictionary-families"], {
+    input: JSON.stringify(["чекаете", "чекает", "хайкинга", "хайкинг", "ОСМС"]), windowsHide: true, encoding: "utf8",
+  });
+  assert.equal(batch.status, 0, batch.stderr);
+  const groups = JSON.parse(batch.stdout);
+  assert.deepEqual(groups.map(([head]) => head).sort(), ["хайкинг", "чекать"]);
+  assert.ok(groups.find(([head]) => head === "чекать").includes("чекаю"));
+});
+
 function runPropose(find, replacement) {
   const result = spawnSync(pythonCommand, [cliPath, "propose", find, replacement], {
+    windowsHide: true,
     cwd: path.join(repoRoot, "scripts"),
     encoding: "utf8",
     timeout: 30000,
@@ -40,6 +92,7 @@ function runPropose(find, replacement) {
 
 function runSimilar(findTerms, documentPath, limit = 5) {
   const result = spawnSync(pythonCommand, [cliPath, "similar", findTerms.join("||"), documentPath, String(limit)], {
+    windowsHide: true,
     cwd: path.join(repoRoot, "scripts"),
     encoding: "utf8",
     timeout: 30000,
@@ -251,6 +304,7 @@ test("morph propose works under Windows ANSI stdout encoding", () => {
   const env = { ...process.env, PYTHONIOENCODING: "cp1252", PYTHONUTF8: "0" };
   delete env.PYTHONLEGACYWINDOWSSTDIO;
   const result = spawnSync(pythonCommand, [cliPath, "propose", "виктоза", "Виктоза"], {
+    windowsHide: true,
     cwd: path.join(repoRoot, "scripts"),
     encoding: "utf8",
     timeout: 30000,

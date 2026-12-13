@@ -12,20 +12,9 @@ class HotstringGuard {
         this.ClearPostUndoSignal()
     }
 
-    static SyncForActiveWindow(*) {
-    }
-
-    static Shutdown(*) {
-    }
-
     static Reset(*) {
         this.ClearPostUndoSignal()
         HotstringRuntime.NotifyCatalogChanged()
-    }
-
-    static LoadAbbreviations() {
-        ; Hotstring expansion lives in the VS Code extension. Catalog reload hooks
-        ; still call this so AHK editor/settings paths keep a stable API.
     }
 
     static ClearPostUndoSignal() {

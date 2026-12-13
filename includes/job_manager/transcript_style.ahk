@@ -933,6 +933,73 @@
         return cache
     }
 
+    static RegionalTranscriptStyleEntries() {
+        entries := []
+        path := AppPaths.RegionalTermsPath()
+        if !FileExist(path)
+            return entries
+        for line in StrSplit(FileRead(path, "UTF-8"), "`n", "`r") {
+            if (line = "" || SubStr(line, 1, 1) = "#")
+                continue
+            forms := StrSplit(line, "|", " ")
+            canonical := this.TranscriptCanonicalFromHotstring(forms.RemoveAt(1))
+            if (canonical != "" && forms.Length)
+                entries.Push({ canonical: canonical, forms: forms })
+        }
+        return entries
+    }
+
+    static RegionalNameBoundaries() {
+        pairs := Map()
+        disabled := this.DisabledTranscriptStyleVariants()
+        for entry in this.RegionalTranscriptStyleEntries() {
+            parts := StrSplit(entry.canonical, " ")
+            if (parts.Length != 2 || this.IsTranscriptStyleAutomaticVariantDisabled(disabled, entry.canonical, entry.canonical))
+                continue
+            for form in this.FilterEnabledTranscriptStyleForms(entry.forms, entry.canonical, disabled) {
+                words := StrSplit(form, " ")
+                if (words.Length != 2)
+                    continue
+                ; Either half may already have been normalized within its own cue.
+                for head in [words[1], parts[1]] {
+                    for tail in [words[2], parts[2]] {
+                        key := StrLower(head " " tail)
+                        if (pairs.Has(key) && pairs[key] != entry.canonical)
+                            pairs[key] := ""
+                        else
+                            pairs[key] := entry.canonical
+                    }
+                }
+            }
+        }
+        return pairs
+    }
+
+    static RestoreNamesAcrossCues(records, pairs) {
+        if !pairs.Count
+            return
+        loop records.Length - 1 {
+            left := records[A_Index]
+            right := records[A_Index + 1]
+            if (!left.HasOwnProp("text") || !right.HasOwnProp("text")
+                || (right.HasOwnProp("boundary") && right.boundary.startsSpeakerTurn)
+                || !RegExMatch(left.text, "(?<![\p{L}\p{N}_-])[\p{L}]+$", &head)
+                || !RegExMatch(right.text, "^[\p{L}]+(?![\p{L}\p{N}_-])", &tail))
+                continue
+            name := pairs.Get(StrLower(head[0] " " tail[0]), "")
+            if (name = "" || name == head[0] " " tail[0])
+                continue
+            gap := this.SubtitleRecordStartSecond(right) - this.SubtitleRecordEndSecond(left)
+            if (gap < 0 || gap > 1.5 || this.SubtitleRecordEndSecond(left) <= 0)
+                continue
+            parts := StrSplit(name, " ")
+            left.text := SubStr(left.text, 1, head.Pos(0) - 1) parts[1]
+            right.text := parts[2] SubStr(right.text, tail.Len(0) + 1)
+            left.changed := true
+            right.changed := true
+        }
+    }
+
     static ManualTranscriptStyleEntries() {
         path := this.TranscriptStyleOverridesPath()
         if !FileExist(path)
@@ -1441,6 +1508,13 @@
             this.AddTranscriptStyleDisplayRecord(records, order, canonical, forms, "сокращения", category.name)
         }
 
+        for entry in this.RegionalTranscriptStyleEntries() {
+            forms := entry.forms.Clone()
+            forms.Push(entry.canonical)
+            this.AddTranscriptStyleDisplayRecord(records, order, entry.canonical, forms, "общий словарь",
+                "Казахстан")
+        }
+
         for canonical in this.BuiltInTranscriptStyleCanonicals() {
             if !this.HasHotstringCanonical(canonical)
                 continue
@@ -1568,6 +1642,8 @@
                 return "Названия, добавленные непосредственно в словарь расшифровок."
             case "Безопасные правила":
                 return "Проверенные встроенные написания названий."
+            case "Казахстан":
+                return "Названия заведений, брендов и сервисов из общего словаря."
             default:
                 return ""
         }
@@ -2031,7 +2107,7 @@
             "rav4", { bases: ["рав 4", "рав четыре"], inflect: false },
             "range rover", { bases: ["рейндж ровер", "рендж ровер"], inflect: true },
             "rapid", { bases: ["рапид"], inflect: true },
-            "red bull", { bases: ["ред булл"], inflect: true },
+            "red bull", { bases: ["ред булл", "рэд булл", "ред бул", "рэд бул"], inflect: true },
             "ritter sport", { bases: ["риттер спорт"], inflect: true },
             "rolls-royce", { bases: ["роллс ройс", "ролс ройс", "рольс ройс"], inflect: true },
             "santa fe", { bases: ["санта фе", "сантафе"], inflect: false },
@@ -2293,10 +2369,6 @@
         value := StrReplace(value, "“", "")
         value := StrReplace(value, "”", "")
         return StrLower(StrReplace(value, "ё", "е"))
-    }
-
-    static RegexReplacement(value) {
-        return StrReplace(value, "$", "$$")
     }
 
     static RegexEscape(value) {

@@ -119,7 +119,8 @@
             if !this.MediaPreparationComplete(job)
                 return this.StartMediaPreparation(job, ready, durationSeconds)
 
-            scriptPath := this.EnsureSonaTranscriptionScript(job, ready, durationSeconds, resumePartial, false, true)
+            ensemble := this.LocalEnsembleConfig(resumePartial)
+            scriptPath := this.EnsureSonaTranscriptionScript(job, ready, durationSeconds, resumePartial, false, true, ensemble)
             command :=
                 "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File " this
                 .QuoteArg(scriptPath)
@@ -128,8 +129,9 @@
             this.transcriptionJobId := job.id
             this.SetJobTranscriptionPid(job.id, pid)
             this.SetJobResumePartial(job.id, false)
-            this.SetJobEngine(job.id, "sona-cli-chunked")
-            this.SetJobStatus(job.id, "transcribing", "TypeMate распознает запись кусками в фоне.")
+            this.SetJobEngine(job.id, IsObject(ensemble) ? "local-ensemble-v1" : "sona-cli-chunked")
+            this.SetJobStatus(job.id, "transcribing", IsObject(ensemble)
+                ? "Локальный ансамбль · подготовка звука" : "TypeMate распознает запись кусками в фоне.")
             this.SyncQueueStatusesForRunningJob(job.id)
             AppController.BeginPipelineTracking(job.id)
             TypeMateNotificationShow("Расшифровка запущена", "Запись: " job.name, "info", 3600)
@@ -329,7 +331,7 @@
             return { ok: false, message: "Файл не выбран.", refreshJobs: true }
 
         mediaPreparationWasRunning := this.IsMediaPreparationRunning(job.id)
-        mediaPreparationStopped :=         this.StopJobMediaPreparation(job)
+        mediaPreparationStopped := this.StopJobMediaPreparation(job)
         this.StopJobTranscription(job)
         partialSecond := this.TranscriptionResumeSecond(job)
         if (partialSecond > 0)
@@ -426,24 +428,6 @@
         TypeMateNotificationShow("Расшифровка готова", job.name "`nЗапись доступна в TypeMate.", "success", 4200)
     }
 
-    static PolishPendingTranscriptsAfterSageReady() {
-        ; Manual polish only — do not auto-start Sage after install/ready.
-        return 0
-    }
-
-    static ScheduleAutoPolishJob(jobId) {
-        ; Manual polish only — auto pipeline must not start Sage.
-        return false
-    }
-
-    static RunScheduledAutoPolish(*) {
-        this.pendingAutoPolishJobId := ""
-    }
-
-
-
-
-
     static WaitForSageServerReady(job, polishToken, cancelCb, timeoutMs := 300000) {
         deadline := A_TickCount + Max(30000, timeoutMs)
         lastPost := 0
@@ -521,12 +505,16 @@
             paused := false
             polished := this.PolishSrtContent(original, &changedBlocks, &removedBlocks, true, job, &reviewGroups, &paused)
             if paused {
-                return { ok: true, message: "ИИ-проверка на паузе. Нажмите «Продолжить», чтобы идти с того же X/X.", refreshJobs: true }
+                return { ok: true, message: "ИИ-проверка на паузе. Нажмите «Продолжить», чтобы продолжить с того же места.", refreshJobs: true }
             }
             if this.ShouldAbortPolishRun(job, polishToken) {
                 if this.IsPolishPauseRequested(job)
                     return { ok: true, message: "ИИ-проверка на паузе. Нажмите «Продолжить».", refreshJobs: true }
                 return { ok: false, message: "ИИ-проверка прервана. Можно запустить снова.", refreshJobs: true }
+            }
+            if (!FileExist(subtitlePath) || FileRead(subtitlePath, "UTF-8") !== original) {
+                this.ClearPolishCheckpoint(job)
+                return { ok: false, message: "Во время проверки субтитры изменились. Правки ИИ не применены. Запустите проверку снова.", refreshJobs: true }
             }
             formatChanged := !this.SubtitleContentEqual(original, polished)
             reviewCount := 0
@@ -618,23 +606,15 @@
         }
     }
 
-    static ResumePendingGrammarPolish() {
-        ; Manual polish only — callers may still invoke this after Sage becomes ready.
-        return false
-    }
-
-
-
-
     static RestartJob(jobId) {
+        if this.IsPlaybackEnhancing(jobId)
+            return { ok: false, message: "Сначала дождитесь завершения очистки звука.", refreshJobs: true }
         job := this.JobById(jobId)
         if !IsObject(job)
             return { ok: false, message: "Файл не выбран.", refreshJobs: true }
 
         this.StopJobMediaPreparation(job)
         this.StopJobTranscription(job)
-        if (this.pendingAutoPolishJobId = jobId)
-            this.pendingAutoPolishJobId := ""
         if this.IsJobPolishRunning(job)
             this.RequestPolishCancel(jobId)
 
@@ -654,6 +634,7 @@
             }
         }
 
+        this.ClearPolishCheckpoint(job)
         this.ClearJobTranscriptPolish(job.id)
         this.SetJobStatus(job.id, "queued", "Распознавание запускается заново.")
         this.CleanupJobProgressFiles(job)
@@ -674,6 +655,8 @@
     }
 
     static DeleteJob(jobId) {
+        if this.IsPlaybackEnhancing(jobId)
+            return { ok: false, message: "Сначала дождитесь завершения очистки звука.", refreshJobs: true }
         job := this.JobById(jobId)
         if !IsObject(job)
             return { ok: false, message: "Файл не выбран.", refreshJobs: true }

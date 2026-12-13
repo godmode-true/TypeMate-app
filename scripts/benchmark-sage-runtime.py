@@ -49,14 +49,17 @@ def sample_sentences(text: str, limit: int) -> list[str]:
     return parts
 
 
-def benchmark(endpoint: dict, texts: list[str], tier: str, batch_size: int, timeout: float) -> dict:
+def benchmark(endpoint: dict, texts: list[str], batch_size: int, timeout: float) -> dict:
+    status = request(endpoint, {"action": "ping"}, timeout)
+    if not status.get("ready"):
+        raise RuntimeError(status.get("error", "Sage service is not ready"))
     durations: list[float] = []
     ok = 0
     started = time.perf_counter()
     for index in range(0, len(texts), batch_size):
         chunk = texts[index : index + batch_size]
         action = "correct_batch" if len(chunk) > 1 else "correct"
-        payload = {"id": f"{tier}-{index}", "action": action, "tier": tier}
+        payload = {"id": f"bench-{index}", "action": action}
         if action == "correct_batch":
             payload["texts"] = chunk
         else:
@@ -65,14 +68,18 @@ def benchmark(endpoint: dict, texts: list[str], tier: str, batch_size: int, time
         response = request(endpoint, payload, timeout)
         durations.append(time.perf_counter() - before)
         if response.get("ok"):
-            ok += len(chunk)
+            results = response.get("results", []) if action == "correct_batch" else [response]
+            if len(results) == len(chunk):
+                ok += sum(row.get("ok") is True for row in results)
     elapsed = time.perf_counter() - started
     return {
-        "tier": tier,
+        "model": status.get("model"),
+        "device": status.get("device"),
+        "batchSize": batch_size,
         "sentences": len(texts),
         "ok": ok,
         "elapsedSeconds": round(elapsed, 3),
-        "sentencesPerSecond": round(len(texts) / elapsed, 3) if elapsed > 0 else 0,
+        "sentencesPerSecond": round(ok / elapsed, 3) if elapsed > 0 else 0,
         "medianRequestSeconds": round(statistics.median(durations), 3) if durations else 0,
     }
 
@@ -84,7 +91,6 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--batch-size", type=int, default=6)
     parser.add_argument("--timeout", type=float, default=180.0)
-    parser.add_argument("--tier", choices=["accurate", "fast", "both"], default="both")
     args = parser.parse_args()
 
     endpoint = read_endpoint(args.endpoint_file)
@@ -92,10 +98,9 @@ def main() -> int:
     if not texts:
         raise SystemExit("No benchmarkable text found.")
 
-    tiers = ["accurate", "fast"] if args.tier == "both" else [args.tier]
-    for tier in tiers:
-        print(json.dumps(benchmark(endpoint, texts, tier, max(1, args.batch_size), args.timeout), ensure_ascii=False))
-    return 0
+    result = benchmark(endpoint, texts, max(1, args.batch_size), args.timeout)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if result["ok"] == len(texts) else 1
 
 
 if __name__ == "__main__":

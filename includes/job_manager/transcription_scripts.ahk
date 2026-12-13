@@ -1,5 +1,21 @@
+    ; Machine-local opt-in. Never discover executables next to imported client media.
+    static LocalEnsembleConfig(resumePartial := false) {
+        if resumePartial || this.TranscriptionLanguage() != "ru"
+            return ""
+        path := AppPaths.LocalAppDataDir() "\TypeMate\Recognition\ensemble.ini"
+        if IniRead(path, "Ensemble", "Enabled", "0") != "1"
+            return ""
+        python := IniRead(path, "Ensemble", "Python", "")
+        worker := IniRead(path, "Ensemble", "Worker", "")
+        for file in [python, worker] {
+            if !RegExMatch(file, "i)^[a-z]:\\") || !FileExist(file) || DirExist(file)
+                throw Error("Проверьте пути локального ансамбля в " path)
+        }
+        return {python: python, worker: worker}
+    }
+
     static EnsureSonaTranscriptionScript(job, ready, durationSeconds, resumePartial := false, prepareOnly := false,
-        skipPreparation := false) {
+        skipPreparation := false, ensemble := "") {
         scriptPath := prepareOnly ? this.MediaPrepareScriptPath(job) : this.SonaScriptPath(job)
         chunkDir := job.dir "\chunks"
         DirCreate(chunkDir)
@@ -11,6 +27,8 @@ $ProgressPreference = 'SilentlyContinue'
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $ffmpeg = '__FFMPEG_PATH__'
 $sona = '__SONA_PATH__'
+$ensemblePython = '__ENSEMBLE_PYTHON__'
+$ensembleWorker = '__ENSEMBLE_WORKER__'
 $model = '__MODEL_PATH__'
 $media = '__MEDIA_PATH__'
 $preparedPlaybackPath = '__PREPARED_PLAYBACK_PATH__'
@@ -1292,6 +1310,31 @@ if ($prepareOnly) {
     Write-Log 'Media preparation finished.'
     exit 0
 }
+if ($ensembleWorker -and -not $resumePartial) {
+    [System.IO.File]::WriteAllText($logPath, '', $utf8)
+    Write-Log 'Local ensemble v1 started.'
+    Write-ProgressState 1 'Локальный ансамбль · подготовка звука'
+    $inputMedia = if ($skipPreparation) { Select-TranscriptionMedia } else { Prepare-EnhancedMedia }
+    $workerOut = Join-Path $chunkDir 'ensemble.out'
+    $workerErr = Join-Path $chunkDir 'ensemble.err'
+    $errorFile = Join-Path $chunkDir 'ensemble.failure'
+    foreach ($stale in @($errorFile, $rawPath, $donePath)) {
+        if (Test-Path -LiteralPath $stale) {
+            Remove-Item -LiteralPath $stale -Force -ErrorAction Stop
+        }
+    }
+    $workerArgs = @('-E', '-s', '-B', '-X', 'utf8', $ensembleWorker, $inputMedia, $rawPath, $ffmpeg)
+    $code = Invoke-Tool $ensemblePython $workerArgs $workerOut $workerErr
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath $rawPath -PathType Leaf) -or (Get-Item -LiteralPath $rawPath).Length -eq 0 -or (Test-Path -LiteralPath $errorFile)) {
+        if (Test-Path -LiteralPath $errorFile) {
+            throw ([System.IO.File]::ReadAllText($errorFile, $utf8))
+        }
+        throw ('Ошибка локального ансамбля. Подробности в chunks\ensemble.err. Код ' + $code)
+    }
+    Write-Log 'Local ensemble finished. Prepared SRT ready for import.'
+    [System.IO.File]::WriteAllText($donePath, 'ok', $utf8)
+    exit 0
+}
 $knownDuration = $durationSeconds -gt 0
 $resumeOffset = if ($resumePartial) { Restore-SonaCheckpoint } else { [double]0 }
 if ($knownDuration -and $resumeOffset -gt $durationSeconds) {
@@ -1411,8 +1454,12 @@ Write-Log 'Chunked transcription finished.'
 }
 )"
 
-        memoryPrompt := this.TranscriptionPrompt(job)
-        try IniWrite(memoryPrompt, this.JobInfoPath(job.id), "Job", "transcriptionPrompt")
+        memoryPrompt := ""
+        if !prepareOnly {
+            if !IsObject(ensemble)
+                memoryPrompt := this.TranscriptionPrompt(job)
+            try IniWrite(memoryPrompt, this.JobInfoPath(job.id), "Job", "transcriptionPrompt")
+        }
 
         if !skipPreparation
             AudioEnhance.BuildPlan(job, ready.ffmpegPath, false)
@@ -1423,6 +1470,8 @@ Write-Log 'Chunked transcription finished.'
         replacements := Map(
             "__FFMPEG_PATH__", ready.ffmpegPath,
             "__SONA_PATH__", ready.sonaPath,
+            "__ENSEMBLE_PYTHON__", IsObject(ensemble) ? ensemble.python : "",
+            "__ENSEMBLE_WORKER__", IsObject(ensemble) ? ensemble.worker : "",
             "__MODEL_PATH__", ready.modelPath,
             "__MEDIA_PATH__", job.mediaPath,
             "__PREPARED_PLAYBACK_PATH__", this.PreparedPlaybackVideoPath(job),

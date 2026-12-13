@@ -12,7 +12,7 @@ class DashboardScriptShared {
                     row.dataset.enabled = isEnabled ? 'true' : 'false';
                     delete row.dataset.tooltip;
                     row.classList.toggle('is-active', isEnabled);
-                    row.setAttribute('aria-pressed', isEnabled ? 'true' : 'false');
+                    row.querySelector('.topic-toggle').setAttribute('aria-pressed', row.dataset.enabled);
                 }
 
                 function syncSettingRow(checkbox) {
@@ -99,7 +99,7 @@ class DashboardScriptShared {
                         syncVSCodeColorInput(input);
                     });
 
-                    syncHotstringsFeatureState(true, false, true);
+                    requestHotstringDashboard();
 
                     topicRows.forEach(function (row) {
                         syncTopicRow(row, true);

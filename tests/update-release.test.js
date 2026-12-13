@@ -142,6 +142,7 @@ test("startup offers only signed newer releases and can keep a verified offer wh
   writeJson(feed, { ...signedOffer("1.11.0", packageBytes), signature: release.signature });
   runWorker(install, "Check", { download: feed, url: latestUrl, expectedExitCode: 1 });
   assert.match(readStatus(install), /^State=error\r?$/m);
+  assert.match(readStatus(install), /^Facts=stage=update-signature\|.*frame=update-release\.ps1:\d+/m);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(install.updates, "offer.json"), "utf8")), release);
 
   runWorker(install, "Check");
@@ -164,6 +165,9 @@ test("Prepare rejects a package that differs from the signed bytes", windows, (t
   });
   assert.match(readStatus(install), /^State=error\r?$/m);
   assert.match(readStatus(install), /^Message=.*SHA-256/m);
+  const facts = readStatus(install).match(/^Facts=(.+)$/m)[1];
+  assert.match(facts, /stage=update-verify\|.*target=1\.10\.0\|exception=/);
+  assert.ok(!facts.includes(install.root));
   assert.equal(fs.existsSync(path.join(install.updates, packageName)), false);
   assert.equal(fs.readdirSync(install.updates).some((name) => name.startsWith("download-")), false);
 });
@@ -259,6 +263,8 @@ test("Apply commits only when the staged program acknowledges its boot", windows
     runWorker(install, "Apply", { startParent: true, expectedExitCode: acknowledge ? 0 : 1 });
     assert.match(fs.readFileSync(childMarker, "utf8"), /^\d+$/u, "the test candidate actually started");
     assert.match(readStatus(install), acknowledge ? /^State=current\r?$/m : /^State=error\r?$/m);
+    if (acknowledge) assert.doesNotMatch(readStatus(install), /^Facts=/m);
+    else assert.match(readStatus(install), /^Facts=stage=update-rollback\|.*target=1\.10\.0/m);
     assert.deepEqual(fs.readFileSync(install.exe), acknowledge ? candidate : original);
     assert.equal(fs.existsSync(path.join(install.updates, "pending.json")), false);
   }
@@ -291,6 +297,7 @@ test("Recover rolls back pending replacement without a network or changes to oth
     fs.writeFileSync(backup, previous);
     writeJournal(journal, nonce, previous, candidate);
     runWorker(install, "Recover");
+    assert.match(readStatus(install), /^Facts=stage=update-rollback\|.*target=1\.10\.0/m);
     assert.deepEqual(fs.readFileSync(install.exe), previous);
     assert.equal(fs.existsSync(journal), false);
     assert.equal(fs.existsSync(backup), false);

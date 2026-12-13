@@ -169,30 +169,16 @@ function Merge-ExtensionIntoProfile {
 
 function Get-TypeMatePerformanceSettings {
     [ordered]@{
-        "typemate.inlineAutocompleteEnabled" = $true
-        "typemate.minAutocompletePrefixLength" = 1
-        "typemate.hotstringHintStatusBarEnabled" = $true
-        "typemate.hotstringHintEditorBadgeEnabled" = $false
-        "typemate.hotstringHintMinPrefixLength" = 2
-        "typemate.sageModelId" = "ai-forever/sage-fredt5-distilled-95m"
-        "typemate.sageCheckScope" = "speakerTurn"
-        "typemate.sageBatchSize" = 2
-        "typemate.centeredLayoutOnStartup" = $true
-        "typemate.doubleSpaceCommaEnabled" = $true
-        # Keep the inline renderer on for TypeMate SRT ghosts. Competing built-in
-        # document/NES providers stay off below; word-based suggest is off.
+        # Keep VS Code's inline renderer available for TypeMate.
         "editor.inlineSuggest.enabled" = $true
         "editor.inlineSuggest.showToolbar" = "never"
         "editor.inlineSuggest.suppressSuggestions" = $true
-        "editor.inlineSuggest.edits.enabled" = $false
         # Mute VS Code accessibility beeps that fire on every TypeMate ghost.
-        "editor.accessibilitySupport" = "off"
         "accessibility.signalOptions.volume" = 0
         "accessibility.signals.lineHasInlineSuggestion" = [ordered]@{
             sound = "off"
         }
-        # Kill VS Code built-in AI / NES document ghosts. TypeMate keeps its own
-        # one-word InlineCompletionItemProvider for SRT offers.
+        # Disable the built-in AI providers without disabling TypeMate.
         "chat.disableAIFeatures" = $true
         "editor.inlineSuggest.syntaxHighlightingEnabled" = $false
         "editor.wordWrap" = "on"
@@ -217,7 +203,6 @@ function Get-TypeMatePerformanceSettings {
         "editor.acceptSuggestionOnEnter" = "off"
         "editor.tabCompletion" = "off"
         "editor.wordBasedSuggestions" = "off"
-        "inlineChat.lineNaturalLanguageHint" = $false
         "editor.parameterHints.enabled" = $false
         "editor.hover.delay" = 120
         "editor.codeLens" = $false
@@ -274,62 +259,7 @@ function Get-TypeMateLegacyPerformanceSettingKeys {
     )
 }
 
-function Get-TypeMateExtensionUserSettingKeys {
-    @(
-        "typemate.inlineAutocompleteEnabled",
-        "typemate.minAutocompletePrefixLength",
-        "typemate.hotstringHintStatusBarEnabled",
-        "typemate.hotstringHintEditorBadgeEnabled",
-        "typemate.hotstringHintMinPrefixLength",
-        "typemate.hotstringHintBadgeMaxMatches",
-        "typemate.sageModelId",
-        "typemate.sageCheckScope",
-        "typemate.sageBatchSize",
-        "typemate.centeredLayoutOnStartup",
-        "typemate.expandParticipantDigitsOnBlankLine",
-        "typemate.expandSpeakerRolesOnBlankLine",
-        "typemate.russianQuoteCorrectionEnabled",
-        "typemate.emDashCorrectionEnabled",
-        "typemate.typingPunctuationEnabled",
-        "typemate.hyphenCorrectionEnabled",
-        "typemate.sageCorrectionEnabled",
-        "typemate.paragraphPunctuationCheckEnabled",
-        "typemate.workbenchNavMenuEnabled",
-        "typemate.formatAdjacentTimecodes",
-        "typemate.doubleSpaceCommaEnabled",
-        "typemate.capitalizationCorrectionEnabled",
-        "typemate.capitalizationCorrectionNamesEnabled",
-        "typemate.capitalizationCorrectionSentenceStartsEnabled",
-        "typemate.capitalizationCorrectionTwoInitialCapsEnabled",
-        "typemate.capitalizationCorrectionApostropheCapsEnabled",
-        "typemate.capitalizationCorrectionTrailingUppercaseBeforeCommaEnabled",
-        "typemate.capitalizationExceptions",
-        "typemate.repeatedWordHighlightEnabled",
-        "typemate.repeatedWordIgnorePairs",
-        "typemate.sageCorrectionIgnoreWords",
-        "typemate.problemStatusBarEnabled",
-        "typemate.timecodeHighlightEnabled",
-        "typemate.speakerLabelHighlightEnabled",
-        "typemate.duplicateSpeakerHighlightEnabled",
-        "typemate.staffSpeakerLabelColor",
-        "typemate.respondentSpeakerLabelColor",
-        "typemate.timecodeHighlightColor",
-        "typemate.duplicateSpeakerParagraphFillColor"
-    )
-}
-
-function Remove-TypeMateTopLevelSetting {
-    param(
-        [string] $Content,
-        [string] $Key
-    )
-
-    $escapedKey = [regex]::Escape($Key)
-    $pattern = '(?ms)^ {4}"' + $escapedKey + '"\s*:\s*(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?|\[[^\[\]]*?\]|\{(?:[^{}]|\{[^{}]*\})*?\})\s*,?\r?\n'
-    return [regex]::Replace($Content, $pattern, "")
-}
-
-function Remove-TypeMateManagedBlock {
+function Remove-TypeMateBlockMarkers {
     param(
         [string] $Content,
         [string] $Name
@@ -338,161 +268,143 @@ function Remove-TypeMateManagedBlock {
     $openMarker = [regex]::Escape("// <$Name>")
     $closeMarker = [regex]::Escape("// </$Name>")
     $content = [regex]::Replace($Content, "(?ms)^\s*,\s*\r?\n(?=\s*$openMarker)", "")
-    $pattern = "(?ms)^\s*$openMarker.*?^\s*$closeMarker\s*,?\s*\r?\n?"
-    return [regex]::Replace($content, $pattern, "")
+    # VS Code may append unrelated properties BEFORE the closing comment. Unwrap
+    # the block and let the JSONC key filter below remove only our own values.
+    $header = "(?m)^[ \t]*$openMarker[ \t]*\r?\n(?:[ \t]*// Managed by TypeMate[^\r\n]*\r?\n)?"
+    $pattern = $header + "(?<body>[\s\S]*?)^[ \t]*$closeMarker[ \t]*,?[ \t]*(?:\r?\n|$)"
+    return [regex]::Replace($content, $pattern, [Text.RegularExpressions.MatchEvaluator]{
+        param($block)
+        $body = $block.Groups['body'].Value
+        if ($Name -eq "TypeMatePerformanceSettings") {
+            # Retire settings generated only by older blocks. User preferences
+            # outside that block must not be treated as managed profile keys.
+            $body = $body -replace '(?m)^    "(?:editor\.hover\.enabled": true|editor\.accessibilitySupport": "off"),\r?\n', ''
+        }
+        return $body
+    })
 }
 
-function Get-TypeMateLastJsonCSignificantChar {
-    param([string] $Content)
+function Merge-TypeMateSettingsIntoFile {
+    param([string] $SettingsJson, $Settings)
 
-    $inString = $false
-    $escaped = $false
-    $inLineComment = $false
-    $inBlockComment = $false
-    $last = ""
-
-    for ($index = 0; $index -lt $Content.Length; $index += 1) {
-        $char = [string] $Content[$index]
-        $next = if ($index + 1 -lt $Content.Length) { [string] $Content[$index + 1] } else { "" }
-
-        if ($inLineComment) {
-            if ($char -eq "`n") {
-                $inLineComment = $false
-            }
-            continue
-        }
-
-        if ($inBlockComment) {
-            if ($char -eq "*" -and $next -eq "/") {
-                $inBlockComment = $false
-                $index += 1
-            }
-            continue
-        }
-
-        if ($inString) {
-            if ($escaped) {
-                $escaped = $false
-                continue
-            }
-            if ($char -eq "\") {
-                $escaped = $true
-                continue
-            }
-            if ($char -eq "`"") {
-                $inString = $false
-                $last = "`""
-            }
-            continue
-        }
-
-        if ($char -eq "/" -and $next -eq "/") {
-            $inLineComment = $true
-            $index += 1
-            continue
-        }
-
-        if ($char -eq "/" -and $next -eq "*") {
-            $inBlockComment = $true
-            $index += 1
-            continue
-        }
-
-        if ($char -eq "`"") {
-            $inString = $true
-            continue
-        }
-
-        if (-not [char]::IsWhiteSpace($Content[$index])) {
-            $last = $char
-        }
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($SettingsJson)) | Out-Null
+    $existing = [IO.File]::Exists($SettingsJson)
+    $original = if ($existing) { [IO.File]::ReadAllText($SettingsJson) } else { '{}' }
+    $newline = if ($original.Contains("`n") -and -not $original.Contains("`r`n")) { "`n" } else { "`r`n" }
+    $indent = [regex]::Match($original, '(?m)^([ \t]+)"').Groups[1].Value
+    if (-not $indent) { $indent = "    " }
+    $content = Remove-TypeMateBlockMarkers -Content $original -Name "TypeMatePerformanceSettings"
+    $content = Remove-TypeMateBlockMarkers -Content $content -Name "TypeMateInlineSuggestDisabled"
+    $performance = Get-TypeMatePerformanceSettings
+    $keys = @($performance.Keys) + @(Get-TypeMateLegacyPerformanceSettingKeys)
+    $backupSuffix = "typemate-performance"
+    if ($null -ne $Settings) {
+        # The dashboard owns only the keys it actually sends. Keep manual
+        # settings (e.g. a custom Sage model) and values omitted by older apps.
+        $content = Remove-TypeMateBlockMarkers -Content $content -Name "TypeMateExtensionUserSettings"
+        $keys += @($Settings.PSObject.Properties | ForEach-Object { $_.Name })
+        $backupSuffix = "typemate-extension"
     }
 
-    return $last
-}
-
-function Test-TypeMateNeedsTopLevelComma {
-    param([string] $Prefix)
-
-    $last = Get-TypeMateLastJsonCSignificantChar -Content $Prefix
-    return $last -ne "" -and $last -ne "{" -and $last -ne ","
-}
-
-function New-TypeMatePerformanceSettingsBlock {
-    $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.Add("    // <TypeMatePerformanceSettings>")
-    $lines.Add("    // Managed by TypeMate for the transcription profile: lower latency while typing.")
-
-    foreach ($entry in (Get-TypeMatePerformanceSettings).GetEnumerator()) {
-        # -InputObject keeps single-element arrays intact.
-        $json = ConvertTo-Json -InputObject $entry.Value -Depth 20 -Compress
-        $lines.Add("    `"$($entry.Key)`": $json,")
+    # Only direct properties of the root object belong to TypeMate. JSONC
+    # comments, nested editor overrides and delimiters inside strings are opaque.
+    $managed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($key in $keys) { [void]$managed.Add('"' + $key + '"') }
+    $existingKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $tokens = @([regex]::Matches($content, '(?s)//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^{}\[\]:,"/\s]+') |
+        Where-Object { -not $_.Value.StartsWith('/') })
+    if ($tokens.Count -lt 2 -or $tokens[0].Value -ne '{' -or $tokens[-1].Value -ne '}') {
+        throw "Expected a JSON object in VS Code settings: $SettingsJson"
     }
-
-    $lines.Add("    // </TypeMatePerformanceSettings>")
-    return ($lines -join [Environment]::NewLine)
-}
-
-function New-TypeMateExtensionUserSettingsBlock {
-    param([Parameter(Mandatory)] $Settings)
-
-    $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.Add("    // <TypeMateExtensionUserSettings>")
-    $lines.Add("    // Managed by TypeMate dashboard for typemate-vscode.")
-
-    $properties = @($Settings.PSObject.Properties)
-    for ($index = 0; $index -lt $properties.Count; $index += 1) {
-        $property = $properties[$index]
-        $json = ConvertTo-Json -InputObject $property.Value -Depth 20 -Compress
-        $lines.Add("    `"$($property.Name)`": $json,")
-    }
-
-    $lines.Add("    // </TypeMateExtensionUserSettings>")
-    return ($lines -join [Environment]::NewLine)
-}
-
-function Merge-TypeMateExtensionUserSettingsIntoFile {
-    param(
-        [Parameter(Mandatory)][string] $SettingsJson,
-        [Parameter(Mandatory)] $Settings
-    )
-
-    $settingsDir = Split-Path -Parent $SettingsJson
-    New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
-
-    if (Test-Path -LiteralPath $SettingsJson) {
-        $content = Get-Content -Raw -Encoding UTF8 -LiteralPath $SettingsJson
-        $backup = "$SettingsJson.typemate-extension.bak"
-        if (-not (Test-Path -LiteralPath $backup)) {
-            Copy-Item -LiteralPath $SettingsJson -Destination $backup -Force
+    $depth = 1
+    $removeFrom = -1
+    $last = $tokens[0]
+    $edits = [Collections.Generic.List[object]]::new()
+    for ($i = 1; $i -lt $tokens.Count - 1; $i++) {
+        $token = $tokens[$i]
+        if ($depth -eq 1 -and $tokens[$i+1].Value -eq ':') {
+            [void]$existingKeys.Add($token.Value)
+            $retired = $token.Value -cin '"editor.inlineSuggest.edits.enabled"', '"inlineChat.lineNaturalLanguageHint"' -and
+                $tokens[$i+2].Value -ceq 'false'
+            if ($managed.Contains($token.Value) -or $retired) { $removeFrom = $token.Index }
         }
+        if ($token.Value -in '{', '[') { $depth++ }
+        elseif ($token.Value -in '}', ']') { $depth-- }
+        if ($depth -lt 1) { throw "Invalid VS Code settings: $SettingsJson" }
+        if ($removeFrom -lt 0) {
+            $last = $token
+        } elseif ($depth -eq 1 -and ($token.Value -eq ',' -or $i -eq $tokens.Count - 2)) {
+            $end = $token.Index + $token.Length
+            # Consume a standalone generated line, keeping inline comments intact.
+            $lineStart = $content.LastIndexOf([char]10, $removeFrom) + 1
+            $lineEnd = $content.IndexOf([char]10, $end)
+            if ($lineEnd -ge 0 -and
+                [string]::IsNullOrWhiteSpace($content.Substring($lineStart, $removeFrom - $lineStart)) -and
+                [string]::IsNullOrWhiteSpace($content.Substring($end, $lineEnd - $end))) {
+                $removeFrom = $lineStart
+                $end = $lineEnd + 1
+            }
+            $edits.Add(@($removeFrom, ($end - $removeFrom)))
+            $removeFrom = -1
+        }
+    }
+    if ($depth -ne 1) { throw "Unbalanced VS Code settings: $SettingsJson" }
+    $prefix = $content.Substring(0, $tokens[-1].Index)
+    if ($last.Value -notin '{', ',') {
+        # A missing comma belongs directly after the value, before a trailing // comment.
+        $prefix = $prefix.Insert($last.Index + $last.Length, ',')
+    }
+    for ($i = $edits.Count - 1; $i -ge 0; $i--) {
+        $prefix = $prefix.Remove($edits[$i][0], $edits[$i][1])
+    }
+    # Assemble both blocks before the single atomic write. Keep performance
+    # last so extension-only installs leave the dashboard block in place.
+    $lines = [Collections.Generic.List[string]]::new()
+    $lines.Add($prefix.TrimEnd())
+    if ($null -ne $Settings) {
+        $lines.Add("${indent}// <TypeMateExtensionUserSettings>")
+        $lines.Add("${indent}// Managed by TypeMate dashboard for typemate-vscode.")
+        foreach ($property in $Settings.PSObject.Properties) {
+            $json = ConvertTo-Json -InputObject $property.Value -Depth 20 -Compress
+            $lines.Add("${indent}`"$($property.Name)`": $json,")
+        }
+        $lines.Add("${indent}// </TypeMateExtensionUserSettings>")
     } else {
-        $content = "{`r`n}"
+        # Only these standalone install defaults differ from the extension
+        # manifest. Never reset a value already chosen in the profile.
+        $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot "transcriber-profile.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($key in "typemate.sageCheckScope", "typemate.sageBatchSize") {
+            if (-not $existingKeys.Contains('"' + $key + '"')) {
+                $json = ConvertTo-Json -InputObject $template.settings.$key -Compress
+                $lines.Add("${indent}`"$key`": $json,")
+            }
+        }
     }
-
-    $content = Remove-TypeMateManagedBlock -Content $content -Name "TypeMateExtensionUserSettings"
-    foreach ($key in (Get-TypeMateExtensionUserSettingKeys)) {
-        $content = Remove-TypeMateTopLevelSetting -Content $content -Key $key
+    $lines.Add("${indent}// <TypeMatePerformanceSettings>")
+    $lines.Add("${indent}// Managed by TypeMate for the transcription profile: lower latency while typing.")
+    foreach ($entry in $performance.GetEnumerator()) {
+        $json = ConvertTo-Json -InputObject $entry.Value -Depth 20 -Compress
+        $lines.Add("${indent}`"$($entry.Key)`": $json,")
     }
+    $lines.Add("${indent}// </TypeMatePerformanceSettings>")
+    $lines.Add($content.Substring($tokens[-1].Index).TrimEnd())
+    $updated = ($lines -join $newline) + $newline
+    if ($updated -ceq $original) { return $false }
 
-    $insertAt = $content.LastIndexOf("}")
-    if ($insertAt -lt 0) {
-        Write-Warning "Skipping invalid VS Code settings file: $SettingsJson"
-        return $false
-    }
-
-    $prefix = $content.Substring(0, $insertAt).TrimEnd()
-    $suffix = $content.Substring($insertAt)
-    $separator = if (Test-TypeMateNeedsTopLevelComma -Prefix $prefix) { "," + [Environment]::NewLine } else { [Environment]::NewLine }
-    $updated = $prefix + $separator + (New-TypeMateExtensionUserSettingsBlock -Settings $Settings) + [Environment]::NewLine + $suffix
-
-    if ($updated -eq (Get-Content -Raw -Encoding UTF8 -LiteralPath $SettingsJson -ErrorAction SilentlyContinue)) {
-        return $false
-    }
-
-    $tempPath = "$SettingsJson.tmp"
-    Set-Content -LiteralPath $tempPath -Value $updated -Encoding UTF8
-    Move-Item -LiteralPath $tempPath -Destination $SettingsJson -Force
+    $temporary = "$SettingsJson.$PID.tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, $updated, [Text.UTF8Encoding]::new($false))
+        if ($existing) {
+            if ([IO.File]::ReadAllText($SettingsJson) -cne $original) {
+                throw "VS Code settings changed during sync: $SettingsJson"
+            }
+            $backup = "$SettingsJson.$backupSuffix.bak"
+            if (-not [IO.File]::Exists($backup)) { [IO.File]::Copy($SettingsJson, $backup) }
+            [IO.File]::Replace($temporary, $SettingsJson, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary, $SettingsJson)
+        }
+    } finally { [IO.File]::Delete($temporary) }
     return $true
 }
 
@@ -518,74 +430,17 @@ function Get-TypeMateExtensionUserSettings {
     }
 }
 
-function Merge-TypeMateExtensionUserSettingsIntoTargets {
-    param([Parameter(Mandatory)] $Settings)
+function Merge-TypeMateSettingsIntoTargets {
+    param($Settings)
 
     $changedTargets = @()
     foreach ($target in @(Get-VSCodeSettingsTargets)) {
-        if (Merge-TypeMateExtensionUserSettingsIntoFile -SettingsJson $target.Path -Settings $Settings) {
+        if (Merge-TypeMateSettingsIntoFile -SettingsJson $target.Path -Settings $Settings) {
             $changedTargets += $target.Name
         }
     }
 
     return $changedTargets
-}
-
-function Merge-TypeMatePerformanceSettingsIntoFile {
-    param([Parameter(Mandatory)][string] $SettingsJson)
-
-    $settingsDir = Split-Path -Parent $SettingsJson
-    New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
-
-    if (Test-Path -LiteralPath $SettingsJson) {
-        $content = Get-Content -Raw -Encoding UTF8 -LiteralPath $SettingsJson
-        $backup = "$SettingsJson.typemate-performance.bak"
-        if (-not (Test-Path -LiteralPath $backup)) {
-            Copy-Item -LiteralPath $SettingsJson -Destination $backup -Force
-        }
-    } else {
-        $content = "{`r`n}"
-    }
-
-    # Legacy block killed all inline ghosts, including TypeMate one-word SRT offers.
-    $content = Remove-TypeMateManagedBlock -Content $content -Name "TypeMateInlineSuggestDisabled"
-    $content = Remove-TypeMateManagedBlock -Content $content -Name "TypeMatePerformanceSettings"
-    foreach ($key in (Get-TypeMatePerformanceSettings).Keys) {
-        $content = Remove-TypeMateTopLevelSetting -Content $content -Key $key
-    }
-    foreach ($key in (Get-TypeMateLegacyPerformanceSettingKeys)) {
-        $content = Remove-TypeMateTopLevelSetting -Content $content -Key $key
-    }
-
-    $insertAt = $content.LastIndexOf("}")
-    if ($insertAt -lt 0) {
-        Write-Warning "Skipping invalid settings file: $SettingsJson"
-        return $false
-    }
-
-    $prefix = $content.Substring(0, $insertAt).TrimEnd()
-    $suffix = $content.Substring($insertAt)
-    $separator = if (Test-TypeMateNeedsTopLevelComma -Prefix $prefix) { "," + [Environment]::NewLine } else { [Environment]::NewLine }
-    $updated = $prefix + $separator + (New-TypeMatePerformanceSettingsBlock) + [Environment]::NewLine + $suffix
-
-    if ($updated -eq (Get-Content -Raw -Encoding UTF8 -LiteralPath $SettingsJson -ErrorAction SilentlyContinue)) {
-        return $false
-    }
-
-    $tempPath = "$SettingsJson.tmp"
-    Set-Content -LiteralPath $tempPath -Value $updated -Encoding UTF8
-    Move-Item -LiteralPath $tempPath -Destination $SettingsJson -Force
-    return $true
-}
-
-function Merge-TypeMatePerformanceSettingsIntoTargets {
-    $changed = @()
-    foreach ($target in @(Get-VSCodeSettingsTargets)) {
-        if (Merge-TypeMatePerformanceSettingsIntoFile -SettingsJson $target.Path) {
-            $changed += $target.Name
-        }
-    }
-    return $changed
 }
 
 $userSettings = Get-TypeMateExtensionUserSettings
@@ -594,15 +449,11 @@ if ($OnlyUserSettings) {
         throw "No VS Code user settings were provided."
     }
 
-    $performanceTargets = @(Merge-TypeMatePerformanceSettingsIntoTargets)
-    $changedTargets = @(Merge-TypeMateExtensionUserSettingsIntoTargets -Settings $userSettings)
-    if ($performanceTargets.Count -gt 0) {
-        Write-Host "Applied TypeMate performance settings in: $($performanceTargets -join ', ')"
-    }
+    $changedTargets = @(Merge-TypeMateSettingsIntoTargets -Settings $userSettings)
     if ($changedTargets.Count -gt 0) {
         Write-Host "Applied TypeMate VS Code settings in: $($changedTargets -join ', ')"
     }
-    if ($performanceTargets.Count -eq 0 -and $changedTargets.Count -eq 0) {
+    if ($changedTargets.Count -eq 0) {
         Write-Host "TypeMate VS Code settings are already current."
     }
     return
@@ -625,19 +476,11 @@ foreach ($profile in $profiles) {
     }
 }
 
-$tunedTargets = @(Merge-TypeMatePerformanceSettingsIntoTargets)
-
-$userSettingsTargets = @()
-if ($null -ne $userSettings) {
-    $userSettingsTargets = @(Merge-TypeMateExtensionUserSettingsIntoTargets -Settings $userSettings)
-}
+$changedTargets = @(Merge-TypeMateSettingsIntoTargets -Settings $userSettings)
 
 if ($installedProfiles.Count -gt 0) {
     Write-Host "Enabled in editor profiles: $($installedProfiles -join ', ')"
 }
-if ($tunedTargets.Count -gt 0) {
-    Write-Host "Applied TypeMate performance settings in: $($tunedTargets -join ', ')"
-}
-if ($userSettingsTargets.Count -gt 0) {
-    Write-Host "Applied TypeMate extension settings in: $($userSettingsTargets -join ', ')"
+if ($changedTargets.Count -gt 0) {
+    Write-Host "Applied TypeMate VS Code settings in: $($changedTargets -join ', ')"
 }

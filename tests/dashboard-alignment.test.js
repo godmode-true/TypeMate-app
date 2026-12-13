@@ -66,7 +66,7 @@ test("dashboard search covers the navigation and recognizes localized key combin
   const source = [
     readPart("dashboard_script_section_search.ahk"),
     readPart("dashboard_script_hotkeys.ahk"),
-    "({ sections: dashboardSearchSections.map((section) => section.id), matches: hotkeySearchMatches, normalize: normalizeDashboardSearch });",
+    "({ sections: dashboardWorkSections.map((section) => section.id), matches: hotkeySearchMatches, normalize: normalizeDashboardSearch });",
   ].join("\n");
   const { sections, matches, normalize } = vm.runInNewContext(source, context);
   const shell = fs.readFileSync(path.join(includesDir, "dashboard_shell.ahk"), "utf8");
@@ -97,7 +97,7 @@ test("quick start links refer to real panels and anchors", () => {
   const shell = read("dashboard_shell.ahk");
   const guide = read("dashboard_quick_start.ahk");
   const panels = read("dashboard_panels.ahk");
-  const panelIds = new Set(Array.from(shell.matchAll(/class='tab[^']*'[^>]*\bdata-panel='([^']+)'/gu), (match) => match[1]));
+  const panelIds = new Set(Array.from(shell.matchAll(/class='panel(?: is-hidden)?' id='([^']+)'/gu), (match) => match[1]));
   const anchorIds = new Set([
     ...Array.from((shell + guide + panels).matchAll(/\bid='([^']+)'/gu), (match) => match[1]),
     ...Array.from(panels.matchAll(/SettingsCollapsibleGroupOpen\("[^"]+",\s*(?:true|false),\s*"([^"]+)"/gu), (match) => match[1]),
@@ -125,7 +125,6 @@ const centeredControlSelectors = [
   ".topic-action",
   ".hotkey-reset",
   ".hotkey-capture",
-  ".feature-control",
   ".dashboard-select-button",
   ".icon-button",
   ".status",
@@ -150,13 +149,13 @@ const auditSections = [
     title: "Карточка категории",
     html: `
       <article class="topic-row ui-card ui-card--raised is-active">
-        <div class="topic-toggle">
+        <button class="topic-toggle" type="button" aria-pressed="true">
           <span class="topic-body">
             <span class="topic-title-line"><span class="topic-title">Авто</span></span>
             <span class="topic-meta-line"><span class="topic-count">156 сокращений</span></span>
             <span class="topic-description">Марки авто, модели, дилеры.</span>
           </span>
-        </div>
+        </button>
         <div class="topic-actions">
           <button class="topic-action topic-manage" type="button">Открыть список</button>
           <button class="topic-action topic-archive secondary-button" type="button" aria-label="Архив"></button>
@@ -189,13 +188,10 @@ const auditSections = [
           <div class="setting-title">Автозапуск</div>
           <div class="setting-description">Запускать TypeMate вместе с Windows.</div>
         </div>
-        <label class="feature-control">
-          <span class="feature-state is-on">Включено</span>
-          <span class="feature-switch">
-            <input class="feature-toggle" type="checkbox" checked>
-            <span class="feature-switch-track"><span class="feature-switch-thumb"></span></span>
-          </span>
-        </label>
+        <span class="feature-switch">
+          <input class="setting-checkbox feature-toggle" type="checkbox" role="switch" aria-label="Автозапуск" checked>
+          <span class="feature-switch-track"><span class="feature-switch-thumb"></span></span>
+        </span>
       </div>`,
   },
   {
@@ -443,8 +439,70 @@ test("dashboard title row centers status badge with page title", () => {
   );
 
   assert.match(alignmentCss, /\.page-title-line,\s*\n\s*\.modal-title-line\s*\{[\s\S]*?display:\s*flex[\s\S]*?align-items:\s*center/u);
-  assert.match(alignmentCss, /\.page-title-line > h1[\s\S]{0,240}line-height:\s*1/u);
+  assert.match(alignmentCss, /\.page-title-line > h1,\s*\.modal-title-line > h2\s*\{[^}]*line-height:\s*var\(--leading-title\)/u);
   assert.match(alignmentCss, /\.page-title-line > \.section-message\.settings-message:not\(:empty\)[\s\S]*?align-self:\s*center/u);
+});
+
+test("dashboard feedback renews, pauses on hover and cannot clear a later error or progress report", () => {
+  const source = fs.readFileSync(path.join(includesDir, "dashboard_script_names.ahk"), "utf8");
+  const start = source.indexOf("function isDashboardProgressMessage");
+  const end = source.indexOf("function setNamesMessage", start);
+  const events = new Map();
+  const timers = new Map();
+  const classes = new Set();
+  let clock = 0;
+  const element = {
+    textContent: "",
+    classList: { toggle: (key, value) => value ? classes.add(key) : classes.delete(key) },
+    addEventListener: (event, listener) => events.set(event, listener),
+    removeEventListener: (event, listener) => {
+      if (events.get(event) === listener) events.delete(event);
+    },
+    matches: () => false,
+  };
+  const context = {
+    dashboardMessageTimers: new WeakMap(),
+    dashboardMessageTimeoutMs: 3000,
+    performance: { now: () => clock },
+    setTimeout: (fn, ms) => { timers.set(fn, clock + ms); return fn; },
+    clearTimeout: (fn) => timers.delete(fn),
+  };
+  const advance = (ms) => {
+    clock += ms;
+    for (const [fn, deadline] of timers) {
+      if (deadline <= clock) {
+        timers.delete(fn);
+        fn();
+      }
+    }
+  };
+  vm.runInNewContext(source.slice(start, end), context);
+  const show = (text, error = false) => context.setDashboardMessage(element, text, error);
+  show("Готово");
+  advance(2000);
+  show("Готово");
+  advance(1500);
+  assert.equal(element.textContent, "Готово");
+  events.get("pointerenter")();
+  advance(5000);
+  assert.equal(element.textContent, "Готово");
+  events.get("pointerleave")();
+  advance(1600);
+  assert.equal(element.textContent, "");
+  assert.equal(events.size, 0);
+
+  show("Готово");
+  show("Идёт проверка…");
+  advance(15000);
+  assert.equal(element.textContent, "Идёт проверка…");
+  assert.ok(classes.has("is-progress"));
+  show("Готово");
+  show("Файл недоступен", true);
+  advance(15000);
+  assert.equal(element.textContent, "Файл недоступен");
+  assert.deepEqual([...classes], ["is-error"]);
+  show("");
+  assert.equal(classes.size + timers.size + events.size, 0);
 });
 
 test("autocorrect matrix variants fill their row without clipping the input width", () => {
@@ -469,10 +527,206 @@ test("autocorrect matrix variants fill their row without clipping the input widt
   ]);
 });
 
-test("quick search finds saved names and abbreviations and opens their destinations", {
-  skip: process.platform !== "win32" || !fs.existsSync(path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey/v2/AutoHotkey64.exe")),
-}, () => {
-  const ahkExe = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey/v2/AutoHotkey64.exe");
+test("topic picker stays in the visible panel and closes when its trigger scrolls out", () => {
+  const source = fs.readFileSync(path.join(includesDir, "dashboard_script_transcript.ahk"), "utf8");
+  const start = source.indexOf("var openTranscriptTopics");
+  const end = source.indexOf("function transcriptAutocorrectBatchPayload", start);
+  assert.ok(start >= 0 && end > start);
+  const panel = { getBoundingClientRect: () => ({ left: 0, top: 340, bottom: 730, right: 380 }) };
+  const anchor = { left: 40, right: 120, top: 650, bottom: 682 };
+  const menu = { style: {}, offsetWidth: 220, scrollHeight: 600 };
+  const target = {
+    isConnected: true,
+    open: true,
+    matches: () => true,
+    querySelector: () => menu,
+    closest: () => panel,
+    getBoundingClientRect: () => anchor,
+  };
+  const context = { dashboardContent: panel, window: { innerHeight: 730, innerWidth: 390 } };
+  vm.runInNewContext(source.slice(start, end), context);
+  context.onTranscriptAutocorrectTopicsToggle({ target });
+  assert.ok(menu.style.bottom && menu.style.bottom !== "auto");
+  const left = anchor.left + parseFloat(menu.style.left);
+  assert.ok(left >= 0 && left + menu.offsetWidth <= 380);
+  assert.ok(parseFloat(menu.style.maxHeight) <= anchor.top - 340);
+
+  Object.assign(anchor, { top: 412, bottom: 444 });
+  context.window.innerHeight = 590;
+  context.positionTranscriptTopicsMenu();
+  assert.ok(!menu.style.bottom || menu.style.bottom === "auto");
+  assert.ok(parseFloat(menu.style.maxHeight) > 72 && parseFloat(menu.style.maxHeight) <= 590 - anchor.bottom);
+  Object.assign(anchor, { top: 300, bottom: 332 });
+  context.positionTranscriptTopicsMenu();
+  assert.equal(target.open, false);
+});
+
+test("category actions do not change expansion and a toggle reports its real setting to TypeMate", () => {
+  const posted = [];
+  const pressed = [];
+  const handlers = {};
+  const row = {
+    dataset: { id: "cars", enabled: "true" },
+    classList: { toggle() {} },
+    querySelector: () => ({ setAttribute: (key, value) => pressed.push([key, value]) }),
+    addEventListener: (event, listener) => { handlers[event] = listener; },
+  };
+  const context = {
+    document: {
+      getElementById: () => null,
+      querySelectorAll: (selector) => selector === ".topic-row" ? [row] : [],
+    },
+    chrome: { webview: { postMessage: (message) => posted.push(message) } },
+  };
+  const parts = ["shared", "settings", "hotstrings"].map((module) =>
+    extractAhkCssPart(fs.readFileSync(path.join(includesDir, "dashboard_script_" + module + ".ahk"), "utf8"), "Part"),
+  );
+  vm.runInNewContext(parts.join("\n") + "\nbindTopicControls();", context);
+  const action = { closest: () => ({}) };
+  handlers.keydown?.({ target: action, key: "Enter", preventDefault() {} });
+  handlers.click({ target: action });
+  assert.deepEqual(posted, []);
+  assert.equal(row.dataset.enabled, "true");
+
+  const toggle = { closest: () => null };
+  handlers.click({ target: toggle });
+  assert.deepEqual(posted, ["set|cars|0"]);
+  assert.deepEqual(pressed.at(-1), ["aria-pressed", "false"]);
+  handlers.click({ target: toggle });
+  assert.deepEqual(posted, ["set|cars|0", "set|cars|1"]);
+  assert.deepEqual(pressed.at(-1), ["aria-pressed", "true"]);
+});
+
+function hotstringDashboardContext() {
+  const context = { document: { getElementById: () => null, querySelectorAll: () => [] } };
+  const parts = ["shared", "ui", "hotstrings"].map((name) =>
+    extractAhkCssPart(fs.readFileSync(path.join(includesDir, "dashboard_script_" + name + ".ahk"), "utf8"), "Part"));
+  vm.runInNewContext(parts.join("\n"), context);
+  return context;
+}
+
+test("deleting a duplicate confirms the exact mapping and blocks repeat requests while pending", () => {
+  const context = hotstringDashboardContext();
+  const posted = [];
+  const buttons = [{}, {}];
+  const row = {
+    dataset: { entryId: "31", categoryId: "test", categoryName: "Работа", abbr: "зп", replacement: "Запись" },
+    querySelectorAll: () => buttons,
+  };
+  const target = {
+    closest: (selector) => selector.includes(".hotstring-duplicate-delete") ? target
+      : selector.includes(".hotstring-duplicate-row") ? row : null,
+  };
+  const confirmations = [];
+  Object.assign(context, {
+    pendingHotstringDeleteRow: null,
+    hotstringGlobalSearch: { value: "тест" },
+    setHotstringGlobalMessage() {},
+    openConfirmModal: (options, accept) => confirmations.push({ options, accept }),
+    chrome: { webview: { postMessage: (value) => posted.push(value) } },
+  });
+  context.onHotstringDashboardClick({ target });
+  assert.deepEqual(posted, []);
+  const { options, accept } = confirmations[0];
+  assert.equal(options.danger, true);
+  assert.equal(options.subtitle, "Работа");
+  assert.equal(options.message, "зп → Запись");
+  accept();
+  assert.ok(buttons.every((button) => button.disabled));
+  context.onHotstringDashboardClick({ target });
+  assert.equal(confirmations.length, 1);
+  assert.deepEqual(posted, ["hotstring|deleteDashboardGroup|test|31|" + encodeURIComponent("тест")]);
+});
+
+test("abbreviations keep category, special behavior and accessible actions in both lists", () => {
+  const { hotstringResultCells: render, normalizeHotstringSearchValue: normalize } = hotstringDashboardContext();
+  const entry = { abbr: 'е"ё', replacement: "<ёлка>", categoryName: "Дом & сад", optionsLabel: "Стандартный" };
+  const globalRow = render(entry, false, true);
+  assert.match(globalRow, /Дом &amp; сад/u);
+  assert.match(globalRow, /&lt;ёлка&gt;/u);
+  assert.match(globalRow, /aria-label="Удалить сокращение «е&quot;ё»"/u);
+  assert.doesNotMatch(globalRow, /Стандартный|Отключено| disabled/u);
+  const categoryRow = render({ ...entry, optionsLabel: "Без пробела", categoryEnabled: false }, true);
+  assert.doesNotMatch(categoryRow, /Дом &amp; сад/u);
+  assert.match(categoryRow, /Отключено · Без пробела · Только чтение/u);
+  assert.match(categoryRow, /<button [^>]*hotstring-edit[^>]* disabled>/u);
+  assert.match(categoryRow, /<button [^>]*hotstring-delete[^>]* disabled>/u);
+  assert.equal(normalize(" Е\u0308ЛКА "), normalize("елка"));
+});
+
+const ahkExe = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey/v2/AutoHotkey64.exe");
+const ahkOptions = { skip: process.platform !== "win32" || !fs.existsSync(ahkExe) };
+
+test("updating a profile keeps active speakers, dictionary words and per-category choices", ahkOptions, () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-dictionaries-"));
+  const script = path.join(scratch, "upgrade.ahk");
+  try {
+    const data = path.join(scratch, "data");
+    const profile = path.join(scratch, "Roaming", "TypeMate");
+    fs.mkdirSync(data, { recursive: true });
+    fs.mkdirSync(profile, { recursive: true });
+    const settings = [
+      "[Hotstrings]", "__enabled=0", "cars=0", "kids=1",
+      "[HotstringCategory.base]", "Archived=1",
+      "[Names]", "__enabled=0",
+    ].join("\r\n");
+    fs.writeFileSync(path.join(data, "settings.ini"), settings);
+    const speakers = Array.from({ length: 12 }, (_, i) => "Респондент " + (i + 1));
+    speakers[1] = "Оксана";
+    const names = [...speakers, "Валентина"].join("\r\n");
+    fs.writeFileSync(path.join(profile, "names.txt"), names);
+    fs.writeFileSync(script, `#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.join(includesDir, "app_paths.ahk")}
+#Include ${path.join(includesDir, "app_util.ahk")}
+#Include ${path.join(includesDir, "hotstring_guard.ahk")}
+#Include ${path.join(includesDir, "hotstring_runtime.ahk")}
+#Include ${path.join(includesDir, "hotstring_settings.ahk")}
+#Include ${path.join(includesDir, "names_manager.ahk")}
+class Style {
+    #Include ${path.join(includesDir, "job_manager", "transcript_style.ahk")}
+}
+class Terms {
+    static TranscriptHotstringEntries() => []
+    static ManualTranscriptStyleEntries() => []
+    static NormalizeTranscriptStyleValue(value) => StrLower(value)
+    #Include ${path.join(includesDir, "job_manager", "transcript_cleanup.ahk")}
+}
+OnError((err, *) => (FileAppend(err.Message Chr(10) err.Stack, "**", "UTF-8"), ExitApp(1)))
+AppPaths.selfTestRoot := A_ScriptDir
+HotstringSettings.Init()
+if (!HotstringSettings.IsEnabled("kids") || HotstringSettings.IsEnabled("cars") || HotstringSettings.IsEnabled("base"))
+    throw Error("Disabled or archived categories were reset")
+HotstringSettings.SetEnabled("cars", true)
+if (IniRead(HotstringSettings.SettingsPath(), "Hotstrings", "cars", "") != "1" || !FileExist(HotstringRuntime.CatalogRevisionPath()))
+    throw Error("Category change was not persisted and published to VS Code")
+if (NamesManager.GetName(2) != "Оксана")
+    throw Error("Lost the assigned speaker")
+entries := Map()
+Style.AddTranscriptEntries(entries, [
+    {categoryId:"cars", abbr:"хнд", rawReplacement:"Honda", disabled:false, block:false},
+    {categoryId:"cars", abbr:"мзд", rawReplacement:"Mazda", disabled:true, block:false},
+    {categoryId:"cars", abbr:"блок", rawReplacement:"Block", disabled:false, block:true}
+])
+if (entries.Count != 1 || !entries.Has("cars|хнд"))
+    throw Error("Transcript dictionary must keep active replacements and reject disabled or blocked entries")
+protected := Terms.BuildProtectedTranscriptTerms()
+if (!protected.Has("оксана") || !protected.Has("валентина"))
+    throw Error("Transcript cleanup stopped protecting participants or dictionary names")
+FileAppend("upgrade-ok", "*", "UTF-8")
+ExitApp(0)
+`, "utf8");
+    const result = spawnSync(ahkExe, ["/ErrorStdOut", script], { windowsHide: true, cwd: scratch, encoding: "utf8", timeout: 20_000 });
+    assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+    assert.equal(result.stdout.trim(), "upgrade-ok");
+    assert.equal(fs.readFileSync(path.join(profile, "names.txt"), "utf8"), names);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("quick search finds saved names and abbreviations and opens their destinations", ahkOptions, () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-quick-search-"));
   const script = path.join(scratch, "review.ahk");
   const source = path.join(includesDir, "workflow_search.ahk");
@@ -498,7 +752,6 @@ class HotstringSettings {
         {id: "rare", name: "Северный маяк", description: "Пользовательская категория"}
     ]
     static IsEnabled(id) => id = "cars"
-    static IsFeatureEnabled() => true
     static IsUserCategory(id) => false
     static DefaultCategoryId() => "typemate_misc"
 }
@@ -506,7 +759,6 @@ class HotstringSettings {
 class NamesManager {
     static CollectionEntries() => [{name: "Александр"}, {name: "Александра"}]
     static Entries() => [{name: "Респондент 1", isCustom: false, index: 1}, {name: "Есемжан", isCustom: true, index: 2}]
-    static IsFeatureEnabled() => true
 }
 
 class HotkeySettings {
@@ -531,6 +783,7 @@ FindFirst(query, action) {
     return rows[1]
 }
 
+OnError((err, *) => (FileAppend(err.Message Chr(10) err.Stack, "**", "UTF-8"), ExitApp(1)))
 defaults := WorkflowSearch.Find("")
 if defaults[1].action != "newHotstring" || defaults[3].action != "nameDictionary" || defaults[defaults.Length].action != "category:rare"
     throw Error("Default choices and categories are out of order")
@@ -546,6 +799,25 @@ WorkflowSearch.Run(FindFirst("Северный маяк", "category:rare"), 0)
 if Dashboard.route != "hotstringsPanel|category:rare"
     throw Error("Quick search lost the selected category")
 FindFirst("категории", "hotstringsPanel")
+seenGroups := Map()
+lastGroup := ""
+for row in defaults {
+    if !row.HasOwnProp("action") || (row.HasOwnProp("panel") && (row.panel = "helpPanel" || row.panel = "quickStartPanel"))
+        throw Error("Initial quick menu contains a teaching entry or an unavailable action")
+    section := row.HasOwnProp("group") ? row.group : "Действия"
+    if (section != lastGroup && seenGroups.Has(section))
+        throw Error("Quick search split a group into separate lists: " section)
+    seenGroups[section] := true
+    lastGroup := section
+}
+FindFirst("клавиши", "hotkeysPanel")
+WorkflowSearch.Run(FindFirst("docx", "wordExportHelp"), 0)
+if Dashboard.route != "helpPanel|helpWord"
+    throw Error("Quick search did not open the Word template requirements")
+for row in WorkflowSearch.Find("словарь") {
+    if row.HasOwnProp("action") && row.action = "findReplace"
+        throw Error("A search for a dictionary incorrectly matched the word 'слово'")
+}
 WorkflowSearch.Run(FindFirst("вводный курс", "quickStartPanel"), 0)
 if Dashboard.route != "quickStartPanel|"
     throw Error("The quick start command did not open the course")
@@ -576,11 +848,13 @@ if (WorkflowSearch.Find("Респондент 1").Length)
 HotstringSettings.categories.Pop()
 if WorkflowSearch.Find("Северный маяк").Length
     throw Error("Archived category was left in the search index")
+FileAppend("workflow-ok", "*", "UTF-8")
 ExitApp(0)
 `, "utf8");
   try {
-    const result = spawnSync(ahkExe, ["/ErrorStdOut", script], { cwd: scratch, encoding: "utf8", timeout: 20_000 });
+    const result = spawnSync(ahkExe, ["/ErrorStdOut", script], { windowsHide: true, cwd: scratch, encoding: "utf8", timeout: 20_000 });
     assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+    assert.equal(result.stdout.trim(), "workflow-ok", result.stderr || result.stdout);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }

@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 const { promisify } = require("util");
 const vscode = require("vscode");
+const { RIGHT_STATUS_PRIORITY } = require("./status-bar-order");
 const { findTypeMateWordExportExecutable } = require("./typemate-app-lifecycle");
 const { setEditorBackgroundTask } = require("./background-tasks");
 
@@ -43,7 +44,7 @@ async function exportTranscript(sourcePath, text) {
 function registerWordExport(context) {
   if (process.platform !== "win32") return;
 
-  const item = vscode.window.createStatusBarItem("typemate.wordExport", vscode.StatusBarAlignment.Right, -Number.MAX_VALUE);
+  const item = vscode.window.createStatusBarItem("typemate.wordExport", vscode.StatusBarAlignment.Right, RIGHT_STATUS_PRIORITY.wordExport);
   item.name = "TypeMate · Экспорт в Word";
   item.command = COMMAND;
   item.tooltip = "Создать .docx на рабочем столе и скопировать СБП из Word";

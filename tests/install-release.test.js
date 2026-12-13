@@ -102,3 +102,47 @@ try {
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + "\n" + result.stderr);
 });
+
+test("installer retries an interrupted download from a clean file and checks the mirror's bytes", {
+  skip: process.platform !== "win32",
+}, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-download-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const fixture = path.join(root, "download.ps1");
+  fs.writeFileSync(fixture, "\uFEFF" + String.raw`
+param([string] $Installer)
+$ErrorActionPreference = "Stop"
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, "Modules") + [IO.Path]::PathSeparator + $env:PSModulePath
+$ast = [Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$null, [ref]$null)
+$download = $ast.Find({ param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Get-ReleaseDownload"
+}, $true)
+. ([scriptblock]::Create($download.Extent.Text))
+function Write-InstallProgress {}
+function Invoke-WebRequest([switch] $UseBasicParsing, $Uri, $TimeoutSec, $OutFile) {
+    if ($Uri -eq "primary") {
+        [IO.File]::WriteAllText($OutFile, "partial")
+        throw [Net.WebException]::new("interrupted")
+    }
+    if ([IO.File]::Exists($OutFile)) { throw "Partial download still present" }
+    [IO.File]::WriteAllText($OutFile, $Uri)
+}
+$expected = Join-Path $PSScriptRoot "expected"
+[IO.File]::WriteAllText($expected, "ok")
+$hash = (Get-FileHash -LiteralPath $expected).Hash
+$file = Get-ReleaseDownload "package" @("primary", "ok") $hash $PSScriptRoot "fixture"
+if ([IO.File]::ReadAllText($file) -ne "ok") { throw "Missing fallback" }
+try {
+    Get-ReleaseDownload "other" @("primary", "wrong") $hash $PSScriptRoot "fixture"
+    throw "Accepted a corrupted download"
+} catch {
+    if ($_.Exception.Message -notlike "*Контрольная сумма*") { throw }
+}
+`);
+  const result = spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fixture,
+    "-Installer", path.resolve(__dirname, "../scripts/install-release.ps1"),
+  ], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});

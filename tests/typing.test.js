@@ -1,20 +1,12 @@
 const { test } = require("node:test");
 const {
   api,
-  packageJson,
   assert,
-  childProcess,
-  config,
-  duplicates,
-  escapeRegExp,
   fs,
   hyphenPlan,
   hyphenSuffixRules,
   os,
-  parseJsonc,
   path,
-  repeatedWords,
-  sourceHasStatusBarCommand,
   textDocument,
   insertionChange,
   capitalizationPlan,
@@ -87,6 +79,23 @@ test("layout correction preserves written punctuation and short Russian abbrevia
     const { document, candidate } = layoutCandidate(text);
     assert.equal(createWrongLayoutCorrectionPlan(document, candidate, null, options), null);
   }
+});
+
+test("layout correction reuses a nearby unambiguous bilingual phrase", () => {
+  const plan = (line, status = "known") => {
+    const { document, candidate } = layoutCandidate(line);
+    return createWrongLayoutCorrectionPlan(document, candidate, null, { russianWordStatus: () => status });
+  };
+  assert.equal(plan("Дофамин up, дальше написать дофамин гз ")?.replacement, "up");
+  assert.equal(plan("формат off, затем формат щаа ", "unknown")?.replacement, "off");
+  for (const line of [
+    "Дофамин up, дальше написать дофамин ГЗ ",
+    "Дофамин up, дальше серотонин гз ",
+    "Дофамин up, дофамин гз, дальше дофамин гз ",
+    "Дофамин up.ru, снова дофамин гз ",
+    "Дофамин upgrade, снова дофамин гз ",
+  ]) assert.equal(plan(line), null);
+  assert.equal(plan("дофамин up, дофамин гз ", "protected"), null);
 });
 
 test("layout correction combines with the comma gesture and recognizes brand and catalog terms", () => {
@@ -276,6 +285,13 @@ test("Russian quote normalization fixes mismatched and straight outer titles", (
   assert.equal(api.normalizeRussianQuotesInText("уже «нормально»"), null);
 });
 
+test("normalizing a long quoted transcript preserves spacing, Unicode and nested quotes", () => {
+  const source = 'Он сказал   "Я люблю «кофе» ☕".  '.repeat(500);
+  const expected = 'Он сказал   «Я люблю „кофе” ☕».  '.repeat(500);
+  assert.equal(api.normalizeRussianQuotesInText(source), expected);
+  assert.equal(api.normalizeRussianQuotesInText(expected), null);
+});
+
 test("save normalization capitalizes sentence starts without changing text offsets", () => {
   const source = 'Acino («Метформин» и «Глюкофаж»). и наши конечно же. еще пример.';
   const expected = 'Acino («Метформин» и «Глюкофаж»). И наши конечно же. Еще пример.';
@@ -322,7 +338,7 @@ test("profile save rules keep CRLF atomic and finish new sentence starts", () =>
   const firstTimecode = "00:00:00,000 --> 00:00:03,000";
   const secondTimecode = "00:00:03,000 --> 00:00:05,000";
   const source = ["1", firstTimecode, "  Ну,   Нету номер 17.", "", "", "", "2", secondTimecode,
-    "  Вот пример.", ""].join(eol);
+    "  Вот пример. Он был прям и честен.", ""].join(eol);
   const edits = buildProfileNormalizationEdits(
     source, compileProfileRules(findInCurrentFile.srtNormalize), eol,
     createSaveLineNormalizer({ languageId: "srt" }),
@@ -335,7 +351,7 @@ test("profile save rules keep CRLF atomic and finish new sentence starts", () =>
     assert.ok(!source.slice(start, end).includes("-->"), "timecode ranges stay untouched");
     result = result.slice(0, start) + text + result.slice(end);
   }
-  assert.equal(result, ["1", firstTimecode, "Нет №17.", "2", secondTimecode, "Пример."].join(eol));
+  assert.equal(result, ["1", firstTimecode, "Нет №17.", "2", secondTimecode, "Пример. Он был прям и честен."].join(eol));
 });
 
 test("a profile save emits no change when an existing inner quote is restored", () => {
@@ -1429,10 +1445,6 @@ test("hotstring expands on single space and double-space comma follows expansion
     },
   );
 
-  const extensionSource = fs.readFileSync(
-    path.resolve(__dirname, "../vscode-extension/typemate-vscode/extension.js"),
-    "utf8",
-  );
   const typingCorrectionsSource = fs.readFileSync(
     path.resolve(__dirname, "../vscode-extension/typemate-vscode/lib/typing-corrections.js"),
     "utf8",

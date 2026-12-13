@@ -1,7 +1,7 @@
 ; Static dashboard HTML shell with placeholders for runtime panel content.
 class DashboardShell {
     static Template() {
-        return "
+        html := "
         (
                 <!doctype html>
                 <html lang='ru'>
@@ -23,43 +23,45 @@ class DashboardShell {
                                 <div class='nav-group nav-primary'>
                                     <div class='nav-group-label'>Работа</div>
                                     <button class='tab active' type='button' data-panel='jobPanel' data-shortcut='1' aria-keyshortcuts='1' aria-current='page'>
+                                        <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_jobsPanel__'/></svg>
                                         <span class='tab-label'>Записи</span>
                                         <span class='tab-controls'><kbd>1</kbd></span>
                                     </button>
-                                    <button class='tab__HOTSTRINGS_FEATURE_TAB_CLASS__' type='button' data-panel='hotstringsPanel' data-shortcut='2' aria-keyshortcuts='2'>
+                                    <button class='tab' type='button' data-panel='hotstringsPanel' data-shortcut='2' aria-keyshortcuts='2'>
+                                        <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_hotstringsPanel__'/></svg>
                                         <span class='tab-label'>Сокращения</span>
-                                        <span class='tab-controls'>
-                                            <span class='feature-status-dot__HOTSTRINGS_FEATURE_DOT_CLASS__' data-feature-indicator='hotstrings' aria-hidden='true'></span>
-                                            <kbd>2</kbd>
-                                        </span>
+                                        <span class='tab-controls'><kbd>2</kbd></span>
                                     </button>
-                                    <button class='tab__NAMES_FEATURE_TAB_CLASS__' type='button' data-panel='namesPanel' data-shortcut='3' aria-keyshortcuts='3'>
+                                    <button class='tab' type='button' data-panel='namesPanel' data-shortcut='3' aria-keyshortcuts='3'>
+                                        <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_namesPanel__'/></svg>
                                         <span class='tab-label'>Имена участников</span>
-                                        <span class='tab-controls'>
-                                            <span class='feature-status-dot__NAMES_FEATURE_DOT_CLASS__' data-feature-indicator='names' aria-hidden='true'></span>
-                                            <kbd>3</kbd>
-                                        </span>
+                                        <span class='tab-controls'><kbd>3</kbd></span>
                                     </button>
                                 </div>
                                 <details class='nav-extras'>
                                     <summary class='nav-extras-toggle'>
+                                        <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z'/></svg>
                                         <span class='tab-label'>Инструменты</span>
                                         <span class='disclosure-chevron' aria-hidden='true'></span>
                                     </summary>
                                     <div class='nav-group nav-extras-links'>
                                         <button class='tab' type='button' data-panel='mediaPanel' data-shortcut='4' aria-keyshortcuts='4'>
+                                            <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_mediaPanel__'/></svg>
                                             <span class='tab-label'>Очистка звука</span>
                                             <span class='tab-controls'><kbd>4</kbd></span>
                                         </button>
                                         <button class='tab' type='button' data-panel='vscodePanel' data-shortcut='5' aria-keyshortcuts='5'>
+                                            <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_vscodePanel__'/></svg>
                                             <span class='tab-label'>Настройки VS Code</span>
                                             <span class='tab-controls'><kbd>5</kbd></span>
                                         </button>
                                         <button class='tab' type='button' data-panel='hotkeysPanel' data-shortcut='6' aria-keyshortcuts='6'>
+                                            <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_hotkeysPanel__'/></svg>
                                             <span class='tab-label'>Горячие клавиши</span>
                                             <span class='tab-controls'><kbd>6</kbd></span>
                                         </button>
                                         <button class='tab' type='button' data-panel='dependenciesPanel' data-shortcut='7' aria-keyshortcuts='7'>
+                                            <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_dependenciesPanel__'/></svg>
                                             <span class='tab-label'>Компоненты</span>
                                             <span class='tab-controls'><kbd>7</kbd></span>
                                         </button>
@@ -67,17 +69,12 @@ class DashboardShell {
                                 </details>
                                 <div class='nav-group nav-utility'>
                                     <button class='tab' type='button' data-panel='settingsPanel' data-shortcut='8' aria-keyshortcuts='8'>
+                                        <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_settingsPanel__'/></svg>
                                         <span class='tab-label'>Настройки</span>
                                         <span class='tab-controls'><kbd>8</kbd></span>
                                     </button>
-                                    <button class='tab' type='button' data-panel='quickStartPanel'>
-                                        <span class='tab-label'>Быстрый старт</span>
-                                    </button>
-                                    <button class='tab' type='button' data-panel='helpPanel' data-shortcut='9' aria-keyshortcuts='9'>
-                                        <span class='tab-label'>Как работать</span>
-                                        <span class='tab-controls'><kbd>9</kbd></span>
-                                    </button>
                                     <button class='tab nav-archive' type='button' data-panel='archivePanel' data-shortcut='0' aria-keyshortcuts='0' aria-label='Архив скрытых категорий сокращений'>
+                                        <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_archivePanel__'/></svg>
                                         <span class='tab-label archive-tab-label'>Архив<span class='archive-tab-dot__ARCHIVE_DOT_CLASS__' id='archiveTabDot' aria-hidden='true'></span></span>
                                         <span class='tab-controls'><kbd>0</kbd></span>
                                     </button>
@@ -94,18 +91,20 @@ class DashboardShell {
                                             <template id='dashboardSearchIcon'><svg class='dashboard-search-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'>
                                                 <circle cx='10.8' cy='10.8' r='6.3'/><path d='m15.5 15.5 4.1 4.1'/>
                                             </svg></template>
-                                            <input id='dashboardSearch' type='search' autocomplete='off' spellcheck='false' aria-controls='dashboardSearchResults' placeholder='Поиск по всем вкладкам'>
+                                            <input id='dashboardSearch' type='search' aria-keyshortcuts='Control+K' autocomplete='off' spellcheck='false' aria-controls='dashboardSearchResults' placeholder='Поиск по всем вкладкам'><kbd class='search-shortcut' aria-hidden='true'>Ctrl + K</kbd>
                                         </label>
                                     </section>
                                     <div class='dashboard-search-results' id='dashboardSearchResults' hidden>
                                         <p class='settings-search-empty' id='dashboardSearchStatus' role='status'></p>
                                         <ul id='dashboardSearchList' aria-label='Результаты поиска по всем вкладкам'></ul>
                                     </div>
-                                    <div class='dashboard-toolbar-actions action-bar' role='group' aria-label='Конфиг и обновления'>
-                                        <button class='secondary-button' type='button' data-user-config='import'>Загрузить конфиг</button>
+                                    <div class='dashboard-toolbar-actions action-bar' role='group' aria-label='Обновления и справка'>
                                         <button class='secondary-button' id='typeMateUpdateButton' type='button'>
                                             <span id='typeMateUpdateLabel' aria-live='polite'>Выпуски TypeMate</span>
                                         </button>
+                                    <button class='secondary-button' id='dashboardGuide' type='button' aria-label='Справка' aria-keyshortcuts='F1 9' title='Справка (F1)'>
+                                        <svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><circle cx='12' cy='12' r='9'/><path d='M9.4 9a2.7 2.7 0 1 1 4.4 2.1c-1.1.9-1.8 1.2-1.8 2.9M12 17h.01'/></svg>
+                                    </button>
                                     </div>
                                 </div>
                                 <div class='dashboard-toolbar-feedback' id='dashboardToolbarFeedback'>
@@ -114,7 +113,7 @@ class DashboardShell {
                                 </div>
                             </header>
                             <div class='content' id='dashboardContent'>
-                            <div class='panel is-hidden__HOTSTRINGS_FEATURE_PANEL_CLASS__' id='hotstringsPanel' tabindex='-1' data-feature='hotstrings'>
+                            <div class='panel is-hidden' id='hotstringsPanel' tabindex='-1'>
                                 <header class='page-header'>
                                     <div class='page-heading'>
                                         <div class='page-title-row'>
@@ -123,19 +122,11 @@ class DashboardShell {
                                             <span class='section-message settings-message' id='hotstringGlobalMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Категории и сокращения, поиск по всей базе.</p>
                                     </div>
                                     <div class='page-actions'>
-                                        <label class='feature-control' for='feature-hotstrings'>
-                                            <span class='feature-state__HOTSTRINGS_FEATURE_STATE_CLASS__' data-feature-state='hotstrings'>__HOTSTRINGS_FEATURE_STATE__</span>
-                                            <span class='feature-switch'>
-                                                <input class='feature-toggle' id='feature-hotstrings' type='checkbox' data-feature='hotstrings'__HOTSTRINGS_FEATURE_CHECKED__>
-                                                <span class='feature-switch-track'><span class='feature-switch-thumb'></span></span>
-                                            </span>
-                                        </label>
                                         <button class='primary-button' id='hotstringGlobalAddToggle' type='button' data-quick-action='true' data-quick-action-key='q'>Добавить сокращение</button>
-                                        <button class='secondary-button' id='createCategoryButton' type='button' data-quick-action='true' data-quick-action-key='w'>Создать категорию</button>
-                                        <button class='secondary-button' type='button' data-user-config='export'>Сохранить конфиг</button>
+                                        <button class='secondary-button' type='button' data-user-config='import' title='Загрузить категории, сокращения и автозамены из файла'><svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_importFile__'/></svg>Импорт</button>
+                                        <button class='secondary-button' type='button' data-user-config='export' title='Сохранить категории, сокращения и автозамены в файл'><svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_exportFile__'/></svg>Экспорт</button>
                                     </div>
                                 </header>
                                 <section class='hotstring-dashboard' aria-label='Поиск и добавление сокращений'>
@@ -144,40 +135,40 @@ class DashboardShell {
                                             <span class='hotstring-global-search-label'>Поиск по всем сокращениям</span>
                                             <input id='hotstringGlobalSearch' type='search' autocomplete='off' spellcheck='false' placeholder='__HOTSTRING_SEARCH_PLACEHOLDER__'>
                                         </label>
+                                        <select id='hotstringSort' aria-label='Сортировка сокращений'>
+                                            <option value='alphabet'>По алфавиту</option>
+                                            <option value='recent'>Сначала новые</option>
+                                        </select>
                                     </div>
 
                                     <div class='hotstring-conflicts' id='hotstringConflictPanel'></div>
                                     <div class='hotstring-global-results' id='hotstringGlobalResults'></div>
                                 </section>
 
-                                <fieldset class='topic-list' id='categoryGrid' aria-label='Категории сокращений'>
-                                    __CATEGORIES_HTML__
-                                </fieldset>
+                                <details class='hotstring-management'>
+                                    <summary>Управление категориями<span class='disclosure-chevron' aria-hidden='true'></span></summary>
+                                    <button class='secondary-button' id='createCategoryButton' type='button' data-quick-action='true' data-quick-action-key='w'>Создать категорию</button>
+                                    <fieldset class='topic-list' id='categoryGrid' aria-label='Категории сокращений'>
+                                        __CATEGORIES_HTML__
+                                    </fieldset>
+                                </details>
                             </div>
 
-                            <div class='panel is-hidden__NAMES_FEATURE_PANEL_CLASS__' id='namesPanel' tabindex='-1' data-feature='names'>
+                            <div class='panel is-hidden' id='namesPanel' tabindex='-1'>
                                 <header class='page-header'>
                                     <div class='page-heading'>
                                         <div class='page-title-row'>
                                             <div class='page-title-line'>
-                                            <h1>Участники</h1>
+                                            <h1>Имена участников</h1>
                                             <span class='section-message settings-message' id='namesMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Имена для вставок и карты голосов, словарь и поиск.</p>
                                     </div>
                                     <div class='page-actions'>
-                                        <label class='feature-control' for='feature-names'>
-                                            <span class='feature-state__NAMES_FEATURE_STATE_CLASS__' data-feature-state='names'>__NAMES_FEATURE_STATE__</span>
-                                            <span class='feature-switch'>
-                                                <input class='feature-toggle' id='feature-names' type='checkbox' data-feature='names'__NAMES_FEATURE_CHECKED__>
-                                                <span class='feature-switch-track'><span class='feature-switch-thumb'></span></span>
-                                            </span>
-                                        </label>
-                                        <button class='primary-button' id='nameCollectionAddToggle' type='button' data-quick-action='true' data-quick-action-key='e' title='Добавить имена в словарь'>Добавить имя</button>
-                                        <button class='secondary-button' id='nameCollectionOpenButton' type='button' data-quick-action='true' data-quick-action-key='r' title='Открыть словарь имён'>Словарь имён</button>
-                                        <button class='secondary-button names-action' type='button' data-action='import' data-quick-action='true' data-quick-action-key='q' title='Загрузить назначения из TXT'>Загрузить из TXT</button>
-                                        <button class='secondary-button names-action' type='button' data-action='export' data-quick-action='true' data-quick-action-key='w' title='Сохранить назначения и словарь имён в TXT'>Сохранить в TXT</button>
+                                        <button class='secondary-button names-action' type='button' data-action='import' data-quick-action='true' data-quick-action-key='q' title='Импорт участников из TXT'><svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_importFile__'/></svg>Импорт из TXT</button>
+                                        <button class='secondary-button names-action' type='button' data-action='export' data-quick-action='true' data-quick-action-key='w' title='Экспорт назначенных участников в TXT'><svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_exportFile__'/></svg>Экспорт в TXT</button>
+                                        <button class='primary-button' id='nameCollectionAddToggle' type='button' data-quick-action='true' data-quick-action-key='e' title='Добавить имена в словарь'><svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_addName__'/></svg>Добавить имя</button>
+                                        <button class='secondary-button' id='nameCollectionOpenButton' type='button' data-quick-action='true' data-quick-action-key='r' title='Открыть словарь имён'><svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_nameDictionary__'/></svg>Словарь имён</button>
                                     </div>
                                 </header>
 
@@ -197,9 +188,9 @@ class DashboardShell {
                                         __NAMES_HTML__
                                     </div>
 
-                                    <button class='secondary-button danger-button names-action names-reset-all' type='button' data-action='resetAll' data-quick-action='true' data-quick-action-key='t' title='Вернуть стандартные имена на всех карточках'>Сбросить назначения</button>
+                                    <button class='secondary-button danger-button names-action names-reset-all' type='button' data-action='resetAll' data-quick-action='true' data-quick-action-key='t' title='Вернуть стандартные имена на всех карточках'><svg class='nav-icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='__ICON_reset__'/></svg>Сбросить назначения</button>
                                     <details class='names-history' id='namesHistory'>
-                                        <summary>История назначений</summary>
+                                        <summary>История назначений<span class='disclosure-chevron' aria-hidden='true'></span></summary>
                                         <div class='names-history-list' id='namesHistoryList'></div>
                                     </details>
                                 </section>
@@ -214,7 +205,7 @@ class DashboardShell {
                                             <span class='section-message settings-message' id='jobMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Подготовьте подсказки по записи и откройте свой текст в VS Code.</p>
+                                        <p hidden><span id='jobOverview'></span></p>
                                     </div>
                                     <div class='page-actions'>
                                         <button class='primary-button setting-action' type='button' data-action='newJobFromFile' data-job-list-action data-quick-action='true' data-quick-action-key='q' title='Добавить медиафайл для расшифровки'>Добавить медиа</button>
@@ -237,7 +228,6 @@ class DashboardShell {
                                             <span class='section-message settings-message' id='mediaMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Очистка записи и подготовка файлов для просмотра в VLC.</p>
                                     </div>
                                     <div class='page-actions'>
                                         __SETTINGS_GEAR_MEDIA__
@@ -258,7 +248,7 @@ class DashboardShell {
                                             <span class='section-message settings-message' id='vscodeMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Настройки расширения TypeMate в редакторе. Изменения сохраняются сразу.</p>
+                                        <p>Изменения сохраняются сразу.</p>
                                     </div>
                                     <div class='page-actions'>
                                     <button class='primary-button vscode-action' type='button' data-action='sync' data-quick-action='true' data-quick-action-key='q' title='Записать настройки дашборда в VS Code'>Применить в VS Code</button>
@@ -287,7 +277,6 @@ class DashboardShell {
                                             <span class='section-message settings-message' id='hotkeyMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Ищите по названию или сочетанию. Чтобы изменить клавишу, нажмите на неё в списке.</p>
                                     </div>
                                     <div class='page-actions'>
                                         <div class='status is-hidden' id='hotkeyPreviewChip' role='status' aria-live='polite'></div>
@@ -324,7 +313,6 @@ class DashboardShell {
                                         <p id='transcriptionReadiness' role='status'>Проверяем готовность к расшифровке…</p>
                                     </div>
                                     <div class='page-actions'>
-                                        <button class='secondary-button' type='button' data-help-panel='helpPanel'>Как работать</button>
                                         <button class='primary-button setting-action' id='prepareTranscriptionComponent' type='button' data-action='' hidden></button>
                                         <button class='primary-button setting-action' type='button' data-action='checkDependencies' data-quick-action='true' data-quick-action-key='q' title='Проверить все компоненты'>Проверить всё</button>
                                     </div>
@@ -344,7 +332,6 @@ class DashboardShell {
                                             <span class='section-message settings-message' id='settingsMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Поведение TypeMate, медиа и VLC.</p>
                                     </div>
                                 </header>
 
@@ -359,7 +346,7 @@ class DashboardShell {
                                         <h1 id='quickStartTop'>Быстрый старт</h1>
                                         <p>Познакомьтесь с TypeMate на примере одной расшифровки.</p>
                                     </div>
-                                    <span class='quick-start-duration'>15–20 минут с практикой</span>
+                                    <button type='button' class='secondary-button' data-close-guide>Вернуться к работе</button>
                                 </header>
                                 __QUICK_START_HTML__
                             </div>
@@ -369,13 +356,16 @@ class DashboardShell {
                                     <div class='page-heading'>
                                         <div class='page-title-row'>
                                             <div class='page-title-line'>
-                                            <h1>Как работать</h1>
+                                            <h1>Справка</h1>
                                             <span class='section-message settings-message' id='helpMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
                                         <p>От первой записи до готового текста в VS Code.</p>
                                     </div>
-                                    <a class='secondary-button help-start-button' href='#quickStartPanel' data-help-panel='quickStartPanel'>Быстрый старт</a>
+                                    <div class='page-actions'>
+                                        <a class='secondary-button help-start-button' href='#quickStartPanel' data-help-panel='quickStartPanel'>Быстрый старт</a>
+                                        <button type='button' class='secondary-button' data-close-guide>Вернуться к работе</button>
+                                    </div>
                                 </header>
 
                                 <section class='help-layout' aria-label='Справка TypeMate'>
@@ -392,7 +382,6 @@ class DashboardShell {
                                             <span class='section-message settings-message' id='archiveMessage' role='status' aria-live='polite'></span>
                                             </div>
                                         </div>
-                                        <p>Категории сокращений, которые вы скрыли из раздела «Сокращения». Можно вернуть в работу или удалить навсегда.</p>
                                     </div>
                                     <div class='page-actions'>
                                         <div class='status' id='archiveStatus'>__ARCHIVE_STATUS__</div>
@@ -446,10 +435,10 @@ class DashboardShell {
                                             <span class='modal-title-heading'>
                                                 <h2 class='topic-title' id='nameCollectionModalTitle'>Словарь имён</h2>
                                                 <span class='topic-count modal-title-count' id='nameCollectionModalCount'></span>
-                                                <span class='section-message settings-message' id='nameCollectionModalMessage' role='status' aria-live='polite'></span>
                                             </span>
                                             </div>
                                             <p class='topic-description' id='nameCollectionModalDescription'></p>
+                                            <span class='section-message settings-message' id='nameCollectionModalMessage' role='status' aria-live='polite'></span>
                                         </div>
                                     </div>
                                 </div>
@@ -486,7 +475,6 @@ class DashboardShell {
                                         <span class='section-message settings-message' id='hotstringGlobalModalMessage' role='status' aria-live='polite'></span>
                                         </div>
                                     </div>
-                                    <p class='modal-header-hint' id='hotstringGlobalModalHint'>Короткий текст заменится на нужную фразу.</p>
                                 </div>
                                 <button class='icon-button' id='hotstringGlobalModalClose' type='button' aria-label='Закрыть'>×</button>
                             </header>
@@ -495,12 +483,12 @@ class DashboardShell {
                                 <div class='hotstring-add-fields hotstring-add-fields-primary'>
                                     <label class='hotstring-global-abbr-field'>
                                         <span>Сокращение</span>
-                                        <input id='hotstringGlobalAbbr' type='text' autocomplete='off' spellcheck='false' placeholder='Сокращение' aria-describedby='hotstringGlobalAbbrHintStatus'>
+                                        <input id='hotstringGlobalAbbr' type='text' autocomplete='off' spellcheck='false' placeholder='Например, спс' aria-describedby='hotstringGlobalAbbrHintStatus'>
                                         <span class='visually-hidden' id='hotstringGlobalAbbrHintStatus'></span>
                                     </label>
                                     <label class='hotstring-global-replacement-field'>
                                         <span>Текст замены</span>
-                                        <input id='hotstringGlobalReplacement' type='text' autocomplete='off' spellcheck='false' placeholder='Текст замены'>
+                                        <input id='hotstringGlobalReplacement' type='text' autocomplete='off' spellcheck='false' placeholder='Спасибо'>
                                     </label>
                                     <div class='hotstring-global-category-field'>
                                         <label id='hotstringGlobalCategoryLabel' for='hotstringGlobalCategory'>Категория</label>
@@ -549,10 +537,9 @@ class DashboardShell {
                                             <span class='modal-title-heading'>
                                                 <h2 class='topic-title' id='hotstringModalTitle'>Категория</h2>
                                                 <span class='topic-count modal-title-count' id='hotstringModalCount'></span>
-                                                <span class='section-message settings-message' id='hotstringModalMessage' role='status' aria-live='polite'></span>
                                             </span>
+                                            <span class='section-message settings-message' id='hotstringModalMessage' role='status' aria-live='polite'></span>
                                             </div>
-                                            <p class='topic-description' id='hotstringModalDescription'>Поиск, добавление и редактирование сокращений в категории.</p>
                                         </div>
                                     </div>
                                 </div>
@@ -610,7 +597,6 @@ class DashboardShell {
                                         <span class='section-message settings-message' id='categoryModalMessage' role='status' aria-live='polite'></span>
                                         </div>
                                     </div>
-                                    <p class='modal-header-hint' id='categoryModalHint'>Новая группа для пользовательских сокращений в общем списке.</p>
                                 </div>
                                 <button class='icon-button' id='categoryModalClose' type='button' aria-label='Закрыть'>×</button>
                             </header>
@@ -660,13 +646,13 @@ class DashboardShell {
                     </div>
 
                     <div class='modal-backdrop is-hidden' id='confirmModal' aria-hidden='true'>
-                        <section class='confirm-modal' role='dialog' aria-modal='true' aria-labelledby='confirmModalTitle' aria-describedby='confirmModalMessage'>
+                        <section class='confirm-modal' role='dialog' aria-modal='true' aria-labelledby='confirmModalTitle' aria-describedby='confirmModalSubtitle confirmModalMessage'>
                             <header class='modal-header'>
                                 <div class='modal-title-block'>
                                     <div class='modal-title-row'>
                                         <h2 id='confirmModalTitle'>Выполнение операции</h2>
                                     </div>
-                                    <p class='modal-header-hint' id='confirmModalSubtitle'>Последствия выбранной операции для данных приложения.</p>
+                                    <p class='modal-header-hint is-hidden' id='confirmModalSubtitle'></p>
                                 </div>
                                 <button class='icon-button' id='confirmModalClose' type='button' aria-label='Закрыть'>×</button>
                             </header>
@@ -758,6 +744,7 @@ class DashboardShell {
                 </body>
                 </html>
         )"
+        return UiWebView.ExpandIconPaths(html)
     }
 
     static SettingsGearButton(sectionId, title) {

@@ -195,7 +195,8 @@ function createDictionary(cspell, russpell, transcriptWords, placeNames, spacing
   function hasCSpellWord(word, lower = word.toLowerCase()) {
     return (word !== lower && cspell.exact(word)) || cspell.exact(lower) ||
       cspell.exact(lower[0].toUpperCase() + lower.slice(1)) ||
-      cspell.normalized(lower.replace(/ё/gu, "е"));
+      // Omitted dots are common. Explicit ё must be attested in that position.
+      (!lower.includes("ё") && cspell.normalized(lower));
   }
 
   function hasBaseWord(word, lower = word.toLowerCase()) {
@@ -258,6 +259,7 @@ function createDictionary(cspell, russpell, transcriptWords, placeNames, spacing
     hasWord, hasBaseWord, hasCSpellWord, hasPlaceName, hasPossibleNegatedAdjective, suggestWordSplit,
     caseGovernmentForm: (word) => caseGovernment?.[spellingKey(word)],
     agreementForm: (kind, word) => agreement?.[kind][spellingKey(word)],
+    isShortSuggestion: (word) => !spacing?.frequencies || wordFrequency(word) > 0 || transcriptWords?.has(word),
     wordFrequency, forEachTwoEditWord: cspell.forEachTwoEditWord,
   };
 }

@@ -1,4 +1,6 @@
 class NamesConfirmDialog {
+    static shell := {}
+
     static Prompt(changesJson := "[]", primaryText := "Сохранить", secondaryText := "Оставить как было") {
         if !this.CanUseWebView()
             return this.FallbackPrompt(changesJson, primaryText, secondaryText)
@@ -16,18 +18,12 @@ class NamesConfirmDialog {
             if !referenceHwnd
                 referenceHwnd := WinExist("A")
 
-            WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
-            dialog := WebViewToo(this.Html(changesJson, primaryText, secondaryText), "", this.Script(), false)
-            try dialog.DefaultBackgroundColor := "111318"
-            dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
+            dialog := NameInputDialog.ReuseDialog(this.shell, this.Html(changesJson, primaryText, secondaryText), "", this.Script(),
+                ObjBindMethod(this, "OnMessage", state), (*) => this.Resolve(state, "cancel"))
             dialog.Gui.Title := "Имена участников"
-            dialog.WebMessageReceived(ObjBindMethod(this, "OnMessage", state))
-            dialog.Gui.OnEvent("Close", (*) => this.Resolve(state, "cancel"), 1)
-            dialog.Gui.OnEvent("Escape", (*) => this.Resolve(state, "cancel"), 1)
             dialogHwnd := dialog.Hwnd
             escHotkey := NameInputDialog.InstallEscHotkey(dialogHwnd, state)
 
-            NameInputDialog.ApplyWindowChrome(dialog.Hwnd)
             if !NameInputDialog.ShowPrepared(dialog, 520, this.ContentHeight(changesJson), referenceHwnd, state,
                 () => NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)) {
                 if (state.result != "")
@@ -42,7 +38,7 @@ class NamesConfirmDialog {
                     lastSeq := state.layoutSeq
                     NameInputDialog.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
                 }
-                Sleep(25)
+                NameInputDialog.WaitForEvent()
             }
 
             return state.result = "confirm"
@@ -53,12 +49,7 @@ class NamesConfirmDialog {
             try Dashboard.EndNativeDialog()
             NameInputDialog.StopFocusLossMonitor(focusMonitor)
             NameInputDialog.UninstallEscHotkey(dialogHwnd, escHotkey)
-            try {
-                if IsObject(dialog) {
-                    try NameInputDialog.HideDialog(dialog)
-                    NameInputDialog.DestroyDialog(dialog)
-                }
-            }
+            NameInputDialog.ReleaseDialog(dialog, state)
         }
     }
 
@@ -119,10 +110,8 @@ class NamesConfirmDialog {
         return StrReplace(value, '\\\\', '\')
     }
 
-    static OnMessage(state, sender, args) {
-        message := ""
-        try message := args.TryGetWebMessageAsString()
-        catch
+    static OnMessage(state, message) {
+        if state.result != ""
             return
 
         if NameInputDialog.ReadMeasuredWebViewLayout(state, message)

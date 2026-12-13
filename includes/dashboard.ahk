@@ -234,6 +234,8 @@ class Dashboard {
                 this.ApplyHiddenWindowStyles()
             }
             created := true
+            ; Prepare one empty, hidden controller only if there is enough memory.
+            SetTimer(() => AppBootstrap.PreloadWebView("Dialog host", (*) => NameInputDialog.PrepareHost()), -1500)
             return true
         } catch as err {
             failedWindow := this.window
@@ -297,11 +299,6 @@ class Dashboard {
     static ResolvePendingNamesChanges(changesJson := "") {
         if !this.HasWindow() || !this.documentReady
             return false
-
-        if !NamesManager.IsFeatureEnabled() {
-            this.RevertNamesInWebView()
-            return false
-        }
 
         if (changesJson = "")
             changesJson := this.GetNamesChangesJsonFromWebView()
@@ -1280,23 +1277,6 @@ class Dashboard {
         html := StrReplace(html, "__ARCHIVE_STATUS__", this.ArchiveStatusText())
         html := StrReplace(html, "__ARCHIVE_DOT_CLASS__", HotstringSettings.archivedCategories.Length ? "" :
             " is-hidden")
-        html := StrReplace(html, "__HOTSTRINGS_FEATURE_CHECKED__", HotstringSettings.IsFeatureEnabled() ? " checked" :
-            "")
-        html := StrReplace(html, "__HOTSTRINGS_FEATURE_TAB_CLASS__", HotstringSettings.IsFeatureEnabled() ? "" :
-            " is-feature-disabled")
-        html := StrReplace(html, "__HOTSTRINGS_FEATURE_PANEL_CLASS__", HotstringSettings.IsFeatureEnabled() ? "" :
-            " is-feature-disabled")
-        html := StrReplace(html, "__HOTSTRINGS_FEATURE_DOT_CLASS__", HotstringSettings.IsFeatureEnabled() ? "" :
-            " is-off")
-        html := StrReplace(html, "__HOTSTRINGS_FEATURE_STATE_CLASS__", HotstringSettings.IsFeatureEnabled() ? " is-on" : "")
-        html := StrReplace(html, "__HOTSTRINGS_FEATURE_STATE__", HotstringSettings.IsFeatureEnabled() ? "Включено" :
-            "Выключено")
-        html := StrReplace(html, "__NAMES_FEATURE_CHECKED__", NamesManager.IsFeatureEnabled() ? " checked" : "")
-        html := StrReplace(html, "__NAMES_FEATURE_TAB_CLASS__", NamesManager.IsFeatureEnabled() ? "" : " is-feature-disabled")
-        html := StrReplace(html, "__NAMES_FEATURE_PANEL_CLASS__", NamesManager.IsFeatureEnabled() ? "" : " is-feature-disabled")
-        html := StrReplace(html, "__NAMES_FEATURE_DOT_CLASS__", NamesManager.IsFeatureEnabled() ? "" : " is-off")
-        html := StrReplace(html, "__NAMES_FEATURE_STATE_CLASS__", NamesManager.IsFeatureEnabled() ? " is-on" : "")
-        html := StrReplace(html, "__NAMES_FEATURE_STATE__", NamesManager.IsFeatureEnabled() ? "Включено" : "Выключено")
         html := StrReplace(html, "__ARCHIVE_HTML__", this.ArchiveHtml())
         html := StrReplace(html, "__NAMES_HTML__", this.NamesPanelHtml())
         html := StrReplace(html, "__HOTKEYS_STATUS__", this.HotkeysStatusText())

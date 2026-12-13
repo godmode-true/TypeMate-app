@@ -257,7 +257,7 @@ class DashboardScriptHotkeys {
                     }).length;
                     hotkeyStatus.textContent = customCount
                         ? customCount + ' изменено из ' + hotkeyRows.length
-                        : hotkeyRows.length + ' по умолчанию';
+                        : 'Стандартные сочетания';
                 }
 
                 function findHotkeyConflict(sourceRow, binding) {

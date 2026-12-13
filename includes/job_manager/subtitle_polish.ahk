@@ -7,6 +7,34 @@
         catch
             return false
 
+        ; The ensemble has already run the topic-specific polish, VAD and Tab layout.
+        ; A second cleanup here could remove words and reintroduce cues in long silences.
+        if InStr(raw, "#TypeMate-ensemble-") = 1 {
+            if !RegExMatch(raw, "^#TypeMate-ensemble-v1 ([1-9]\d{0,8})\r?\n", &header)
+                return false
+            srt := StrReplace(SubStr(raw, StrLen(header[0]) + 1), "`r`n", "`n")
+            blocks := this.SplitSrtBlocks(srt)
+            if blocks.Length != Integer(header[1])
+                return false
+            lastEnd := 0
+            for index, block in blocks {
+                if block.Length < 3 || block[1] != String(index)
+                    return false
+                if !RegExMatch(block[2], "^\d\d:[0-5]\d:[0-5]\d,\d{3} --> \d\d:[0-5]\d:[0-5]\d,\d{3}$")
+                    return false
+                record := {timeLine: block[2]}
+                start := this.SubtitleRecordStartSecond(record)
+                end := this.SubtitleRecordEndSecond(record)
+                if (start < lastEnd || end <= start)
+                    return false
+                lastEnd := end
+            }
+            if !this.PublishRecognizedSubtitle(job, StrReplace(srt, "`n", "`r`n"))
+                return false
+            try IniWrite("1", this.JobInfoPath(job.id), "Job", "preparedSubtitlesV1")
+            return true
+        }
+
         records := []
         polishContext := ""
         for line in StrSplit(raw, "`n", "`r") {
@@ -41,7 +69,10 @@
         if (records.Length = 0)
             return false
 
-        srt := this.SubtitleRecordsToSrt(records)
+        return this.PublishRecognizedSubtitle(job, this.SubtitleRecordsToSrt(records))
+    }
+
+    static PublishRecognizedSubtitle(job, srt) {
         outputPath := job.dir "\" job.mediaBaseName ".srt"
         written := this.WriteTextAtomic(outputPath, srt)
         if (written) {
@@ -161,7 +192,7 @@
             if (prepared != "")
                 hasSpeech := true
             records.Push({ timeLine: Trim(match[1]), text: prepared != "" ? prepared : this.subtitleGapPlaceholderText,
-                original: text, start: match.Pos(2), length: match.Len(2), boundary: this.SubtitleCueBoundary(match[2]) })
+                original: text, start: match.Pos(2), length: match.Len(2), boundary: this.SubtitleCueBoundary(match[2], prepared) })
         }
         if !hasSpeech
             return content
@@ -244,10 +275,15 @@
         sageSuggestChanges := []
         if applyGrammar {
             resumeCheckpoint := IsObject(job) ? this.LoadPolishCheckpoint(job) : ""
-            if IsObject(resumeCheckpoint) && !this.IsPolishCheckpointCompatible(job, resumeCheckpoint, content)
-                resumeCheckpoint := ""
-            if IsObject(job) && !IsObject(resumeCheckpoint)
-                this.WritePolishWorkingSrt(job, this.SubtitleRecordsToSrt(records))
+            if IsObject(job) {
+                prepared := this.SubtitleRecordsToSrt(records)
+                if !this.IsPolishCheckpointCompatible(job, resumeCheckpoint, prepared) {
+                    this.ClearPolishCheckpoint(job)
+                    resumeCheckpoint := ""
+                    if !this.WritePolishWorkingSrt(job, prepared)
+                        throw Error("Не удалось сохранить текст для продолжения ИИ-проверки.")
+                }
+            }
             this.ApplyRussianGrammarToSubtitleRecords(records, &sageChanges, &sageSuggestChanges, true, job, &paused, resumeCheckpoint)
             if IsSet(paused) && paused {
                 if IsSet(reviewGroups)
@@ -788,6 +824,7 @@
         context.hotstringStyleRules := this.TranscriptHotstringStyleRules()
         context.transcriptStyleRules := this.TranscriptStyleRules()
         context.hotstringCanonicalSet := this.TranscriptHotstringCanonicalSet()
+        context.regionalNameBoundaries := this.RegionalNameBoundaries()
         return context
     }
 
@@ -865,7 +902,7 @@
                 || rule.connector = "но" || rule.connector = "потому что" || rule.kind = "question_tag")
                 enabled[rule.connector] := rule.kind
             if (rule.kind = "example_intro" || rule.kind = "indirect_question" || rule.kind = "polite_request"
-                || rule.kind = "recalled_opinion_intro")
+                || rule.kind = "recalled_opinion_intro" || rule.kind = "contrast_intro")
                 context.punctuationCommaRules.Push(rule)
         }
 
@@ -884,20 +921,66 @@
             if (previousEnd <= 0 || gap < 0 || gap > 0.65)
                 continue
 
+            ; Undo only the capital introduced by dropping a lowercase hesitation
+            ; at a cut inside a sentence. Preserve original capitals and new turns.
+            normalized := right
+            if (current.HasOwnProp("boundary") && current.boundary.HasOwnProp("afterPause")
+                && RegExMatch(left, "[\p{L}\p{N},]$") && (!previous.HasOwnProp("boundary") || previous.boundary.separator != ":")
+                && RegExMatch(right, "^([А-ЯЁ][а-яё]*)(?!\p{L})", &lead)
+                && ((lower := StrLower(lead[1])) == current.boundary.afterPause
+                    || lower == this.TranscriptShortFormExpansion(current.boundary.afterPause))
+                && !(polishContext.HasOwnProp("hotstringCanonicalSet") && polishContext.hotstringCanonicalSet.Has(lower)))
+                normalized := lower SubStr(right, lead.Len + 1)
+            else if (!previous.HasOwnProp("boundary") || previous.boundary.separator = "")
+                && RegExMatch(right, "^[А-ЯЁ]")
+                normalized := this.NormalizeTranscriptVerbCase(right, polishContext, left)
+            if (normalized !== right) {
+                current.text := SubStr(current.text, 1, StrLen(current.text) - StrLen(right)) normalized
+                current.changed := true
+                right := normalized
+            }
+
+            ; Use the next cue only as context for «я прям / услышал» or «че / за бренд».
+            if (!previous.HasOwnProp("boundary") || previous.boundary.separator = "")
+                && RegExMatch(left, "i)(?<!\p{L})(?:прям|ч[её])$") && RegExMatch(right, "^[а-яё]") {
+                normalized := this.ExpandTranscriptShortForms(left, right)
+                if (normalized !== left) {
+                    previous.text := normalized SubStr(previous.text, StrLen(left) + 1)
+                    previous.changed := true
+                    left := normalized
+                }
+            }
+
+            ; A recognition boundary may fall between the ordinal and «века».
+            ; Leave both cue time ranges and the position of the noun intact.
+            if (!previous.HasOwnProp("boundary") || previous.boundary.separator = "")
+                && RegExMatch(right, "^(?:век(?:а|е|у|ом|ах|ов)?|столети(?:е|я|ю|ем|ях|й))(?![\p{L}\p{N}_‐‑-])", &noun) {
+                joined := this.NormalizeTranscriptCenturies(left " " noun[0])
+                normalized := SubStr(joined, 1, -1 - noun.Len)
+                if (normalized !== left) {
+                    previous.text := normalized SubStr(previous.text, StrLen(left) + 1)
+                    previous.changed := true
+                    continue
+                }
+            }
+
             if previous.HasOwnProp("boundary") && (mark := previous.boundary.separator) != ""
                 && StrCompare(this.SubtitleCueBoundary(left mark).tail, previous.boundary.tail, false) = 0
                 && (RegExMatch(right, "^(?:[а-яёa-z«„“" Chr(34) "\d]|(?i:но|а|потому\h+что|чтобы)\h)")
                     || (mark = ":" && RegExMatch(right, "^\p{L}"))) {
                 previous.text := left mark SubStr(previous.text, StrLen(left) + 1)
                 previous.changed := true
-                continue
+                left .= mark
             }
-            if !RegExMatch(left, "[А-ЯЁа-яё]$")
+            ; A comma already present at the cut can be just one side of an aside.
+            if !RegExMatch(left, "[А-ЯЁа-яё],?$")
                 continue
             leftClause := RegExReplace(left, "\s+", " ")
             rightClause := RegExReplace(right, "\s+", " ")
             if (gap <= 0.45 && context.punctuationCommaRules.Length && RegExMatch(rightClause, "^[а-яё]")
                 && this.ApplySubtitleCommasWithContext(previous, current, leftClause, rightClause, context))
+                continue
+            if SubStr(left, -1) = ","
                 continue
             if !RegExMatch(rightClause, "i)^(не правда ли|не так ли|потому\h+что|что ли|чтобы|что|но|а)(?=\h+\S|[?!…])", &match)
                 continue
@@ -976,12 +1059,16 @@
         return result SubStr(text, copied)
     }
 
-    static PrepareSubtitleRecordsForPlayback(records, polishContext) {
+    static PrepareSubtitleRecordsForPlayback(records, polishContext, wrapLines := true) {
         records := this.CompactSubtitleRecordsForVlc(records)
+        if (records.Length > 1 && IsObject(polishContext) && polishContext.HasOwnProp("regionalNameBoundaries"))
+            this.RestoreNamesAcrossCues(records, polishContext.regionalNameBoundaries)
         this.ApplyReliableSubtitleBoundaryCommas(records, polishContext)
-        for record in records {
-            if record.HasOwnProp("text")
-                record.text := this.WrapSubtitleCueText(record.text)
+        if wrapLines {
+            for record in records {
+                if record.HasOwnProp("text")
+                    record.text := this.WrapSubtitleCueText(record.text)
+            }
         }
         return this.AddSubtitleGapPlaceholders(records)
     }
@@ -1064,6 +1151,8 @@
                 boundary := { startsSpeakerTurn: false, separator: "", tail: "" }
                 if record.HasOwnProp("boundary") {
                     boundary.startsSpeakerTurn := segmentIndex = 1 && record.boundary.startsSpeakerTurn
+                    if (segmentIndex = 1 && record.boundary.HasOwnProp("afterPause"))
+                        boundary.afterPause := record.boundary.afterPause
                     if (segmentIndex = segments.Length) {
                         boundary.separator := record.boundary.separator
                         boundary.tail := record.boundary.tail
@@ -1238,8 +1327,8 @@
         if !IsObject(words) || words.Length < gramSize * 4
             return false
 
-        counts := Map()
-        dominant := 0
+        matches := Map()
+        threshold := Floor(words.Length * 0.55)
         limit := words.Length - gramSize + 1
         loop limit {
             start := A_Index
@@ -1247,12 +1336,18 @@
             loop gramSize
                 gram .= (A_Index = 1 ? "" : "|") words[start + A_Index - 1]
 
-            counts[gram] := counts.Has(gram) ? counts[gram] + 1 : 1
-            if (counts[gram] > dominant)
-                dominant := counts[gram]
+            ; Overlapping matches share words. Count each covered position once per phrase.
+            if !matches.Has(gram)
+                matches[gram] := { count: 0, covered: 0, lastEnd: 0 }
+            hit := matches[gram]
+            hit.count += 1
+            hit.covered += gramSize - Max(0, hit.lastEnd - start + 1)
+            hit.lastEnd := start + gramSize - 1
+            if (hit.count >= 4 && hit.covered >= threshold)
+                return true
         }
 
-        return dominant >= 4 && (dominant * gramSize) >= Floor(words.Length * 0.55)
+        return false
     }
 
     static SubtitleRepeatWords(text) {
@@ -1391,11 +1486,21 @@
         }
     }
 
-    static SubtitleCueBoundary(text) {
+    static SubtitleCueBoundary(text, cleaned := "") {
         startsSpeakerTurn := !!RegExMatch(text, "i)^\s*(?:[-‐‑‒–—]\h*\p{L}|(?:модератор|интервьюер|"
             . "респондент|участник|speaker)\h*\d*\h*:)")
-        if RegExMatch(text, "([\p{L}\p{N}]+(?:['’‐‑-][\p{L}\p{N}]+)*[»”" Chr(34) "\])]*)([,;:])\s*$", &match)
-            return { startsSpeakerTurn: startsSpeakerTurn, tail: match[1], separator: match[2] }
+        ; A final «..., угу,» can be inside an enumeration split over two cues.
+        ; Attribute its separator to the retained word only when the pause was removed.
+        if (cleaned != "" && RegExMatch(text, "i)(?:,\s*(?:угу|ага|ну))+,?\s*$", &pause)
+            && !RegExMatch(cleaned, "i)(?<!\p{L})(?:угу|ага|ну)$") && !this.IsTranscriptPauseJoin(cleaned))
+            text := SubStr(text, 1, pause.Pos - 1) ","
+        if RegExMatch(text, "([\p{L}\p{N}]+(?:['’‐‑-][\p{L}\p{N}]+)*[»”" Chr(34) "\])]*)([,;:])\s*$", &match) {
+            tail := match[1]
+            if (cleaned != "" && (expanded := this.TranscriptShortFormExpansion(tail)) != ""
+                && RegExMatch(cleaned, "i)(?<!\p{L})" expanded "$", &retained))
+                tail := retained[0]
+            return { startsSpeakerTurn: startsSpeakerTurn, tail: tail, separator: match[2] }
+        }
         return { startsSpeakerTurn: startsSpeakerTurn, tail: "", separator: "" }
     }
 
@@ -1403,8 +1508,7 @@
         text := this.SanitizeSonaRunawayText(text)
         text := this.RemoveUnicodeReplacementCharacters(text)
         text := this.RemoveSonaMarkers(text)
-        if IsSet(boundary)
-            boundary := this.SubtitleCueBoundary(text)
+        source := text
         text := this.CleanupTranscriptText(text)
         text := this.RemoveTranscriptSpeakerBulletDashes(text)
         text := this.ApplyTranscriptTextRules(text, polishContext)
@@ -1412,7 +1516,14 @@
         text := this.ApplyTranscriptDirectSpeechQuotes(text)
         text := this.RemoveTranscriptDuplicateRepeats(text)
         text := this.RemoveTranscriptSpeakerBulletDashes(text)
-        return this.CleanupTranscriptText(text)
+        text := this.CleanupTranscriptText(text)
+        if IsSet(boundary) {
+            boundary := this.SubtitleCueBoundary(source, text)
+            if RegExMatch(source, "^\s*(?:(?:ну+|угу|ага),?\s+)+([а-яё]+)(?!\p{L})", &pause)
+                && RegExMatch(text, "^[А-ЯЁ]")
+                boundary.afterPause := pause[1]
+        }
+        return text
     }
 
     static ApplyTranscriptTextRules(text, polishContext) {
@@ -1420,11 +1531,14 @@
             ? polishContext.fillerPatterns
             : this.TranscriptFillerPatterns()
         text := this.RemoveTranscriptFillersWithPatterns(text, fillerPatterns)
+        text := this.NormalizeTranscriptVerbCase(text, polishContext)
         autocorrectRules := IsObject(polishContext) && polishContext.HasOwnProp("autocorrectRules")
             ? polishContext.autocorrectRules
             : this.TranscriptAutocorrectRules()
         searchIndex := IsObject(polishContext) && polishContext.HasOwnProp("autocorrectIndex") ? polishContext.autocorrectIndex : ""
         text := this.ApplyTranscriptAutocorrectRules(text, autocorrectRules, searchIndex)
+        text := this.ExpandTranscriptShortForms(text)
+        text := this.NormalizeTranscriptNumbers(text)
         text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(что|едва|вряд)[‐‑-](ли)(?![\p{L}\p{N}_-])", "$1 $2")
         text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(как)[‐‑-](будто)(?![\p{L}\p{N}_-])", "$1 $2")
         text := RegExReplace(text, "i)(?<![\p{L}\p{N}_-])(потому)[‐‑-](что)(?![\p{L}\p{N}_-])", "$1 $2")
@@ -1569,40 +1683,7 @@
         return count
     }
 
-    static SplitCheckSentences(text, minChars := 10) {
-        sentences := []
-        source := text != "" ? text : ""
-        if (source = "")
-            return sentences
-
-        pos := 1
-        sourceLen := StrLen(source)
-        while (pos <= sourceLen) {
-            if !RegExMatch(source, "[^.!?…]+(?:[.!?…]+|$)", &match, pos)
-                break
-            raw := match[0]
-            rawLen := StrLen(raw)
-            if (rawLen <= 0)
-                break
-
-            trimmed := Trim(raw)
-            if (StrLen(trimmed) >= minChars) {
-                leading := 0
-                while (leading < rawLen && InStr(" `t`r`n", SubStr(raw, leading + 1, 1)))
-                    leading += 1
-                sentences.Push({
-                    text: trimmed,
-                    offset: match.Pos(0) + leading
-                })
-            }
-
-            nextPos := match.Pos(0) + rawLen
-            if (nextPos <= pos)
-                break
-            pos := nextPos
-        }
-        return sentences
-    }
+    static polishCheckpointInterval := 10
 
     static CollectSageCheckUnits(records) {
         units := []
@@ -1626,8 +1707,7 @@
                 recordIndex: index,
                 offset: 1,
                 length: StrLen(flat),
-                text: flat,
-                cueText: flat
+                text: flat
             })
         }
         return units
@@ -1684,6 +1764,7 @@
         if IsObject(job)
             this.WritePolishSentenceProgress(job, startIndex - 1, total, true)
 
+        batchSize := VSCodeExtensionSettings.ReadNumber(VSCodeExtensionSettings.NumberSetting("sageBatchSize"))
         appliedCount := 0
         index := startIndex
         while (index <= total) {
@@ -1699,18 +1780,20 @@
                 return 0
             }
 
-            oneApplied := 0
-            oneRows := []
-            chunk := TypeMateSageApplyToTexts([texts[index]], &oneApplied, &oneRows, "", "", false)
-            value := texts[index]
-            if IsObject(chunk) && chunk.Length >= 1
-                value := chunk[1]
-            corrected.Push(value)
-            appliedCount += oneApplied
-            if IsObject(oneRows) {
-                for row in oneRows
-                    sageReviewRows.Push(row)
-            }
+            ; Stop at the next checkpoint, including when resuming an older partial run.
+            untilCheckpoint := this.polishCheckpointInterval - Mod(index - 1, this.polishCheckpointInterval)
+            batch := []
+            loop Min(batchSize, total - index + 1, untilCheckpoint)
+                batch.Push(texts[index + A_Index - 1])
+            batchApplied := 0
+            batchRows := []
+            chunk := TypeMateSageApplyToTexts(batch, &batchApplied, &batchRows, "", "", false)
+            if !(chunk is Array) || chunk.Length != batch.Length
+                throw Error("Sage вернул неполную группу субтитров.")
+            corrected.Push(chunk*)
+            sageReviewRows.Push(batchRows*)
+            appliedCount += batchApplied
+            index += batch.Length - 1
             if IsObject(job) {
                 this.WritePolishSentenceProgress(job, index, total)
                 this.SavePolishCheckpoint(job, sourceRevision, index, total, corrected, sageReviewRows)
@@ -1846,6 +1929,9 @@
         if !IsObject(job)
             return ""
         jobDir := job.HasOwnProp("dir") && job.dir != "" ? job.dir : this.JobDir(job.id)
+        ; An input named polish.work.mp4 owns polish.work.srt.
+        if (this.EnhancedOutputBaseName(job) = "polish.work" || (job.HasOwnProp("name") && job.name = "polish.work"))
+            return jobDir "\polish.work.srt.tmp"
         return jobDir "\polish.work.srt"
     }
 
@@ -1925,7 +2011,7 @@
         total := Max(0, Integer(total))
         ; Full rewrite of thousands of escaped lines every sentence was O(n²) and could
         ; stall the run long enough for soft-timeout hard-abort to wipe progress.
-        if !force && done > 0 && done < total && Mod(done, 10) != 0
+        if !force && done > 0 && done < total && Mod(done, this.polishCheckpointInterval) != 0
             return true
 
         lines := ""
@@ -2026,7 +2112,7 @@
         }
     }
 
-    static IsPolishCheckpointCompatible(job, checkpoint, content := "") {
+    static IsPolishCheckpointCompatible(job, checkpoint, content) {
         if !IsObject(job) || !IsObject(checkpoint)
             return false
         if (checkpoint.total <= 0)
@@ -2034,59 +2120,8 @@
         currentRevision := this.PolishSourceRevision(job)
         if (currentRevision = "" || checkpoint.sourceRevision = "" || checkpoint.sourceRevision != currentRevision)
             return false
-        if (this.ReadPolishWorkingSrt(job) = "")
-            return false
-        return true
-    }
-
-    static ParseWorkingSubtitleRecords(content) {
-        records := []
-        normalized := StrReplace(content, "`r`n", "`n")
-        normalized := StrReplace(normalized, "`r", "`n")
-        lines := StrSplit(normalized, "`n")
-        current := []
-        for line in lines {
-            if (Trim(line) = "") {
-                if (current.Length > 0) {
-                    record := this.ParseWorkingSubtitleBlock(current)
-                    if IsObject(record)
-                        records.Push(record)
-                    current := []
-                }
-                continue
-            }
-            current.Push(line)
-        }
-        if (current.Length > 0) {
-            record := this.ParseWorkingSubtitleBlock(current)
-            if IsObject(record)
-                records.Push(record)
-        }
-        return records
-    }
-
-    static ParseWorkingSubtitleBlock(block) {
-        timeLineIndex := 0
-        for index, line in block {
-            if InStr(line, " --> ") {
-                timeLineIndex := index
-                break
-            }
-        }
-        if (timeLineIndex = 0 || timeLineIndex >= block.Length)
-            return ""
-
-        textLines := []
-        loop block.Length - timeLineIndex
-            textLines.Push(block[timeLineIndex + A_Index])
-        text := Trim(this.JoinText(textLines, " "))
-        if (text = "")
-            return ""
-        return {
-            timeLine: Trim(block[timeLineIndex]),
-            text: text,
-            changed: false
-        }
+        ; Rules may change the prepared text without changing the source SRT.
+        return content != "" && this.ReadPolishWorkingSrt(job) == content
     }
 
     static SageCheckDonePath(job) {

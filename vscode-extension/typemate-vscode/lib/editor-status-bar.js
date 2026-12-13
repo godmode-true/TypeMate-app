@@ -20,13 +20,12 @@ function editorStatusBarMetrics(document) {
   return [zoom, height];
 }
 
-function editorFeedbackMessage(document, feedback, kind) {
+function editorFeedbackMessage(document, kind, title, message) {
   if (process.platform !== "win32" || !document?.fileName) return null;
   const metrics = editorStatusBarMetrics(document);
   if (!metrics.length) return null;
   feedbackSequence = Math.max(Date.now(), feedbackSequence + 1);
-  return [feedbackSequence, ...metrics, path.basename(document.fileName), kind,
-    feedback.originalText, feedback.correctedText].join("\n");
+  return [feedbackSequence, ...metrics, path.basename(document.fileName), kind, title, message].join("\n");
 }
 
 function newEditorFeedbackPath() {
@@ -53,8 +52,32 @@ function isFocusedEditorDocument(document) {
   return vscode.window.state?.focused && vscode.window.activeTextEditor?.document === document;
 }
 
+// Manual edits can also finish in the review bar, without a replacement popup.
+// Keep this cue independent of visual feedback and never send transcript text.
+function sendManualCorrectionSound(document, previousVersion) {
+  if (document?.version === previousVersion) return null;
+  return sendEditorSound(document, "manual-fix");
+}
+
+function sendEditorSound(document, kind) {
+  if (process.platform !== "win32" || !document?.fileName || !isFocusedEditorDocument(document)) return null;
+  const version = document.version;
+  const content = [Date.now(), path.basename(document.fileName), kind].join("\n");
+  return sendTransientEditorFeedback(content, () =>
+    isFocusedEditorDocument(document) && document.version === version,
+  );
+}
+
 function sendEditorReplacementFeedback(document, feedback) {
-  const content = editorFeedbackMessage(document, feedback, "correction");
+  return sendEditorNotice(document, "correction", feedback.originalText, feedback.correctedText);
+}
+
+function sendCharacterCountFeedback(document, count) {
+  return sendEditorNotice(document, "count-copy", "Скопировано количество СБП —", String(count));
+}
+
+function sendEditorNotice(document, kind, title, message) {
+  const content = editorFeedbackMessage(document, kind, title, message);
   if (!content) return null;
   const sequence = feedbackSequence;
   return sendTransientEditorFeedback(
@@ -76,7 +99,11 @@ async function sendTransientEditorFeedback(content, isCurrent) {
 }
 
 function showCenteredHotstringPreview(document, feedback) {
-  const content = editorFeedbackMessage(document, feedback, "hotstring-preview");
+  return showEditorPreview(document, feedback, "hotstring-preview");
+}
+
+function showEditorPreview(document, feedback, kind) {
+  const content = editorFeedbackMessage(document, kind, feedback.originalText, feedback.correctedText);
   if (!content) return null;
   const file = newEditorFeedbackPath();
   const displayed = file + ".preview";
@@ -100,8 +127,16 @@ function showCenteredHotstringPreview(document, feedback) {
 
   return {
     shown: show(),
+    async renew() {
+      if (disposed) return false;
+      const now = new Date();
+      return fs.utimes(displayed, now, now).then(() => !disposed, () => false);
+    },
     dispose() { disposed = true; void clear(); },
   };
 }
 
-module.exports = { editorStatusBarMetrics, sendEditorReplacementFeedback, showCenteredHotstringPreview };
+module.exports = {
+  editorStatusBarMetrics, sendEditorReplacementFeedback, sendManualCorrectionSound, showCenteredHotstringPreview,
+  sendCharacterCountFeedback, sendEditorSound, showEditorPreview,
+};

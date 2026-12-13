@@ -4,12 +4,20 @@ function createMockVscode(options = {}) {
       this.line = line;
       this.character = character;
     }
+    with(line = this.line, character = this.character) {
+      return new Position(line, character);
+    }
   }
 
   class Range {
-    constructor(start, end) {
-      this.start = start;
-      this.end = end;
+    constructor(start, end, endLine, endCharacter) {
+      if (arguments.length === 4) {
+        this.start = new Position(start, end);
+        this.end = new Position(endLine, endCharacter);
+      } else {
+        this.start = start;
+        this.end = end;
+      }
     }
   }
 
@@ -44,12 +52,12 @@ function createMockVscode(options = {}) {
     },
     commands: {},
     languages: {},
-    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
-    TextDocumentChangeReason: { Undo: 1 },
+    TextDocumentChangeReason: { Undo: 1, Redo: 2 },
     TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
     DecorationRangeBehavior: { ClosedClosed: 0, ClosedOpen: 3 },
     OverviewRulerLane: { Left: 1, Center: 2, Right: 4, Full: 7 },
-    TextEditorRevealType: { Default: 0 },
+    TextEditorRevealType: { Default: 0, InCenterIfOutsideViewport: 2 },
+    EndOfLine: { LF: 1, CRLF: 2 },
     Selection: class {
       constructor(anchor, active) {
         this.anchor = anchor;

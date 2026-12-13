@@ -18,15 +18,15 @@ class DashboardPanels {
 
                 row := "
                 (
-                            <article class='topic-row ui-card ui-card--raised__ACTIVE_CLASS____USER_CLASS__' role='button' tabindex='0' aria-pressed='__PRESSED__' data-id='__ID__' data-enabled='__PRESSED__'>
-                                <div class='topic-toggle'>
+                            <article class='topic-row ui-card ui-card--raised__ACTIVE_CLASS____USER_CLASS__' data-id='__ID__' data-enabled='__PRESSED__'>
+                                <button class='topic-toggle' type='button' aria-pressed='__PRESSED__'>
                                     <span class='topic-body'>
                                         <span class='topic-title-line'><span class='topic-title'>__NAME__</span></span>
                                         <span class='topic-meta-line'><span class='topic-count'>__ENTRY_COUNT__</span><span class='topic-state-badge'>Категория неактивна</span></span>
                                         <span class='topic-description'>__DESCRIPTION__</span>
                                         __USER_BADGE__
                                     </span>
-                                </div>
+                                </button>
                                 <div class='topic-actions'>
                                     <button class='topic-action topic-manage' type='button' data-id='__ID__' data-name='__NAME__' data-entry-count='__ENTRY_COUNT_VALUE__'>Открыть список</button>
                                     __ARCHIVE_BUTTON__
@@ -61,7 +61,7 @@ class DashboardPanels {
         }
 
         static HotstringSearchPlaceholder() {
-            return "Поиск по сокращениям, заменам или категориям"
+            return "Сокращение, замена или категория"
         }
 
         static HotstringCategoryOptionsHtml() {
@@ -496,7 +496,7 @@ class DashboardPanels {
                             <button class='secondary-button' type='submit'>Добавить</button>
                         </form>
                         <div id='spellingRuleList'></div>
-                        <div id='spellingRuleStatus' class='settings-message' role='status' aria-live='polite' hidden></div>
+                        <div id='spellingRuleStatus' class='section-message settings-message' role='status' aria-live='polite' hidden></div>
                     </div>
                 )"
                 . DashboardPanels.VSCodeSettingsGroupClose()
@@ -794,7 +794,7 @@ class DashboardPanels {
             everyday .= DashboardPanels.SettingNumberRow(
                 "notificationDurationSeconds",
                 "Длительность уведомлений",
-                "Время показа. При наведении уведомление остаётся на экране.",
+                "Базовое время показа. Ошибки остаются дольше, при наведении таймер останавливается.",
                 NotificationSettings.DurationSeconds(),
                 "1",
                 "30",
@@ -803,8 +803,8 @@ class DashboardPanels {
             )
             everyday .= DashboardPanels.SettingToggleRow(
                 "taskSoundsEnabled",
-                "Звуки фоновых задач",
-                "Короткий сигнал при завершении обработки или сбое. Во время воспроизведения сигналы ждут паузы.",
+                "Звуки задач и вычитки",
+                "Тихий звук после ручного исправления. Сигналы о завершении задач и сбоях ждут паузы в записи.",
                 NotificationSettings.TaskSoundsEnabled()
             )
             everyday .= DashboardPanels.SettingToggleRow(
@@ -2029,13 +2029,13 @@ class DashboardPanels {
                                     <span class='disclosure-chevron' aria-hidden='true'></span>
                                 </summary>
                                 <ol class='help-steps help-workflow'>
-                                    <li><strong>Добавьте запись.</strong> Нажмите правой кнопкой мыши на аудио или видео. В меню TypeMate выберите «Расшифровать через ИИ». В Windows 11 сначала может понадобиться открыть «Показать дополнительные параметры». Этот же файл можно выбрать кнопкой «Добавить медиа» в TypeMate.</li>
-                                    <li><strong>Запустите распознавание.</strong> Если открылась форма, выберите или введите тему беседы и нажмите «Продолжить». Ход работы виден в карточке записи. Подсказки и рабочие копии хранятся внутри TypeMate.</li>
+                                    <li><strong>Добавьте запись.</strong> Выделите один файл в Проводнике или на рабочем столе и нажмите Ctrl+Alt+T. Также можно щёлкнуть по файлу правой кнопкой и выбрать «TypeMate → Расшифровать через ИИ».</li>
+                                    <li><strong>Проверьте уведомление.</strong> TypeMate запустит расшифровку в фоне или подключит готовый SRT из той же папки. Ход работы виден в карточке записи. Чтобы настроить отдельную запись перед запуском, выберите «Добавить медиа» в панели.</li>
                                     <li><strong>Откройте рабочий TXT.</strong> Выберите «Открыть рабочий TXT» в меню карточки записи. Чтобы слушать запись, нажмите «Открыть в VLC». Caps Lock ставит плеер на паузу, Ctrl+Пробел вставляет таймкод.</li>
                                     <li><strong>Назначьте участников.</strong> Заполните нужные позиции на вкладке «Имена участников». В VS Code цифра в начале строки вставляет имя. Для нового транскрипта TypeMate предложит сбросить уже назначенные имена.</li>
                                     <li><strong>Печатайте свой текст.</strong> Tab принимает подсказку из распознавания. Если фраза часто повторяется, найдите «Создать сокращение» через Ctrl+Alt+Пробел.</li>
-                                    <li><strong>Вычитайте текст.</strong> Нажмите «ИИ-проверка» внизу VS Code, чтобы просмотреть предложения Sage и принять нужные.</li>
-                                    <li><strong>Сохраните копию для передачи.</strong> В VS Code откройте «Файл → Сохранить как…» и выберите папку.</li>
+                                    <li><strong>Вычитайте текст.</strong> В меню «Вычитка текста» внизу VS Code выберите «Проверка перед сдачей…». Для предложений Sage нажмите «ИИ-проверка».</li>
+                                    <li><strong>Сохраните копию для передачи.</strong> Для TXT выберите «Файл → Сохранить как…». Для DOCX откройте <a class='help-text-link' href='#helpWord' data-help-panel='helpPanel' data-help-target='helpWord'>инструкцию по экспорту в Word</a>.</li>
                                 </ol>
                                 <div class='help-actions'>
                                     <button class='secondary-button' type='button' data-help-panel='jobPanel'>Перейти к записям</button>
@@ -2066,10 +2066,11 @@ class DashboardPanels {
                             <details class='help-card'>
                                 <summary class='help-summary'>
                                     <span class='help-summary-title'>Сокращения</span>
-                                    <span class='help-summary-text'>Категории сокращений, которые TypeMate разворачивает при наборе текста.</span>
+                                    <span class='help-summary-text'>Поиск, добавление и изменение сокращений.</span>
                                     <span class='disclosure-chevron' aria-hidden='true'></span>
                                 </summary>
-                                <p>Поиск показывает сокращения из всех категорий. Править их можно прямо в результатах.</p>
+                                <p>Общий список отсортирован по алфавиту. В режиме «Сначала новые» сокращения без известной даты идут в конце по алфавиту.</p>
+                                <p>Чтобы отключить или архивировать группу, раскройте «Управление категориями» под списком.</p>
                                 <p>Ctrl+Alt+S в VS Code сохраняет сокращение в «Прочее». Для выбора или создания категории нажмите «Добавить сокращение» на этой вкладке.</p>
                                 __HELP_CATEGORIES__
                             </details>
@@ -2081,7 +2082,8 @@ class DashboardPanels {
                                     <span class='disclosure-chevron' aria-hidden='true'></span>
                                 </summary>
                                 <p>Укажите имена на карточках участников. В начале строки VS Code клавиша карточки (1–9, 0, - или =) вставляет имя с двоеточием. Alt с той же клавишей вставляет только имя, Ctrl открывает его изменение.</p>
-                                <p>«Добавить имя» и «Словарь имён» управляют словарём подсказок. Поиск показывает совпадения из словаря прямо в окне. Имена участников автоматически попадают в словарь.</p>
+                                <p>В строке состояния VS Code нажмите значок людей, чтобы загрузить, сохранить или сбросить назначения. Число рядом показывает, скольким участникам вы назначили свои имена.</p>
+                                <p>Имена участников автоматически попадают в словарь. Кнопка «Словарь имён» открывает поиск и личный список.</p>
                             </details>
 
                             <details class='help-card'>
@@ -2127,9 +2129,24 @@ class DashboardPanels {
                                     <div class='help-row'><strong>Отправить большую запись</strong><span>В меню файла в Проводнике выберите TypeMate → «Сжать для Telegram (до 2 ГБ)». Копия с пометкой «(сжатый)» появится рядом с исходником. Если исходные дорожки не помещаются в лимит, TypeMate подберёт битрейт.</span></div>
                                 </div>
                                 <p>В меню TypeMate по правой кнопке на аудиофайле выберите «Сделать MP4 с чёрным экраном». Видео и копия найденных субтитров появятся рядом с аудио. Если VLC не подхватил субтитры, выберите в нём «Субтитры → Добавить файл субтитров…» и укажите файл рядом с MP4.</p>
-                                <p>В том же меню можно убрать шум из записи. Для видео также доступен пункт «Облегчить видео для VLC», когда тяжёлая запись тормозит при перемотке.</p>
+                                <p>Выделите запись на рабочем столе или в Проводнике и нажмите Ctrl+Alt+T. Команда «Расшифровать через ИИ» запускается в фоне. Сочетание можно изменить в разделе горячих клавиш.</p>
+                                <p>В меню «⋯» готовой записи выберите «Убрать шум для VLC». TypeMate создаст копию в папке записи и сохранит текущие субтитры. Для тяжёлых видео в Проводнике есть пункт «Облегчить видео для VLC».</p>
                                 <p>Чтобы включить автоматическую очистку перед распознаванием, откройте <a class='help-text-link' href='#settingsMediaSection' data-help-panel='settingsPanel' data-help-target='settingsMediaSection'>настройки расшифровки</a>.</p>
                                 <p>Обработка звука и подготовка для VLC сохраняют готовые файлы на рабочий стол. Блок статуса показывает ход работы и результат.</p>
+                            </details>
+
+                            <details class='help-card' id='helpWord'>
+                                <summary class='help-summary'>
+                                    <span class='help-summary-title'>Экспорт в Word</span>
+                                    <span class='help-summary-text'>Как подготовить шаблон и получить DOCX на рабочем столе.</span>
+                                    <span class='disclosure-chevron' aria-hidden='true'></span>
+                                </summary>
+                                <ol class='help-steps help-workflow'>
+                                    <li><strong>Откройте рабочий TXT</strong> в VS Code. Для определения длительности нужна запись с тем же именем рядом с TXT или в разделе «Записи».</li>
+                                    <li><strong>Подготовьте шаблон DOCX</strong> с одним разделом. Его нужно открыть для редактирования в настольном Microsoft Word.</li>
+                                    <li>В верхнем колонтитуле начните два отдельных абзаца с «Название файла:» и «Расшифровка выполнена:». TypeMate заполнит эти поля в копии.</li>
+                                    <li>Внизу окна VS Code нажмите <strong>«В Word»</strong>. При первом экспорте выберите шаблон. DOCX появится на рабочем столе. Для замены существующего файла потребуется подтверждение.</li>
+                                </ol>
                             </details>
 
                             <details class='help-card' id='helpTyping'>

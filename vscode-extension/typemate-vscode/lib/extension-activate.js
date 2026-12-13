@@ -117,11 +117,12 @@ function activate(context) {
   });
   d.configureSageCorrectionProblems({
     scheduleDocumentDecorationsUpdate: d.scheduleDocumentDecorationsUpdate,
-    updateProblemStatusBars: d.updateProblemStatusBars,
+    updateSageScanStatusBar: d.updateSageScanStatusBar,
     readParticipantNames: d.readParticipantNames,
     readEnabledHotstringAbbreviations: d.readEnabledHotstringAbbreviations,
     readEnabledHotstringTitleWords: d.readEnabledHotstringTitleWords,
   });
+  context.subscriptions.push(d.vscode.workspace.onDidCloseTextDocument(d.clearDocumentSageState));
   d.configureProblemCollection({
     readParticipantNames: d.readParticipantNames,
     readSpeakerLabelExceptionKeys: d.readSpeakerLabelExceptionKeySet,
@@ -192,18 +193,18 @@ function activate(context) {
       return false;
     },
   });
+  const refreshProtectedTerms = () => {
+    d.refreshSageProtectedTermsForOpenDocuments();
+    d.scheduleDocumentDecorationsUpdate();
+    d.updateHotstringHintStatusBar();
+    d.updateTypeMateGhostSuggestion();
+  };
   d.configureParticipantNamesActions({
     clearScheduledTimer: d.clearScheduledTimer,
     updateParticipantNamesStatusBar: d.updateParticipantNamesStatusBar,
-    onParticipantNamesChanged: () => {
-      d.refreshSageProtectedTermsForOpenDocuments();
-      d.scheduleDocumentDecorationsUpdate();
-      d.updateHotstringHintStatusBar();
-      d.updateTypeMateGhostSuggestion();
-    },
+    onParticipantNamesChanged: refreshProtectedTerms,
     openTextDocument: d.openTextDocument,
     pathExists: d.pathExists,
-    fileNameFromPath: d.fileNameFromPath,
     getDefaultNamesPath: d.getDefaultNamesPath,
     expandPath: d.expandPath,
   });
@@ -220,6 +221,7 @@ function activate(context) {
     dominantSpeakerIdForWords: d.dominantSpeakerIdForWords,
   });
   d.configureTypeMateStatusBar({
+    showDictionaryMenu: () => d.showDictionaryMenu(refreshProtectedTerms),
     clearScheduledTimer: d.clearScheduledTimer,
     registerProblemStatusBars: d.registerProblemStatusBars,
     updateProblemStatusBars: d.updateProblemStatusBars,
@@ -342,7 +344,6 @@ function activate(context) {
     updateProblemStatusBars: d.updateProblemStatusBars,
     handleOpenCurrentJobActions: d.handleOpenCurrentJobActions,
     handleParticipantNamesActions: d.handleParticipantNamesActions,
-    addParticipantNamesFromDocument: d.addParticipantNamesFromDocument,
     openParticipantNamesFile: d.openParticipantNamesFile,
     importParticipantNames: d.importParticipantNames,
     exportParticipantNames: d.exportParticipantNames,
@@ -404,12 +405,8 @@ function deactivate() {
   d.disposeProblemNavigation();
   d.disposeHotstringHintUi();
   d.disposeDocumentDecorations();
-  d.disposeProblemDiagnostics();
   d.disposeInlineCompletionProvider();
   d.disposeInlineCompletionIpc();
-  if (typeof d.disposeSageCorrectionService === "function") {
-    d.disposeSageCorrectionService();
-  }
   d.clearTypeMateGhostSuggestion();
   d.clearDocumentDecorations();
   d.clearCapitalizationCorrectionSuppressions();

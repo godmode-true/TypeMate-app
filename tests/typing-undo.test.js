@@ -7,7 +7,6 @@ const { test } = require("node:test");
 const { createMockVscode } = require("./mock-vscode");
 
 const vscode = createMockVscode();
-vscode.TextDocumentChangeReason.Redo = 2;
 vscode.workspace.getConfiguration = () => ({
   get: (key, fallback) => ["wrongLayoutCorrectionEnabled", "hyphenCorrectionEnabled", "capitalizationCorrectionEnabled"].includes(key)
     ? false : fallback,
@@ -175,6 +174,62 @@ function openTranscript(t, initial, { visibleThrough = Infinity } = {}) {
     },
   };
 }
+
+for (const [text, offset, trigger] of [["Здесь текст", 0, "М"], ["А тут", 2, "-"], ["А я", 2, ","]]) {
+  test(`deleting a queued ${trigger} leaves the original text intact`, async (t) => {
+    const doc = openTranscript(t, text);
+    await Promise.all([doc.edit(offset, offset, trigger), doc.edit(offset, offset + 1, "")]);
+    assert.equal(doc.text(), text);
+    assert.equal(doc.caret().character, offset);
+  });
+}
+
+for (const [initial, keys, expected] of [
+  ["Люблю фан", [" ", "и"], "Люблю FAN и"],
+  ["", ["Р", "Я"], "Респондент: Я"],
+  ["Люблю фан", [" ", "\n", "а"], "Люблю FAN \nа"],
+]) {
+  test(`fast input after expansion stays at the end of ${JSON.stringify(expected)}`, async (t) => {
+    const doc = openTranscript(t, initial);
+    await doc.typeTogether(keys);
+    assert.equal(doc.text(), expected);
+    await doc.typeTogether(["б"]);
+    assert.equal(doc.text(), expected + "б");
+  });
+}
+
+test("native Redo restores the literal keystroke without triggering a new expansion", async (t) => {
+  const doc = openTranscript(t, "");
+  await doc.typeTogether([{ text: "Р", reason: vscode.TextDocumentChangeReason.Redo }]);
+  assert.equal(doc.text(), "Р");
+  await doc.edit(0, 1, "Люблю фан");
+  await doc.typeTogether([{ text: " ", reason: vscode.TextDocumentChangeReason.Redo }]);
+  assert.equal(doc.text(), "Люблю фан ");
+});
+
+test("a repeated bilingual phrase survives fast typing, punctuation and an explicit undo", async (t) => {
+  const config = vscode.workspace.getConfiguration();
+  t.mock.method(vscode.workspace, "getConfiguration", () => ({
+    get: (key, fallback) => key === "wrongLayoutCorrectionEnabled" || config.get(key, fallback),
+  }));
+  const prefix = "Спикер: Написать дофамин up, в том числе\n\nСпикер: Указать дофамин ";
+  const doc = openTranscript(t, prefix);
+  russianSpellingWordStatus("");
+  await loadRussianSpellingDictionary();
+  await doc.typeTogether(["г", "з", " ", "и"]);
+  assert.equal(doc.text(), prefix + "up и");
+  await doc.undo();
+  assert.equal(doc.text(), prefix + "гз и");
+  await doc.edit(prefix.length + 2, doc.text().length, "");
+  await doc.typeTogether([" "]);
+  assert.equal(doc.text(), prefix + "гз ");
+  await doc.edit(prefix.length, doc.text().length, "");
+  await doc.typeTogether(["г", "з", ",", " "]);
+  assert.equal(doc.text(), prefix + "up, ");
+  await doc.edit(prefix.length, doc.text().length, "гз");
+  await doc.typeTogether([" ", " "]);
+  assert.equal(doc.text(), prefix + "up, ");
+});
 
 test("a typed pair replaces an existing separator even when a subtitle offer is visible", async (t) => {
   const text = "Ибрагим: Что происходило что сделали";
@@ -395,6 +450,20 @@ test("typing applies the only spelling fix and Undo keeps the original word avai
   }
 });
 
+test("a frequent short swap is corrected at the boundary and stays literal after Undo", async (t) => {
+  const original = "Модератор: Только очки вариант ыбл";
+  const doc = openTranscript(t, original);
+  russianSpellingWordStatus("");
+  await loadRussianSpellingDictionary();
+  await doc.edit(original.length, original.length, "?");
+  assert.equal(doc.text(), "Модератор: Только очки вариант был?");
+  await doc.undo();
+  assert.equal(doc.text(), original + "?");
+  await doc.edit(original.length, original.length + 1, "");
+  await doc.edit(original.length, original.length, " ");
+  assert.equal(doc.text(), original + " ");
+});
+
 test("final capitals in common Russian words are found and fixed without changing the first letter", async (t) => {
   const doc = openTranscript(t, "Модератор: ПочемУ? КамАЗ, ПРИВЕТ, https://example.org/ПочемУ.");
   russianSpellingWordStatus("");
@@ -436,6 +505,51 @@ test("two typed spaces add one comma after numbers, 18+ and closed phrases with 
   }
 });
 
+test("a native subtitle chain continues from a score through a dash and percent sign while paused", async (t) => {
+  const { parseSrt, prepareSubtitleCommasForTyping } = require("../vscode-extension/typemate-vscode/lib/srt-parse");
+  const { getSubtitleWordsNearTime } = require("../vscode-extension/typemate-vscode/lib/subtitle-word-timing");
+  const doc = openTranscript(t, "Модератор: По шкале, где ");
+  const { document } = vscode.window.activeTextEditor;
+  document.uri = { scheme: "file", toString: () => "file:///score.txt" };
+  document.getText = ({ start, end }) => doc.text().slice(start.character, end.character);
+  const blocks = prepareSubtitleCommasForTyping(parseSrt(
+    "1\n00:00:00,000 --> 00:00:08,000\nгде 10 — это прям хороший продукт, удовлетворяет на все 100%, один",
+  ), new Set());
+  const words = getSubtitleWordsNearTime(blocks, 0.1);
+  const context = {
+    words, chainWords: words, activeCueWords: words, subtitleBlocks: blocks,
+    mediaIdentity: "path:score.mp4", subtitleKey: "score.srt|1",
+    contextStatus: "matched", currentTime: 0.1, vlcState: "paused", observationRevision: 1,
+  };
+  provider.clearInlineSubtitleContext();
+  provider.configureInlineCompletionProvider({
+    readParticipantNames: () => ["Модератор"], getCurrentSubtitleContextFromCachedVlcStatus: () => context,
+    getCurrentSubtitleContextForAutocomplete: async () => context,
+  });
+  t.after(() => {
+    provider.disposeInlineCompletionProvider();
+    provider.configureInlineCompletionProvider({
+      readParticipantNames: () => [], getCurrentSubtitleContextFromCachedVlcStatus: () => null,
+      getCurrentSubtitleContextForAutocomplete: async () => null,
+    });
+  });
+  provider.observeInlineSubtitleContext(document, context);
+  provider.rememberInlineSubtitleContext(document, context);
+  for (const expected of ["10", "— это", "прям", "хороший", "продукт,", "удовлетворяет", "на", "все", "100%,", "один"]) {
+    const { items: [item] } = await provider.provideSubtitleInlineCompletionItems(document, doc.caret());
+    assert.ok(item, "Lost the suggestion after " + doc.text());
+    assert.equal(item.insertText, expected + " ");
+    assert.equal(item.range.start.character, doc.text().length);
+    if (expected === "10") {
+      const offer = provider.getTabArmedInlineCompletionIfValid(document, doc.caret());
+      assert.match(provider.resolveCurrentSubtitleCueCompletion(document, doc.caret(), offer), /^10 — это прям /u);
+    }
+    await doc.edit(item.range.start.character, item.range.end.character, item.insertText);
+    assert.equal(provider.onAcceptedSubtitleCompletion(item.command.arguments[0]), true);
+  }
+  assert.equal(doc.text(), "Модератор: По шкале, где 10 — это прям хороший продукт, удовлетворяет на все 100%, один ");
+});
+
 test("a hotstring and an assigned name coexist and Escape preserves the presented item", async (t) => {
   const doc = openTranscript(t, "Модератор: А");
   const abbreviation = encodeURIComponent("ас");
@@ -445,13 +559,6 @@ test("a hotstring and an assigned name coexist and Escape preserves the presente
   const commands = new Map();
   const calls = [];
   let complete;
-  const OriginalItem = vscode.InlineCompletionItem;
-  vscode.InlineCompletionItem = class {
-    constructor(insertText, range) {
-      this.insertText = insertText;
-      this.range = range;
-    }
-  };
   vscode.commands.registerCommand = (id, handler) => {
     commands.set(id, handler);
     return { dispose: () => commands.delete(id) };
@@ -469,7 +576,6 @@ test("a hotstring and an assigned name coexist and Escape preserves the presente
   });
   t.after(() => {
     provider.disposeInlineCompletionProvider();
-    vscode.InlineCompletionItem = OriginalItem;
     delete vscode.commands.registerCommand;
     delete vscode.commands.executeCommand;
     delete vscode.languages.registerInlineCompletionItemProvider;

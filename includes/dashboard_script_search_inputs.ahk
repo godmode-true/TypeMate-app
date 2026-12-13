@@ -220,7 +220,7 @@ class DashboardScriptSearchInputs {
                 }
 
                 function collectDashboardSectionSuggestions(inputId) {
-                    var sections = inputId === 'dashboardSearch' ? dashboardSearchSections
+                    var sections = inputId === 'dashboardSearch' ? dashboardWorkSections
                         : dashboardSearchSections.filter(function (section) { return sectionSearchInput(section)?.id === inputId; });
                     var names = [];
                     sections.forEach(function (section) {

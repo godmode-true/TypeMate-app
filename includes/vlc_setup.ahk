@@ -14,7 +14,7 @@ class VlcSetup {
         "arm64", "https://download.videolan.org/pub/videolan/vlc/3.0.24/winarm64/vlc-3.0.24-winarm64.exe"
     )
 
-    static Init() {
+    static Init(background := false) {
         installed := this.FindInstallation()
         if installed.found {
             this.MarkInstalled(installed)
@@ -23,8 +23,15 @@ class VlcSetup {
             return true
         }
 
-        if this.ShouldOfferInstall()
+        if this.ShouldOfferInstall() {
+            if background {
+                this.installPromptShownThisRun := true
+                this.MarkMissingPromptShown()
+                NotificationCenter.Show("VLC не найден", "Для работы с таймкодами установите VLC в разделе «Компоненты».", "warning")
+                return false
+            }
             return this.OfferInstall()
+        }
 
         return false
     }
@@ -308,14 +315,14 @@ class VlcSetup {
         return true
     }
 
-    static Install() {
+    static Install(background := false) {
         if this.installing
             return false
         this.installing := true
         try {
             installerPath := this.FindInstaller()
             if (installerPath = "")
-                installerPath := this.DownloadInstaller()
+                installerPath := this.DownloadInstaller(background)
 
             if (installerPath = "")
                 return false
@@ -323,12 +330,12 @@ class VlcSetup {
             try {
                 exitCode := HiddenProcess.RunWait('"' installerPath '" /S', "", 900000)
             } catch as err {
-                ThemedDialog.Alert("VLC", "Не удалось запустить установщик VLC.`n`n" err.Message)
+                this.InstallError(background, "Не удалось запустить установщик VLC.`n`n" err.Message)
                 return false
             }
 
             if (exitCode != 0) {
-                ThemedDialog.Alert("VLC", "Установщик VLC завершился с кодом " exitCode ".")
+                this.InstallError(background, "Установщик VLC завершился с кодом " exitCode ".")
                 return false
             }
 
@@ -339,8 +346,7 @@ class VlcSetup {
                 Sleep(250)
             }
 
-            ThemedDialog.Alert(
-                "VLC",
+            this.InstallError(background,
                 "Установщик VLC завершился, но TypeMate пока не нашел vlc.exe.`n"
                 . "Если установка все еще идет, перезапусти TypeMate после завершения."
             )
@@ -348,6 +354,13 @@ class VlcSetup {
         } finally {
             this.installing := false
         }
+    }
+
+    static InstallError(background, message) {
+        if background
+            NotificationCenter.Show("VLC", "Не удалось установить VLC. Повторите установку в разделе «Компоненты».", "error")
+        else
+            ThemedDialog.Alert("VLC", message)
     }
 
     static FindInstaller() {
@@ -374,7 +387,7 @@ class VlcSetup {
         return ""
     }
 
-    static DownloadInstaller() {
+    static DownloadInstaller(background := false) {
         arch := this.Architecture()
         if !this.installerUrls.Has(arch)
             arch := "x64"
@@ -390,8 +403,7 @@ class VlcSetup {
             Download(url, target)
             return target
         } catch as err {
-            ThemedDialog.Alert(
-                "VLC",
+            this.InstallError(background,
                 "Не удалось скачать VLC автоматически.`n`n"
                 . "Ссылка: " url "`n`n"
                 . err.Message

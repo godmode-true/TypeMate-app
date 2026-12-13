@@ -2,9 +2,10 @@
     [Parameter(Mandatory = $true)]
     [string]$ProgressPath,
     [string]$ModelId = "ai-forever/sage-fredt5-distilled-95m",
-    [string]$FastModelId = "ai-forever/sage-fredt5-distilled-95m",
+    [string]$FastModelId = "",
     [string]$LogPath = "",
-    [string]$DownloadScriptPath = ""
+    [string]$DownloadScriptPath = "",
+    [switch]$Cuda
 )
 
 $ErrorActionPreference = "Stop"
@@ -202,7 +203,10 @@ try {
     }
     Write-TypeMateProgress "running" 8 "sage_python_found" "python" $PythonVersion
 
+    # Keep the known working CPU environment available if GPU setup fails.
+    $torchBuild = if ($Cuda) { "cu130" } else { "cpu" }
     $venv = Join-Path $setupRoot "venv-$PythonVersion"
+    if ($Cuda) { $venv += "-$torchBuild" }
     $venvPython = Join-Path $venv "Scripts\python.exe"
     if (-not (Test-PythonCommand $venvPython)) {
         Invoke-Python -PythonCommand $python -Arguments @("-m", "venv", $venv)
@@ -213,21 +217,26 @@ try {
     $python = $venvPython
 
     Install-PipPackage -PythonCommand $python -Label "PyMorphy3" -PipArguments @(
-        "pymorphy3==2.0.6", "pymorphy3-dicts-ru==2.4.417150.4580142"
+        "pymorphy3==2.0.6", "pymorphy3-dicts-ru==2.4.417150.4580142", "rumorph==0.8.0"
     ) -StartPercent 12 -EndPercent 16
     Install-PipPackage -PythonCommand $python -Label "PyTorch" -PipArguments @(
-        "torch==2.14.1", "--index-url", "https://download.pytorch.org/whl/cpu"
+        "torch==2.14.1+$torchBuild", "--index-url", "https://download.pytorch.org/whl/$torchBuild"
     ) -StartPercent 16 -EndPercent 42 -Phase "torch"
     Install-PipPackage -PythonCommand $python -Label "Transformers" -PipArguments @("transformers==4.57.6") -StartPercent 42 -EndPercent 58
     Install-PipPackage -PythonCommand $python -Label "SentencePiece" -PipArguments @("sentencepiece==0.2.3") -StartPercent 58 -EndPercent 64
 
     Write-TypeMateProgress "running" 66 "sage_verify" "verify"
     Invoke-Python -PythonCommand $python -Arguments @(
-        "-c", "import torch, transformers, sentencepiece, pymorphy3; print('ok')"
+        "-c", "import torch, transformers, sentencepiece, pymorphy3, rumorph; print('ok')"
     )
 
-    # Download both tiers: the accurate model (background scan) and, when it is a
-    # different model, the lightweight fast model (live typing).
+    if ($Cuda) {
+        Invoke-Python -PythonCommand $python -Arguments @(
+            "-c", "import torch; print(torch.ones(1, device='cuda').item(), torch.cuda.get_device_name())"
+        )
+    }
+
+    # Only older installers can explicitly request a second download.
     if ($FastModelId -and $FastModelId -ne $ModelId) {
         Download-SageModel -PythonCommand $python -Model $ModelId -DownloadScriptPath $DownloadScriptPath -StartPercent 68 -EndPercent 88
         Download-SageModel -PythonCommand $python -Model $FastModelId -DownloadScriptPath $DownloadScriptPath -StartPercent 88 -EndPercent 98

@@ -2,7 +2,7 @@
   "name": "typemate-vscode",
   "displayName": "TypeMate",
   "description": "Инструменты TypeMate для расшифровки и проверки текста в VS Code.",
-  "version": "0.3.117",
+  "version": "0.3.154",
   "publisher": "typemate",
   "icon": "icon.png",
   "engines": {
@@ -34,6 +34,8 @@
     "onCommand:typemate.insertVlcTimecode",
     "onCommand:typemate.refreshDocumentDecorations",
     "onCommand:typemate.rescanCurrentDocument",
+    "onCommand:typemate.reviewSageCorrections",
+    "onCommand:typemate.reviewOtherProblems",
     "onCommand:typemate.restartSageDocumentScan",
     "onCommand:typemate.clearSageDocumentProblems"
   ],
@@ -73,8 +75,12 @@
         "title": "TypeMate: Показать или скрыть счётчик символов без пробелов"
       },
       {
+        "command": "typemate.configureTranscriptRate",
+        "title": "TypeMate: Изменить ставку за 1 000 СБП…"
+      },
+      {
         "command": "typemate.reloadParticipantNames",
-        "title": "TypeMate: Применить изменения из файла имён"
+        "title": "TypeMate: Перечитать файл имён"
       },
       {
         "command": "typemate.refreshDocumentDecorations",
@@ -83,6 +89,14 @@
       {
         "command": "typemate.rescanCurrentDocument",
         "title": "TypeMate: Запустить, приостановить или продолжить ИИ-проверку"
+      },
+      {
+        "command": "typemate.reviewSageCorrections",
+        "title": "TypeMate: Открыть ИИ-замечания"
+      },
+      {
+        "command": "typemate.reviewOtherProblems",
+        "title": "TypeMate: Открыть остальные замечания без ИИ"
       },
       {
         "command": "typemate.restartSageDocumentScan",
@@ -105,10 +119,6 @@
         "title": "TypeMate: Открыть меню участников"
       },
       {
-        "command": "typemate.addParticipantNamesFromDocument",
-        "title": "TypeMate: Добавить имена из открытой расшифровки…"
-      },
-      {
         "command": "typemate.openParticipantNamesFile",
         "title": "TypeMate: Открыть файл имён"
       },
@@ -118,11 +128,11 @@
       },
       {
         "command": "typemate.importParticipantNames",
-        "title": "TypeMate: Загрузить назначения из TXT…"
+        "title": "TypeMate: Импорт участников из TXT…"
       },
       {
         "command": "typemate.exportParticipantNames",
-        "title": "TypeMate: Сохранить словарь имён в TXT…"
+        "title": "TypeMate: Экспорт участников в TXT…"
       },
       {
         "command": "typemate.resetParticipantNames",
@@ -225,6 +235,10 @@
         "title": "TypeMate: Исправить текущее замечание"
       },
       {
+        "command": "typemate.showDictionaryMenu",
+        "title": "TypeMate: Словарь и автозамены"
+      },
+      {
         "command": "typemate.openAcceptedWordsFile",
         "title": "TypeMate: Открыть словарь принятых слов"
       },
@@ -269,6 +283,15 @@
           "type": "boolean",
           "default": true,
           "description": "Показывать в строке состояния число символов без пробелов в документе или выделенном тексте."
+        },
+        "typemate.transcriptRatePerThousand": {
+          "type": "number",
+          "scope": "machine",
+          "default": 300,
+          "minimum": 0.01,
+          "maximum": 1000000,
+          "multipleOf": 0.01,
+          "description": "Личная ставка в тенге за 1 000 символов без пробелов. Используется для суммы за весь документ и уведомлений о каждой новой тысяче СБП."
         },
         "typemate.namesPath": {
           "type": "string",
@@ -437,6 +460,11 @@
           "default": true,
           "description": "Помечать реплики без имени и соседние реплики с повторяющимся именем."
         },
+        "typemate.blockRepeatedSpeakerInput": {
+          "type": "boolean",
+          "default": true,
+          "description": "Блокировать набор в пустой реплике, если подряд указан один и тот же участник. Ctrl+Backspace убирает повторное имя."
+        },
         "typemate.duplicateSpeakerParagraphFillColor": {
           "type": "string",
           "default": "#E848C8",
@@ -456,7 +484,7 @@
         "typemate.russianSpellingEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "При завершении слова исправлять опечатку с одним вариантом. Подчёркивать остальные опечатки, ошибки в падеже и согласовании. Правый Shift открывает варианты."
+          "description": "При завершении слова исправлять однозначные опечатки. Подчёркивать остальные опечатки, ошибки в падеже и согласовании. Правый Shift работает только в текущем абзаце."
         },
         "typemate.transcriptAutocorrectRulesEnabled": {
           "type": "boolean",
@@ -473,7 +501,7 @@
           "default": 45000,
           "minimum": 10000,
           "maximum": 600000,
-          "description": "Время ожидания ответа ИИ при проверке одного абзаца в миллисекундах."
+          "description": "Время ожидания ответа ИИ для одной группы фрагментов в миллисекундах."
         },
         "typemate.sageModelId": {
           "type": "string",
@@ -492,7 +520,7 @@
         },
         "typemate.sageBatchSize": {
           "type": "number",
-          "default": 1,
+          "default": 4,
           "minimum": 1,
           "maximum": 32,
           "description": "Сколько фрагментов Sage проверяет за раз. Большая группа требует больше памяти."
@@ -531,7 +559,7 @@
         "typemate.workbenchNavMenuEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Показывать шестерёнку для перехода к разделам и командам VS Code."
+          "description": "Показывать меню разделов и команд VS Code в строке состояния."
         },
         "typemate.transcriberKeyGuardEnabled": {
           "type": "boolean",
@@ -727,6 +755,11 @@
         "when": "isWindows && !editorReadonly && codeActionMenuVisible && !codeActionMenuFilterFocused"
       },
       {
+        "key": "f20",
+        "command": "workbench.action.acceptSelectedQuickOpenItem",
+        "when": "isWindows && inQuickOpen && typemate.reviewPicker"
+      },
+      {
         "key": "f21",
         "command": "typemate.insertVlcTimecode",
         "when": "isWindows && editorTextFocus && !editorReadonly"
@@ -860,6 +893,36 @@
         "when": "editorTextFocus && !editorReadonly && typemate.activeLineStart && typemate.expandSpeakerRolesEnabled"
       },
       {
+        "key": "enter",
+        "command": "typemate.blockSpeakerInput",
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && typemate.repeatedSpeakerDraft"
+      },
+      {
+        "key": "shift+enter",
+        "command": "typemate.blockSpeakerInput",
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && typemate.repeatedSpeakerDraft"
+      },
+      {
+        "key": "tab",
+        "command": "typemate.blockSpeakerInput",
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && typemate.repeatedSpeakerDraft && !editorTabMovesFocus"
+      },
+      {
+        "key": "shift+tab",
+        "command": "typemate.blockSpeakerInput",
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && typemate.repeatedSpeakerDraft && !editorTabMovesFocus"
+      },
+      {
+        "key": "ctrl+v",
+        "command": "typemate.blockSpeakerInput",
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && typemate.repeatedSpeakerDraft"
+      },
+      {
+        "key": "shift+insert",
+        "command": "typemate.blockSpeakerInput",
+        "when": "editorTextFocus && !editorReadonly && !editorHasSelection && !editorHasMultipleSelections && typemate.repeatedSpeakerDraft"
+      },
+      {
         "key": "ctrl+shift+backspace",
         "command": "typemate.clearSpeakerParagraph",
         "when": "editorTextFocus && !editorReadonly"
@@ -877,12 +940,12 @@
       {
         "key": "alt+]",
         "command": "typemate.gotoNextProblem",
-        "when": "editorTextFocus && !editorReadonly"
+        "when": "((editorTextFocus || statusBarFocused) && !editorReadonly) || (inQuickOpen && typemate.reviewPicker)"
       },
       {
         "key": "alt+[",
         "command": "typemate.gotoPrevProblem",
-        "when": "editorTextFocus && !editorReadonly"
+        "when": "((editorTextFocus || statusBarFocused) && !editorReadonly) || (inQuickOpen && typemate.reviewPicker)"
       },
       {
         "key": "ctrl+alt+.",

@@ -25,6 +25,9 @@ const UNAMBIGUOUS_PLACE_FORMS = new Set([
   "китай китая китаю китаем китае монголия монголии монголию монголией индия индии индию индией",
   "турция турции турцию турцией иран ирана ирану ираном иране япония японии японию японией",
   "европа европы европе европу европой азия азии азию азией америка америки америке америку америкой",
+  "голландия голландии голландию голландией нидерланды нидерландов нидерландам нидерландами нидерландах",
+  "германия германии германию германией франция франции францию францией италия италии италию италией",
+  "англия англии англию англией испания испании испанию испанией австралия австралии австралию австралией",
   "алматы алма-ата алма-аты алма-ате алма-ату алма-атой астана астаны астане астану астаной",
   "шымкент шымкента шымкенту шымкентом шымкенте караганда караганды караганде караганду карагандой",
   "актау актобе атырау кокшетау кызылорда кызылорды кызылорде кызылорду кызылордой",
@@ -38,6 +41,7 @@ const PERSONAL_NAME_CONTEXT = /(?:^|[^\p{L}\p{N}_-])(?:зовут|по\s+име�
 const AMBIGUOUS_PERSONAL_NAMES = new Set(["вера", "роман", "любовь", "надежда", "слава", "лев", "роза", "мир", "май"]);
 const COMMON_PERSONAL_NAMES = new Set(("владимир александр александра алексей андрей анна антон дмитрий елена " +
   "екатерина иван ирина ксения мария михаил наталья николай ольга павел сергей татьяна " +
+  "егор карина никита нэнси светлана юлия юрий зарина тимур айдана диана " +
   "айгуль айжан алимбек асема бегаим бегайым бермет жанабек жибек нурислам нурсултан мирзайым мырзайым улугбек абдулазиз").split(" "));
 const ORGANIZATION_CONTEXT = /(?:^|[^\p{L}\p{N}_-])(?:компания|компании|компанию|банк|банка|банке|марка|марки|бренд|бренда|сеть|сети|магазин|магазина|магазине|напиток|энергетик)\s+[«„“"]?$/iu;
 const CONTEXTUAL_ORGANIZATION_FORMS = new Map([
@@ -233,6 +237,12 @@ function correctKnownNameCapitalization(word, names, prefix = "") {
     ? chars[0].toLocaleUpperCase("ru") + word.slice(chars[0].length) : word;
 }
 
+// The checker also sees pasted text. Only use the unambiguous subset without context.
+function unambiguousProperName(word) {
+  if (COMMON_PERSONAL_NAMES.has(word)) return word[0].toUpperCase() + word.slice(1);
+  return UNAMBIGUOUS_PLACE_FORMS.has(word) ? correctGeographicNameCapitalization(word) : "";
+}
+
 function correctGeographicNameCapitalization(word, prefix = "") {
   if (!/^[а-яё]+(?:-[а-яё]+)*$/u.test(word) || /[\p{L}\p{N}_/@#\\-]$/u.test(prefix) ||
       /(?:^|\s)(?:[a-z][\w+.-]*:\/\/|www\.)\S*$/iu.test(prefix)) {
@@ -317,6 +327,7 @@ module.exports = {
   correctSentenceInitialWord,
   normalizeSentenceInitialCapitalizationInText,
   correctKnownNameCapitalization,
+  unambiguousProperName,
   correctGeographicNameCapitalization,
   correctContextualOrganizationName,
   getOrganizationPhraseCorrection,

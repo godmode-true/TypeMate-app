@@ -3,21 +3,13 @@
             return false
 
         stopped := false
-        pids := Map()
+        ; A PID from a prior run can now belong to an unrelated application.
         pid := this.JobTranscriptionPid(job.id)
-        if pid
-            pids[String(pid)] := pid
-        if (this.transcriptionJobId = job.id && this.transcriptionPid)
-            pids[String(this.transcriptionPid)] := this.transcriptionPid
-
-        ; Full WMI scans freeze the AHK UI thread; only use them when this job looks active.
-        if this.ShouldScanExistingTranscriptionPids(job, pids)
-            for _, foundPid in this.FindExistingTranscriptionPids(job)
-                pids[String(foundPid)] := foundPid
-
-        for _, processPid in pids {
-            if processPid && ProcessExist(processPid)
-                stopped := this.StopProcessTree(processPid) || stopped
+        if (this.transcriptionJobId = job.id || (pid && ProcessExist(pid)) || job.status = "transcribing" || job.status = "queued") {
+            for worker in this.FindExistingTranscriptionPids(job) {
+                if ProcessExist(worker)
+                    stopped := this.StopProcessTree(worker) || stopped
+            }
         }
 
         if (this.transcriptionJobId = job.id) {
@@ -30,40 +22,18 @@
         return stopped
     }
 
-    static ShouldScanExistingTranscriptionPids(job, knownPids := "") {
-        if !IsObject(job)
-            return false
-        if (this.transcriptionJobId = job.id)
-            return true
-        if IsObject(knownPids) {
-            for _, pid in knownPids {
-                if pid && ProcessExist(pid)
-                    return true
-            }
-        }
-        status := job.HasOwnProp("status") ? job.status : ""
-        return status = "transcribing" || status = "queued"
-    }
-
     static StopJobMediaPreparation(job) {
         if !IsObject(job)
             return false
 
         stopped := false
-        pids := Map()
+        ; A PID from a prior run can now belong to an unrelated application.
         pid := this.JobMediaPreparationPid(job.id)
-        if pid
-            pids[String(pid)] := pid
-        if (this.mediaPreparationJobId = job.id && this.mediaPreparationPid)
-            pids[String(this.mediaPreparationPid)] := this.mediaPreparationPid
-
-        if this.ShouldScanExistingMediaPreparationPids(job, pids)
-            for _, foundPid in this.FindExistingMediaPreparationPids(job)
-                pids[String(foundPid)] := foundPid
-
-        for _, processPid in pids {
-            if processPid && ProcessExist(processPid)
-                stopped := this.StopProcessTree(processPid) || stopped
+        if (this.mediaPreparationJobId = job.id || (pid && ProcessExist(pid)) || job.status = "preparing" || job.status = "transcribing" || job.status = "queued") {
+            for worker in this.FindExistingMediaPreparationPids(job) {
+                if ProcessExist(worker)
+                    stopped := this.StopProcessTree(worker) || stopped
+            }
         }
 
         if (this.mediaPreparationJobId = job.id) {
@@ -75,22 +45,6 @@
         this.SetJobMediaPreparationPid(job.id, 0)
         return stopped
     }
-
-    static ShouldScanExistingMediaPreparationPids(job, knownPids := "") {
-        if !IsObject(job)
-            return false
-        if (this.mediaPreparationJobId = job.id)
-            return true
-        if IsObject(knownPids) {
-            for _, pid in knownPids {
-                if pid && ProcessExist(pid)
-                    return true
-            }
-        }
-        status := job.HasOwnProp("status") ? job.status : ""
-        return status = "preparing" || status = "queued"
-    }
-
 
     static DeleteJobDirectory(jobDir) {
         if !DirExist(jobDir)

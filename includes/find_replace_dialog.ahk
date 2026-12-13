@@ -2,7 +2,7 @@ class FindReplaceDialog {
     static activeState := ""
     static activeHwnd := 0
     static activeDialog := ""
-    static shell := ""
+    static shell := {}
     static draft := { find: "", replacement: "", saveAsAutocorrect: true, flags: "i,w,p" }
     static suggestionWorkerRunning := false
 
@@ -108,7 +108,7 @@ class FindReplaceDialog {
             dataJson := this.DialogDataJson(state)
             html := this.Html()
             script := this.Script(dataJson)
-            dialog := this.shell := NameInputDialog.ReuseDialog(this.shell, html, "", script,
+            dialog := NameInputDialog.ReuseDialog(this.shell, html, "", script,
                 ObjBindMethod(this, "OnShellMessage"), ObjBindMethod(this, "CancelShell"))
             dialog.Gui.Title := this.WindowTitle(state.subtitlePath)
             dialogHwnd := dialog.Hwnd
@@ -126,7 +126,7 @@ class FindReplaceDialog {
             this.ScheduleSuggestions(state)
 
             while (state.result = "" && IsObject(dialog))
-                Sleep(25)
+                NameInputDialog.WaitForEvent()
 
             if (state.result != "apply")
                 return ""
@@ -151,15 +151,7 @@ class FindReplaceDialog {
             NameInputDialog.StopFocusLossMonitor(focusMonitor)
             NameInputDialog.UninstallEscHotkey(dialogHwnd, escHotkey)
             restoreEditorHwnd := NameInputDialog.CaptureEditorFocusTarget(dialogHwnd, referenceHwnd)
-            try {
-                if IsObject(dialog) {
-                    try NameInputDialog.HideDialog(dialog)
-                    if !state.revealed && state.result = "" {
-                        NameInputDialog.DestroyDialog(dialog)
-                        this.shell := ""
-                    }
-                }
-            }
+            NameInputDialog.ReleaseDialog(dialog, state)
             NameInputDialog.RestoreEditorFocus(restoreEditorHwnd)
         }
     }
@@ -2879,20 +2871,16 @@ class FindReplaceDialog {
             });
         }
         syncState();
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-                if (focusReplaceOnOpen && getFindRaw().trim()) {
-                    replaceInput.focus();
-                    replaceInput.setSelectionRange(replaceInput.value.length, replaceInput.value.length);
-                } else {
-                    findInput.focus();
-                    findInput.setSelectionRange(findInput.value.length, findInput.value.length);
-                }
-                syncDraftNow();
-                allowLayoutReports = true;
-                reportLayout();
-            });
-        });
+        if (focusReplaceOnOpen && getFindRaw().trim()) {
+            replaceInput.focus();
+            replaceInput.setSelectionRange(replaceInput.value.length, replaceInput.value.length);
+        } else {
+            findInput.focus();
+            findInput.setSelectionRange(findInput.value.length, findInput.value.length);
+        }
+        syncDraftNow();
+        allowLayoutReports = true;
+        reportLayout();
         )"
         return StrReplace(script, "__DIALOG_DATA__", StrReplace(dataJson, "<", "\u003c"))
     }

@@ -1,5 +1,6 @@
 param(
-    [string] $OutputPath
+    [string] $OutputPath,
+    [switch] $ListInputs
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,11 +10,15 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $repoRoot "vscode-extension\typemate-vscode"
 $manifestPath = Join-Path $source "package.json"
 
-if (-not (Test-Path -LiteralPath $manifestPath)) {
-    throw "VS Code extension manifest not found: $manifestPath"
+# The cache and the package must use the same inputs, including the webview.
+$inputs = foreach ($name in @("package.json", "extension.js", "README.md", "icon.png", "tenge.woff", "lib", "media", "dictionaries")) {
+    $path = Join-Path $source $name
+    if (-not (Test-Path -LiteralPath $path)) { throw "Missing extension input: $path" }
+    $path
 }
+if ($ListInputs) { return $inputs }
 
-$package = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+$package = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $repoRoot "resources\vscode\typemate-vscode.vsix"
@@ -30,11 +35,7 @@ function Escape-XmlText([string] $Value) {
 
 try {
     New-Item -ItemType Directory -Force -Path $outputDir, $extensionRoot | Out-Null
-    Copy-Item -Path (Join-Path $source "*") -Destination $extensionRoot -Recurse -Force
-    $nodeModulesPath = Join-Path $extensionRoot "node_modules"
-    if (Test-Path -LiteralPath $nodeModulesPath) {
-        Remove-Item -LiteralPath $nodeModulesPath -Recurse -Force
-    }
+    Copy-Item -LiteralPath $inputs -Destination $extensionRoot -Recurse -Force
 
     $displayName = Escape-XmlText $package.displayName
     $description = Escape-XmlText $package.description
@@ -83,12 +84,19 @@ try {
 </PackageManifest>
 "@ | Set-Content -LiteralPath (Join-Path $stagingRoot "extension.vsixmanifest") -Encoding UTF8
 
-    if (Test-Path -LiteralPath $outputFullPath) {
-        Remove-Item -LiteralPath $outputFullPath -Force
-    }
-
+    # Windows PowerShell's Compress-Archive can use backslashes inside the
+    # ZIP. Always write portable entry names for VS Code and release checks.
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $files = Get-ChildItem -LiteralPath $stagingRoot -Recurse -File -Force
     $archivePath = Join-Path $stagingRoot "typemate-vscode.zip"
-    Compress-Archive -Path (Join-Path $stagingRoot "*") -DestinationPath $archivePath -CompressionLevel Optimal
+    $archive = [IO.Compression.ZipFile]::Open($archivePath, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in $files) {
+            $entry = $file.FullName.Substring($stagingRoot.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry)
+        }
+    } finally { $archive.Dispose() }
     Move-Item -LiteralPath $archivePath -Destination $outputFullPath -Force
     Write-Host "Built VSIX $outputFullPath"
 } finally {

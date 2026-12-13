@@ -1,4 +1,5 @@
 const vscode = require("vscode");
+const { RIGHT_STATUS_PRIORITY } = require("./status-bar-order");
 const {
   HOTSTRING_HINT_MIN_PREFIX_LENGTH,
   HOTSTRING_HINT_BADGE_DEFAULT_MAX_MATCHES,
@@ -48,7 +49,7 @@ const HOTSTRING_HINT_BADGE_SECONDARY_LAST_TEXT_DECORATION = HOTSTRING_HINT_BADGE
 const HOTSTRING_HINT_BADGE_TEXT_DECORATION = HOTSTRING_HINT_BADGE_SOLO_TEXT_DECORATION;
 const HOTSTRING_HINT_BADGE_LEAD_MARGIN = "0 0 0 0.4ch";
 const HOTSTRING_HINT_TIGHT_DISPLAY_BUDGET_CHARS = 8;
-const HOTSTRING_HINT_STATUS_BAR_PRIORITY = Number.MIN_SAFE_INTEGER;
+const HOTSTRING_HINT_STATUS_BAR_PRIORITY = RIGHT_STATUS_PRIORITY.hotstringHint;
 const HOTSTRING_HINT_STATUS_BAR_REPLACEMENT_MAX_LENGTH = 36;
 
 let uiConfig = {
@@ -276,13 +277,6 @@ function hotstringHintBadgeDecorationMargin(_kind, position) {
     return HOTSTRING_HINT_BADGE_LEAD_MARGIN;
   }
   return "0";
-}
-
-function hotstringHintBadgeDecorationStyle(_kind, _position) {
-  return {
-    border: HOTSTRING_HINT_BADGE_FRAME_BORDER,
-    textDecoration: HOTSTRING_HINT_BADGE_UNIT_TEXT_DECORATION,
-  };
 }
 
 function clearHotstringHintDecoration() {

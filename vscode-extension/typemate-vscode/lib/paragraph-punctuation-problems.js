@@ -404,17 +404,15 @@ function findTranscriptParagraphSpan(document, line) {
 }
 
 function isCursorInSameParagraphAsProblem(document, editor, problem) {
-  if (!document || !editor?.selection || !problem?.start) {
+  if (!document || !editor?.selection?.active || !problem?.start) {
     return false;
   }
+  if (editor.selection.active.line === problem.start.line) return true;
 
   const activeSpan = findTranscriptParagraphSpan(document, editor.selection.active.line);
   const problemSpan = findTranscriptParagraphSpan(document, problem.start.line);
-  if (!activeSpan || !problemSpan) {
-    return editor.selection.active.line === problem.start.line;
-  }
-
-  return activeSpan.startLine === problemSpan.startLine && activeSpan.endLine === problemSpan.endLine;
+  return !!activeSpan && !!problemSpan &&
+    activeSpan.startLine === problemSpan.startLine && activeSpan.endLine === problemSpan.endLine;
 }
 
 function shouldShowParagraphPunctuationProblem(document, editor, problem, allProblems = []) {

@@ -47,6 +47,24 @@ function readSpellingReplacements() {
   return rules;
 }
 
+function spellingReplacementPath(original) {
+  if (typeof original !== "string" || original.length > 32 || !RUSSIAN_WORD.test(original)) {
+    throw new Error("Недопустимое слово для автозамены.");
+  }
+  return path.join(replacementsDirectory(), original.toLowerCase() + ".txt");
+}
+
+function changeSpellingReplacement(original, expected, replacement) {
+  const filePath = spellingReplacementPath(original);
+  if (!isSpellingReplacementPair(original, expected) || !fs.lstatSync(filePath).isFile() ||
+      fs.readFileSync(filePath, "utf8").trim().toLowerCase() !== expected) {
+    throw new Error("Автозамена изменилась. Откройте меню заново.");
+  }
+  if (replacement !== "") return saveSpellingReplacement(original, replacement);
+  fs.unlinkSync(filePath);
+  rules = undefined;
+}
+
 function saveSpellingReplacement(original, replacement) {
   if (!isSpellingReplacementPair(original, replacement)) throw new Error("Invalid spelling replacement");
   const directory = replacementsDirectory();
@@ -54,7 +72,7 @@ function saveSpellingReplacement(original, replacement) {
   const temporary = path.join(directory, `${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temporary, replacement.toLowerCase() + "\n", { encoding: "utf8", flag: "wx" });
-    fs.renameSync(temporary, path.join(directory, original.toLowerCase() + ".txt"));
+    fs.renameSync(temporary, spellingReplacementPath(original));
     rules = undefined;
   } finally {
     fs.rmSync(temporary, { force: true });
@@ -68,4 +86,7 @@ function disposeSpellingReplacements() {
   rules = undefined;
 }
 
-module.exports = { isSpellingReplacementPair, readSpellingReplacements, saveSpellingReplacement, disposeSpellingReplacements };
+module.exports = {
+  isSpellingReplacementPair, readSpellingReplacements, saveSpellingReplacement, disposeSpellingReplacements,
+  spellingReplacementPath, changeSpellingReplacement,
+};

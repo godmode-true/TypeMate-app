@@ -1,6 +1,8 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { INLINE_COMPLETION_WORD_SOURCE } = require("./text-normalize");
+const FIND_WORD = new RegExp(INLINE_COMPLETION_WORD_SOURCE, "u");
 
 const INLINE_COMPLETION_SIGNAL_FILE = "inline-completion.txt";
 const POST_UNDO_HOTSTRING_SIGNAL_FILE = "post-undo-hotstring.txt";
@@ -36,12 +38,18 @@ function disposeInlineCompletionIpc() {
   clearInlineCompletionSignal();
 }
 
+function signalPathFor(file) {
+  // A relative bridge path would read or overwrite files in the workspace.
+  const directory = ipcConfig.getDataDir();
+  return directory && path.isAbsolute(directory) ? path.join(directory, file) : "";
+}
+
 function getInlineCompletionSignalPath() {
-  return path.join(ipcConfig.getDataDir(), INLINE_COMPLETION_SIGNAL_FILE);
+  return signalPathFor(INLINE_COMPLETION_SIGNAL_FILE);
 }
 
 function getPostUndoHotstringSignalPath() {
-  return path.join(ipcConfig.getDataDir(), POST_UNDO_HOTSTRING_SIGNAL_FILE);
+  return signalPathFor(POST_UNDO_HOTSTRING_SIGNAL_FILE);
 }
 
 function extractInlineCompletionFindWord(completion) {
@@ -51,7 +59,7 @@ function extractInlineCompletionFindWord(completion) {
   const fullText = String(
     completion.completionText || `${completion.prefix || ""}${completion.insertText || ""}`,
   ).trim();
-  const match = fullText.match(/^[\p{L}\p{N}_]+(?:[’'`-][\p{L}\p{N}_]+)*/u);
+  const match = fullText.match(FIND_WORD);
   return match ? match[0] : "";
 }
 
@@ -66,6 +74,7 @@ function flushInlineCompletionSignalWrite(content) {
       return;
     }
     const signalPath = getInlineCompletionSignalPath();
+    if (!signalPath) return;
     fs.mkdirSync(path.dirname(signalPath), { recursive: true });
     fs.writeFileSync(signalPath, [content, String(now)].join(os.EOL), "utf8");
     inlineCompletionSignalExists = true;
@@ -118,7 +127,7 @@ function clearInlineCompletionSignal() {
   }
   try {
     const signalPath = getInlineCompletionSignalPath();
-    if (fs.existsSync(signalPath)) {
+    if (signalPath && fs.existsSync(signalPath)) {
       fs.unlinkSync(signalPath);
     }
   } catch {
@@ -135,7 +144,7 @@ function clearInlineCompletionSignal() {
 function clearLeftoverPostUndoHotstringSignal() {
   try {
     const signalPath = getPostUndoHotstringSignalPath();
-    if (fs.existsSync(signalPath)) {
+    if (signalPath && fs.existsSync(signalPath)) {
       fs.unlinkSync(signalPath);
     }
   } catch {

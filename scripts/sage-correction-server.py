@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import multiprocessing
 import os
 import socketserver
 import sys
@@ -14,7 +13,7 @@ import time
 import traceback
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -22,118 +21,69 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from sage_correction_lib import (  # noqa: E402
     DEFAULT_MODEL_ID,
-    DISTILLED_FALLBACK_MODEL_ID,
-    FALLBACK_MODEL_ID,
     correct_text,
     correct_texts,
     load_sage_model,
     prepare_sage_model_for_device,
+    resolve_device,
+    resolve_thread_count,
     words_known,
 )
 
 
 def emit(payload: dict) -> None:
+    if sys.stdout is None:
+        return
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
 
 def log(message: str) -> None:
+    if sys.stderr is None:
+        return
     sys.stderr.write(message + "\n")
     sys.stderr.flush()
 
 
-def resolve_device(requested: str) -> str:
-    if requested and requested != "auto":
-        return requested
-    try:
-        import torch
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
-        return "cpu"
+class SageModel(NamedTuple):
+    tokenizer: Any
+    model: Any
+    model_id: str
+    device: str
 
 
-def resolve_thread_count(requested: str) -> int:
-    value = str(requested or "auto").strip().lower()
-    cpu_count = multiprocessing.cpu_count() or 1
-    if value in {"", "auto"}:
-        reserve = 2 if cpu_count >= 8 else 1
-        return max(1, cpu_count - reserve)
-    if value in {"all", "max"}:
-        return max(1, cpu_count)
-    try:
-        return max(1, min(cpu_count, int(value)))
-    except ValueError:
-        reserve = 2 if cpu_count >= 8 else 1
-        return max(1, cpu_count - reserve)
-
-
-def configure_runtime_resources(requested_threads: str) -> int:
-    threads = resolve_thread_count(requested_threads)
-    os.environ["TYPEMATE_SAGE_THREADS"] = str(threads)
-    os.environ.setdefault("OMP_NUM_THREADS", str(threads))
-    os.environ.setdefault("MKL_NUM_THREADS", str(threads))
-    try:
-        import torch
-
-        torch.set_num_threads(threads)
-        try:
-            torch.set_num_interop_threads(max(1, min(2, threads // 2 or 1)))
-        except RuntimeError:
-            pass
-    except Exception:
-        pass
-    return threads
-
-
-def load_model(model_id: str, device: str):
-    candidates = [model_id]
-    if model_id == DEFAULT_MODEL_ID:
-        candidates.append(FALLBACK_MODEL_ID)
-        candidates.append(DISTILLED_FALLBACK_MODEL_ID)
-
-    last_error = None
-    for candidate in candidates:
-        try:
-            tokenizer, model = load_sage_model(candidate)
-            model = prepare_sage_model_for_device(model, device, candidate)
-            return tokenizer, model, candidate
-        except Exception as error:  # noqa: BLE001
-            last_error = error
-            log(f"Failed to load {candidate}: {error}")
-    if last_error:
-        raise last_error
+def load_model(model_id: str, requested_device: str) -> SageModel:
+    device = resolve_device(requested_device)
     tokenizer, model = load_sage_model(model_id)
-    model = prepare_sage_model_for_device(model, device, model_id)
-    return tokenizer, model, model_id
+    while True:
+        try:
+            model = prepare_sage_model_for_device(model, device, model_id)
+            warmup = correct_text(tokenizer, model, "Прогрев модели Sage перед проверкой текста.", device, model_id)
+            if not warmup["ok"]:
+                raise RuntimeError(warmup["error"])
+            log(f"Sage model warmup complete: {model_id} on {device}")
+            return SageModel(tokenizer, model, model_id, device)
+        except RuntimeError as error:
+            if requested_device != "auto" or device != "cuda":
+                raise
+            log(f"Sage CUDA unavailable, falling back to CPU: {error}")
+        # A failed device transfer may leave a mixture of CPU and CUDA tensors.
+        del model
+        device = "cpu"
+        tokenizer, model = load_sage_model(model_id)
 
 
-class ModelRegistry:
-    def __init__(self, device: str) -> None:
-        self._device = device
-        self._accurate: tuple[Any, Any, str] | None = None
-
-    def set_accurate(self, bundle: tuple[Any, Any, str]) -> None:
-        self._accurate = bundle
-
-    def for_tier(self, tier: Any) -> tuple[Any, Any, str] | None:
-        return self._accurate
-
-    def status(self) -> dict:
-        return {"accurate": self._accurate[2] if self._accurate else None}
-
-
-def handle_request(registry: ModelRegistry, device: str, request: dict) -> dict:
+def handle_request(bundle: SageModel, request: dict) -> dict:
+    tokenizer, model, model_id, device = bundle
     request_id = request.get("id", "")
     action = str(request.get("action") or "correct").strip().lower()
     if action == "ping":
-        status = registry.status()
         return {
             "id": request_id,
             "ok": True,
             "ready": True,
             "device": device,
-            "model": status["accurate"],
+            "model": model_id,
         }
 
     if action == "dict_check":
@@ -141,11 +91,6 @@ def handle_request(registry: ModelRegistry, device: str, request: dict) -> dict:
         if not isinstance(words, list):
             words = []
         return {"id": request_id, "ok": True, "known": words_known([str(item) for item in words])}
-
-    bundle = registry.for_tier(request.get("tier"))
-    if not bundle:
-        return {"id": request_id, "ok": False, "error": "model not ready"}
-    tokenizer, model, model_id = bundle
 
     if action == "correct_batch":
         texts = request.get("texts") or []
@@ -259,8 +204,7 @@ def another_sage_instance_owns_endpoint(endpoint_file: Path) -> bool:
 
 
 def process_line(
-    registry: ModelRegistry,
-    device: str,
+    bundle: SageModel,
     line: str,
     expected_token: str = "",
     inference_lock: threading.Lock | None = None,
@@ -280,25 +224,19 @@ def process_line(
 
     action = str(request.get("action") or "correct").strip().lower()
     # Keep ping unlocked so readiness checks never race CUDA inference.
-    if action == "ping":
-        try:
-            return handle_request(registry, device, request)
-        except Exception as exc:
-            return {"id": request.get("id", ""), "ok": False, "error": str(exc)}
-
     try:
-        if inference_lock is None:
-            return handle_request(registry, device, request)
+        if action == "ping" or inference_lock is None:
+            return handle_request(bundle, request)
         with inference_lock:
-            return handle_request(registry, device, request)
+            return handle_request(bundle, request)
     except Exception as exc:
         return {"id": request.get("id", ""), "ok": False, "error": str(exc)}
 
 
-def run_stdio_service(registry: ModelRegistry, device: str, model_id: str) -> int:
-    emit({"ok": True, "ready": True, "model": model_id, "device": device, "event": "started"})
+def run_stdio_service(bundle: SageModel) -> int:
+    emit({"ok": True, "ready": True, "model": bundle.model_id, "device": bundle.device, "event": "started"})
     for raw_line in sys.stdin:
-        response = process_line(registry, device, raw_line)
+        response = process_line(bundle, raw_line)
         if not response:
             continue
         emit(response)
@@ -307,7 +245,7 @@ def run_stdio_service(registry: ModelRegistry, device: str, model_id: str) -> in
     return 0
 
 
-def run_tcp_service(registry: ModelRegistry, device: str, model_id: str, endpoint_file: Path) -> int:
+def run_tcp_service(bundle: SageModel, endpoint_file: Path) -> int:
     service_token = uuid.uuid4().hex
     state: dict[str, Any] = {"shutdown": False, "lock": threading.Lock()}
 
@@ -318,8 +256,7 @@ def run_tcp_service(registry: ModelRegistry, device: str, model_id: str, endpoin
                 if not raw:
                     break
                 response = process_line(
-                    registry,
-                    device,
+                    bundle,
                     raw.decode("utf-8"),
                     service_token,
                     inference_lock=state["lock"],
@@ -345,9 +282,9 @@ def run_tcp_service(registry: ModelRegistry, device: str, model_id: str, endpoin
         with ThreadingTcpServer(("127.0.0.1", 0), SageTcpHandler) as server:
             state["server"] = server
             host, port = server.server_address
-            write_endpoint_file(endpoint_file, host, int(port), model_id, service_token)
+            write_endpoint_file(endpoint_file, host, int(port), bundle.model_id, service_token)
             clear_starting_file(starting_file)
-            emit({"ok": True, "ready": True, "model": model_id, "device": device, "event": "started", "port": port})
+            emit({"ok": True, "ready": True, "model": bundle.model_id, "device": bundle.device, "event": "started", "port": port})
             log(f"Sage TCP service listening on {host}:{port}")
             server.serve_forever()
     finally:
@@ -387,27 +324,12 @@ def main() -> int:
             return 0
         log(f"Sage startup lock written pid={os.getpid()}")
 
-    threads = configure_runtime_resources(args.threads)
-    device = resolve_device(args.device)
-    log(f"Sage resource governor: device={device}, threads={threads}")
-    registry = ModelRegistry(device)
-
     try:
-        tokenizer, model, loaded_model_id = load_model(args.model, device)
-        registry.set_accurate((tokenizer, model, loaded_model_id))
-        # First CUDA/CPU generate is often 30–120s; warm before accepting editor requests
-        # so the status bar does not sit on Sage 0/N looking frozen.
-        try:
-            correct_text(
-                tokenizer,
-                model,
-                "Прогрев модели Sage перед проверкой текста.",
-                device=device,
-                model_id=loaded_model_id,
-            )
-            log("Sage model warmup complete")
-        except Exception as warmup_error:  # noqa: BLE001
-            log(f"Sage warmup skipped: {warmup_error}")
+        threads = str(resolve_thread_count(args.threads))
+        os.environ["TYPEMATE_SAGE_THREADS"] = threads
+        os.environ.setdefault("OMP_NUM_THREADS", threads)
+        os.environ.setdefault("MKL_NUM_THREADS", threads)
+        bundle = load_model(args.model, args.device)
     except Exception as exc:
         if starting_file != Path():
             clear_starting_file(starting_file)
@@ -416,9 +338,9 @@ def main() -> int:
         return 1
 
     if args.serve:
-        return run_tcp_service(registry, device, loaded_model_id, endpoint_file)
+        return run_tcp_service(bundle, endpoint_file)
 
-    return run_stdio_service(registry, device, loaded_model_id)
+    return run_stdio_service(bundle)
 
 
 if __name__ == "__main__":

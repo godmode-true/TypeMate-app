@@ -22,7 +22,6 @@ let wiringConfig = {
   configureInlineCompletionProvider: () => {},
   rememberSubtitleCorrectionOffer: () => {},
   clearSubtitleCorrectionOffer: () => {},
-  readParticipantNames: () => [],
   createParticipantNameCompletion: () => ({ insertText: "", prefix: "", completionText: "" }),
   speakerLabelFromJobSidecars: () => "",
   readEnabledHotstringAbbreviations: () => new Set(),

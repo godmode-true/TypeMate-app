@@ -121,8 +121,18 @@ function registerTranscriptViewState(context) {
   observe(window.activeTextEditor);
 }
 
+// A redundant reveal can move a visible line when scrolling margins are configured.
+function placeCaretAfterEdit(editor, cursor) {
+  if (editor !== vscode.window.activeTextEditor || editor.document.isClosed) return;
+  const caret = new vscode.Selection(cursor, cursor);
+  if (!editor.selection?.isEqual?.(caret)) editor.selection = caret;
+  if (!editor.visibleRanges?.some((view) => view.contains(cursor))) {
+    editor.revealRange(new vscode.Range(cursor, cursor), vscode.TextEditorRevealType.Default);
+  }
+}
+
 function flushTranscriptViewState() {
   return flushActiveViewState?.();
 }
 
-module.exports = { registerTranscriptViewState, flushTranscriptViewState, captureTranscriptView, restoreTranscriptView, viewSignature };
+module.exports = { placeCaretAfterEdit, registerTranscriptViewState, flushTranscriptViewState, captureTranscriptView, restoreTranscriptView, viewSignature };

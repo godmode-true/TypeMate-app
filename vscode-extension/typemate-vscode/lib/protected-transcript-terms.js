@@ -2,14 +2,11 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { normalizeWord } = require("./text-normalize");
-const { participantSuggestionNames } = require("./subtitle-speaker-labels");
-const { BUILTIN_SPEAKER_LABELS } = require("./subtitle-speaker-labels");
+const { participantSuggestionNames, BUILTIN_SPEAKER_LABELS } = require("./subtitle-speaker-labels");
 const { readEnabledHotstringSuggestions } = require("./hotstring-catalog");
 const { getTypeMateDataDir } = require("./typemate-paths");
 const { readAcceptedWords } = require("./accepted-words");
 
-const PLACEHOLDER_PREFIX = "\uF8FFTM";
-const PLACEHOLDER_SUFFIX = "\uF8FF";
 const MIN_PROTECTED_TERM_LENGTH = 3;
 const PROTECTED_TERM_WORD_PATTERN = /[\p{L}\p{N}]+(?:[’'`-][\p{L}\p{N}]+)*/gu;
 

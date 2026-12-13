@@ -49,6 +49,12 @@ class DashboardScriptJobs {
                     }
 
                     jobList.setAttribute('aria-busy', 'false');
+                    var overview = document.getElementById('jobOverview');
+                    var total = currentJobs.length;
+                    var ready = currentJobs.filter(function (job) { return job.hasSubtitle; }).length;
+                    var label = total > 1 ? 'Готово ' + ready + ' из ' + total : '';
+                    if (overview.textContent !== label) overview.textContent = label;
+                    overview.parentElement.hidden = !label;
                     document.querySelectorAll('[data-job-list-action]').forEach(function (button) {
                         button.hidden = !currentJobs.length;
                     });
@@ -57,12 +63,10 @@ class DashboardScriptJobs {
                         jobList.innerHTML = ''
                             + '<section class="job-empty job-empty--start" aria-labelledby="job-start-title">'
                             + '<h2 id="job-start-title">Расшифруйте первую запись</h2>'
-                            + '<p>Добавьте аудио или видео. TypeMate подготовит подсказки для набора вашего текста в VS Code.</p>'
+                            + '<p>Добавьте аудио или видео для подсказок в VS Code.</p>'
                             + '<div class="action-bar job-empty-actions">'
                             + '<button class="primary-button job-empty-action" type="button" data-action="newJobFromFile">Выбрать запись</button>'
-                            + '<button class="secondary-button" type="button" data-help-panel="helpPanel">Как работать</button>'
                             + '</div>'
-                            + '<p class="job-empty-hint">В меню файла в Проводнике выберите TypeMate → «Расшифровать через ИИ».</p>'
                             + '</section>';
                         refreshDashboardSearchPanel('jobPanel');
                         return;
@@ -86,25 +90,25 @@ class DashboardScriptJobs {
                         });
                         syncJobCardProgressBars();
                         refreshDashboardSearchPanel('jobPanel');
+                        refreshOpenJobMenu();
                         return;
                     }
 
-                    var openMenus = {};
-                    existingCards.forEach(function (card) {
-                        var more = card.querySelector('.job-card-more');
-                        if (more && more.open) {
-                            openMenus[String(card.dataset.jobId || '')] = true;
-                        }
-                    });
-
+                    var openMenu = jobList.querySelector('.job-card-more[open]');
+                    var openId = openMenu && openMenu.closest('.job-card').dataset.jobId;
+                    var restoreFocus = openMenu && openMenu.contains(document.activeElement);
+                    var action = restoreFocus && document.activeElement.dataset.action;
                     jobList.innerHTML = currentJobs.map(jobCardHtml).join('');
-                    Object.keys(openMenus).forEach(function (jobId) {
-                        var card = jobList.querySelector('.job-card[data-job-id="' + cssEscapeValue(jobId) + '"]');
-                        var more = card ? card.querySelector('.job-card-more') : null;
-                        if (more) {
-                            more.open = true;
+                    if (openId) {
+                        var menu = jobList.querySelector('.job-card[data-job-id="' + cssEscapeValue(openId) + '"] .job-card-more');
+                        if (menu) {
+                            menu.open = true;
+                            if (restoreFocus) {
+                                var target = action && menu.querySelector('[data-action="' + cssEscapeValue(action) + '"]:enabled');
+                                (target || menu.querySelector('summary')).focus({ preventScroll: true });
+                            }
                         }
-                    });
+                    }
                     clearJobQueueDropHints();
                     syncJobCardProgressBars();
                     refreshDashboardSearchPanel('jobPanel');
@@ -155,7 +159,7 @@ class DashboardScriptJobs {
 
                     var badges = card.querySelector('.job-card-badges');
                     if (badges) {
-                        badges.innerHTML = jobCardBadgesHtml(job, progressVisible, progressMode);
+                        badges.innerHTML = jobCardBadgesHtml(job);
                     }
 
                     var meta = jobCardMeta(job);
@@ -192,7 +196,9 @@ class DashboardScriptJobs {
                     if (actionsChanged) {
                         var actions = card.querySelector('.job-card-actions');
                         if (actions) {
+                            var hadFocus = actions.contains(document.activeElement);
                             actions.innerHTML = jobCardActions(job, id, kind);
+                            if (hadFocus) actions.querySelector('summary').focus({ preventScroll: true });
                         }
                     } else {
                         syncJobActionDisabled(card, 'stopJob', !job.canStop);
@@ -215,7 +221,7 @@ class DashboardScriptJobs {
                     });
                 }
 
-                function jobCardBadgesHtml(job, progressVisible, progressMode) {
+                function jobCardBadgesHtml(job) {
                     var kind = jobCardKind(job);
                     // Show one operational status or mark the current recording.
                     if (kind === 'polishing') {
@@ -419,17 +425,105 @@ class DashboardScriptJobs {
                 }
 
                 function jobCardMoreMenu(job, id, extras) {
-                    var items = Array.isArray(extras) ? extras.slice() : [];
-                    items.push(jobActionButton('forceJobSubtitleToVlc', id, 'Привязать субтитры к VLC', false, !job || !job.hasSubtitle));
-                    items.push(jobActionButton('exportJobToDesktop', id, 'Копировать запись и SRT на рабочий стол', false, !job || !job.hasSubtitle));
-                    items.push(jobActionButton('openJobDir', id, 'Открыть папку', false, false));
-                    items.push(jobActionButton('openJobLog', id, 'Открыть журнал', false, false));
-                    items.push(jobActionButton('openJobTranscriptionPrompt', id, 'Промпт распознавания', false, false));
-                    return ''
-                        + '<details class="job-card-more">'
+                    var items = extras.slice();
+                    if (job.hasSubtitle) {
+                        items.push(jobActionButton('forceJobSubtitleToVlc', id, 'Привязать субтитры к VLC'));
+                        items.push(jobActionButton('exportJobToDesktop', id, 'Скопировать запись и SRT на рабочий стол'));
+                    }
+                    if (items.length) items.push('<hr>');
+                    items.push(jobActionButton('openJobDir', id, 'Открыть папку записи'));
+                    items.push(jobActionButton('openJobLog', id, 'Открыть журнал'));
+                    items.push(jobActionButton('openJobTranscriptionPrompt', id, 'Промпт распознавания'));
+                    items.push('<hr>', jobActionButton('deleteJob', id, 'Удалить запись…', true, !job.canDelete));
+                    return '<details class="job-card-more">'
                         + '<summary class="secondary-button job-card-more-toggle" aria-label="Ещё действия" title="Ещё действия">⋯</summary>'
                         + '<div class="job-card-more-menu">' + items.join('') + '</div>'
                         + '</details>';
+                }
+
+                function jobMenuPlacement(anchor, width, height, viewportWidth, viewportHeight) {
+                    var edge = 12;
+                    var gap = 6;
+                    var below = viewportHeight - edge - anchor.bottom - gap;
+                    var above = anchor.top - gap - edge;
+                    var left = Math.max(edge, Math.min(anchor.right - width, viewportWidth - edge - width));
+                    var available = viewportHeight - 2 * edge;
+                    if (height > Math.max(above, below)) {
+                        var onRight = anchor.right + gap + width <= viewportWidth - edge;
+                        if (onRight || anchor.left - gap - width >= edge) {
+                            return {
+                                left: onRight ? anchor.right + gap : anchor.left - gap - width,
+                                top: Math.max(edge, Math.min(anchor.top, viewportHeight - edge - height)),
+                                maxHeight: available
+                            };
+                        }
+                    }
+                    if (height <= below || below >= above) {
+                        return { left: left, top: anchor.bottom + gap, maxHeight: below };
+                    }
+                    return { left: left, top: anchor.top - gap - Math.min(above, height), maxHeight: above };
+                }
+
+                function positionJobMenu(details) {
+                    var anchor = details.querySelector('summary').getBoundingClientRect();
+                    var menu = details.querySelector('.job-card-more-menu');
+                    var rect = jobMenuPlacement(anchor, menu.offsetWidth, menu.scrollHeight + menu.offsetHeight - menu.clientHeight,
+                        window.innerWidth, window.innerHeight);
+                    menu.style.left = rect.left + 'px';
+                    menu.style.top = rect.top + 'px';
+                    menu.style.maxHeight = rect.maxHeight + 'px';
+                }
+
+                function refreshOpenJobMenu() {
+                    var details = jobList.querySelector('.job-card-more[open]');
+                    if (!details) return;
+                    var anchor = details.getBoundingClientRect();
+                    var bounds = dashboardContent.getBoundingClientRect();
+                    if (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) {
+                        details.open = false;
+                        return;
+                    }
+                    positionJobMenu(details);
+                }
+
+                function closeJobMenus(except) {
+                    jobList.querySelectorAll('.job-card-more[open]').forEach(function (details) {
+                        if (details !== except) details.open = false;
+                    });
+                }
+
+                function onJobMenuToggle(event) {
+                    var details = event.target;
+                    if (!details.open || !details.matches('.job-card-more')) return;
+                    closeJobMenus(details);
+                    hideDashboardTooltip(true);
+                    positionJobMenu(details);
+                    var focused = details.querySelector('button:focus');
+                    if (focused) focused.scrollIntoView({ block: 'nearest' });
+                    else details.querySelector('.job-card-more-menu').scrollTop = 0;
+                }
+
+                function onJobMenuKeydown(event) {
+                    var details = event.target.closest('.job-card-more');
+                    if (!details || event.altKey || event.ctrlKey || event.metaKey) return;
+                    if (event.key === 'Escape' && details.open) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        details.open = false;
+                        details.querySelector('summary').focus({ preventScroll: true });
+                        return;
+                    }
+                    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                    event.preventDefault();
+                    if (!details.open) {
+                        details.open = true;
+                        positionJobMenu(details);
+                    }
+                    var buttons = Array.from(details.querySelectorAll('button:enabled'));
+                    var index = buttons.indexOf(event.target);
+                    var next = event.key === 'ArrowDown' ? index + 1 : (index < 0 ? buttons.length - 1 : index - 1);
+                    (buttons[next] || details.querySelector('summary')).focus({ preventScroll: true });
+                    if (buttons[next]) buttons[next].scrollIntoView({ block: 'nearest' });
                 }
 
                 function jobCanOpenPolishReview(job) {
@@ -437,16 +531,8 @@ class DashboardScriptJobs {
                 }
 
                 function jobCardActionKey(job, kind) {
-                    return kind === 'ready' ? [kind, jobCanOpenPolishReview(job), !!job.sageCheckDone].join(':') : kind;
-                }
-
-                function jobDeleteButton(id, disabled) {
-                    return '<button class="secondary-button danger-button job-action job-action-icon" type="button" data-action="deleteJob" data-job-id="'
-                        + escapeHtml(id) + '" title="Удалить" aria-label="Удалить"' + (disabled ? ' disabled' : '') + '>'
-                        + '<svg class="job-trash-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
-                        + '<path fill="currentColor" d="M6 2h4l.5 1H14v1H2V3h3.5L6 2zm1 4v6H6V6h1zm3 0v6H9V6h1zM3.5 5h9l-.7 9.1A1 1 0 0 1 10.8 15H5.2a1 1 0 0 1-1-.9L3.5 5z"/>'
-                        + '</svg>'
-                        + '</button>';
+                    return kind === 'ready' ? [kind, !!job.hasSubtitle, jobCanOpenPolishReview(job), !!job.sageCheckDone,
+                        !!job.enhancingPlayback, !!job.enhancedPlaybackPath].join(':') : [kind, !!job.hasSubtitle, !!job.canResume].join(':');
                 }
 
                 function jobCardActions(job, id, kind) {
@@ -459,7 +545,6 @@ class DashboardScriptJobs {
                             + jobActionButton('pausePolishJob', id, 'Приостановить проверку', false, false, true)
                             + jobActionButton('openJobInVSCode', id, 'Открыть рабочий TXT', false, !job.hasSubtitle)
                             + jobActionButton('openJobMedia', id, 'Открыть в VLC', false, false)
-                            + jobDeleteButton(id, !job.canDelete)
                             + jobCardMoreMenu(job, id, rare);
                     }
                     if (kind === 'polishPaused') {
@@ -470,7 +555,6 @@ class DashboardScriptJobs {
                             + jobActionButton('polishJobSubtitle', id, 'Продолжить проверку', false, !job.hasSubtitle, true, 'warning')
                             + jobActionButton('openJobInVSCode', id, 'Открыть рабочий TXT', false, !job.hasSubtitle)
                             + jobActionButton('openJobMedia', id, 'Открыть в VLC', false, false)
-                            + jobDeleteButton(id, !job.canDelete)
                             + jobCardMoreMenu(job, id, rare);
                     }
                     if (kind === 'running' || kind === 'queued') {
@@ -478,7 +562,6 @@ class DashboardScriptJobs {
                         return ''
                             + jobActionButton('stopJob', id, 'Остановить', false, !job.canStop, true)
                             + jobActionButton('openJobMedia', id, 'Открыть в VLC', false, false)
-                            + jobDeleteButton(id, !job.canDelete)
                             + jobCardMoreMenu(job, id, rare);
                     }
                     if (kind === 'failed' || kind === 'cancelled') {
@@ -491,10 +574,12 @@ class DashboardScriptJobs {
                                 ? jobActionButton('restartJob', id, 'Распознать заново', false, !job.canRestart)
                                 : '')
                             + jobActionButton('openJobMedia', id, 'Открыть в VLC', false, false)
-                            + jobDeleteButton(id, !job.canDelete)
                             + jobCardMoreMenu(job, id, []);
                     }
                     if (kind === 'ready') {
+                        if (!job.enhancedPlaybackPath) {
+                            rare.push(jobActionButton('enhanceJobAudio', id, job.enhancingPlayback ? 'Убираю шум…' : 'Убрать шум для VLC', false, !!job.enhancingPlayback));
+                        }
                         rare.push(jobActionButton('openJobInVSCode', id, 'Открыть рабочий TXT', false, !job.hasSubtitle));
                         rare.push(jobActionButton('restartJob', id, 'Распознать заново', false, !job.canRestart));
                         rare.push(jobActionButton('openJobSubtitle', id, 'Посмотреть автосубтитры', false, !job.hasSubtitle));
@@ -506,13 +591,11 @@ class DashboardScriptJobs {
                         return ''
                             + jobActionButton('continueTranscriptWork', id, 'Продолжить расшифровку', false, !job.hasSubtitle, true)
                             + jobActionButton('openJobMedia', id, 'Открыть в VLC', false, false)
-                            + jobDeleteButton(id, !job.canDelete)
                             + jobCardMoreMenu(job, id, rare);
                     }
                     rare.push(jobActionButton('restartJob', id, 'Распознать заново', false, !job.canRestart));
                     return ''
                         + jobActionButton('openJobMedia', id, 'Открыть в VLC', false, false, true)
-                        + jobDeleteButton(id, !job.canDelete)
                         + jobCardMoreMenu(job, id, rare);
                 }
 
@@ -602,7 +685,7 @@ class DashboardScriptJobs {
                         + '<div class="job-card-title-line">'
                         + '<h3 title="' + escapeHtml(job.name || id) + '">' + escapeHtml(job.name || id) + '</h3>'
                         + '<span class="job-card-badges">'
-                        + jobCardBadgesHtml(job, progressVisible, progressMode)
+                        + jobCardBadgesHtml(job)
                         + '</span>'
                         + '</div>'
                         + (meta
@@ -823,11 +906,6 @@ class DashboardScriptJobs {
                         return;
                     }
 
-                    var more = event.target.closest ? event.target.closest('.job-card-more') : null;
-                    if (more) {
-                        event.stopPropagation();
-                    }
-
                     var moreToggle = event.target.closest ? event.target.closest('.job-card-more-toggle') : null;
                     if (moreToggle) {
                         return;
@@ -847,7 +925,8 @@ class DashboardScriptJobs {
                         }
                         var menu = button.closest ? button.closest('.job-card-more') : null;
                         if (menu) {
-                            menu.removeAttribute('open');
+                            menu.open = false;
+                            menu.querySelector('summary').focus({ preventScroll: true });
                         }
                         postDashboardActionWithConfirmation(button.dataset.action, button.dataset.jobId || '');
                         return;
@@ -889,19 +968,19 @@ class DashboardScriptJobs {
                             pendingDeleteJobIds[normalizedJobId] = true;
                             pendingDashboardDelete = true;
                             removeJobLocally(normalizedJobId);
-                            setSettingsMessage('Удаляю работу…', false);
+                            setSettingsMessage('Удаляю запись…', false);
                         } else if (action === 'deleteAllJobs') {
                             pendingDashboardDelete = true;
                             currentJobs = [];
                             renderJobList(currentJobs);
-                            setSettingsMessage('Удаляю все работы…', false);
+                            setSettingsMessage('Удаляю все записи…', false);
                         } else if (action === 'deleteActiveJob') {
                             pendingDashboardDelete = true;
                             if (normalizedJobId) {
                                 pendingDeleteJobIds[normalizedJobId] = true;
                                 removeJobLocally(normalizedJobId);
                             }
-                            setSettingsMessage('Удаляю работу…', false);
+                            setSettingsMessage('Удаляю запись…', false);
                         } else {
                             setSettingsMessage('', false);
                         }

@@ -1,16 +1,16 @@
 const vscode = require("vscode");
+const { isSpeakerInputBlocked } = require("./speaker-input-guard");
+const { startsWithStandaloneDashSeparator } = require("./subtitle-chain-matching");
 const { normalizeSubtitleSuggestionSpacing } = require("./punctuation-spacing");
 const {
   getInlineCompletionTriggerKind,
   buildSpeakerLabels,
-  createSpeakerLabelMatcher,
   withSubtitleGhostPreview,
   withGhostPreview,
   createSubtitleCompletion,
   createBlankLineSubtitleCompletion,
   limitSubtitleCompletionToSingleWord,
   limitBlankLineInlineCompletion,
-  normalizeMinPrefixLength,
   findTimedContentWordIndex,
 } = require("./subtitle-autocomplete");
 const {
@@ -24,7 +24,7 @@ const { logAutocompleteDebug, disposeAutocompleteDebug } = require("./autocomple
 const { createSubtitleTypoCorrectionPlan, completeSubtitleWordAfterDifferentPrefix } = require("./subtitle-correction-suggestions");
 const { readAcceptedWordKeySet } = require("./accepted-words");
 const { correctGeographicNameCapitalization } = require("./capitalization-word-rules");
-const { getSubtitleWordsAtAcceptedWord, findUniqueAcceptedSubtitleWord } = require("./subtitle-word-timing");
+const { getSubtitleWordsAtAcceptedWord, findUniqueAcceptedSubtitleWord, pausedPhraseContext } = require("./subtitle-word-timing");
 const { isHotstringAbbreviation } = require("./hotstring-catalog");
 const { hasLoadedRussianSpellingWord } = require("./russian-spelling-dictionary");
 
@@ -422,45 +422,6 @@ function hasCarriableHangingNextWord(document) {
   );
 }
 
-function peekCarriableHangingNextWordCompletion(document) {
-  if (!hasCarriableHangingNextWord(document)) {
-    return null;
-  }
-  const documentKey = documentInlineCompletionCacheKey(document);
-  if (
-    stableInlineSubtitleCompletion &&
-    stableInlineSubtitleCompletion.kind === "nextWord" &&
-    stableInlineSubtitleCompletion.documentKey === documentKey &&
-    completionMatchesLatestSubtitleObservation(stableInlineSubtitleCompletion) &&
-    hangingMatchesLiveCue(stableInlineSubtitleCompletion)
-  ) {
-    const completion = hangingNextWordCompletionFromState(stableInlineSubtitleCompletion);
-    if (completion && completion.insertText) {
-      return completion;
-    }
-  }
-  if (
-    visibleInlineCompletion &&
-    isHangingNextWordVisibleState(visibleInlineCompletion) &&
-    visibleInlineCompletion.documentKey === documentKey &&
-    completionMatchesLatestSubtitleObservation(visibleInlineCompletion) &&
-    hangingMatchesLiveCue(visibleInlineCompletion)
-  ) {
-    return hangingNextWordCompletionFromState(visibleInlineCompletion);
-  }
-  if (
-    tabArmedInlineCompletion &&
-    tabArmedInlineCompletion.documentKey === documentKey &&
-    !tabArmedInlineCompletion.prefix &&
-    isInlineWordBoundaryPrefix(tabArmedInlineCompletion.linePrefix) &&
-    completionMatchesLatestSubtitleObservation(tabArmedInlineCompletion) &&
-    hangingMatchesLiveCue(tabArmedInlineCompletion)
-  ) {
-    return hangingNextWordCompletionFromState(tabArmedInlineCompletion);
-  }
-  return null;
-}
-
 function syncHangingNextWordStatesToPrefix(document, position, linePrefix, insertText, sourceState) {
   const text = String(insertText || "");
   if (!text) {
@@ -802,6 +763,7 @@ function inlineEditorTextSnapshot(editor, document = null) {
 }
 
 function shouldTriggerInlineCompletionForEditor(editor, document = null, textSnapshot = null) {
+  if (isSpeakerInputBlocked(editor)) return false;
   const snapshot = textSnapshot || inlineEditorTextSnapshot(editor, document);
   if (!snapshot) {
     return false;
@@ -1010,9 +972,13 @@ function observeInlineSubtitleContext(document, subtitleContext, options = {}) {
     observationRevision: revision,
   };
 
+  const enteringGap = status === "subtitle-gap" && (statusChanged || sourceChanged);
   const shouldInvalidate =
-    (status === "matched" && hasWords && sourceChanged) || (status === "unmatched" && mediaChanged);
+    enteringGap || (status === "matched" && hasWords && sourceChanged) || (status === "unmatched" && mediaChanged);
   if (shouldInvalidate) {
+    if (enteringGap) {
+      pausedSubtitleChain = null;
+    }
     clearInlineCompletionCaches({ clearObservation: false, hideSuggestion: true });
   }
 
@@ -1273,7 +1239,7 @@ function createSubtitleInlineCompletionFromContext(
     prepared.afterSpeakerLabel && !typed.currentWord && typed.completedWords.length === 0;
   const anchor = pausedChainAtCaret(document, position, linePrefix, subtitleContext);
   const anchoredWords = anchor ? getSubtitleWordsAtAcceptedWord(subtitleContext.subtitleBlocks, anchor.word) : [];
-  const completionWords = anchoredWords.length ? anchoredWords : usePlayheadOnly ? words : chainWords;
+  let completionWords = anchoredWords.length ? anchoredWords : usePlayheadOnly ? words : chainWords;
   // Right after Модератор:/Респондент: short prefixes must not weak-match a prior cue.
   const tightenAfterSpeaker = prepared.afterSpeakerLabel && typed.completedWords.length <= 1;
   const firstTypedWord = typed.completedWords.length + Number(Boolean(typed.currentWord)) === 1;
@@ -1284,11 +1250,25 @@ function createSubtitleInlineCompletionFromContext(
     allowWeakBlockStartPrefix: !tightenAfterSpeaker,
     allowWeakInterruptedPrefix: !tightenAfterSpeaker,
     verifiedCommasOnly: true,
+    // The native provider only publishes offers containing a lexical word.
+    joinDashWithWord: true,
     acceptedWord: anchoredWords.length ? anchor.word : null,
     previousLineWords: tightenAfterSpeaker && firstTypedWord && !anchoredWords.length
       ? getPreviousTranscriptLineWords(document, position.line, participantNames) : undefined,
   };
-  const completion = createSubtitleCompletion(linePrefix, completionWords, config, options);
+  let completion = createSubtitleCompletion(linePrefix, completionWords, config, options);
+  if (completion.insertText && !anchor && !usePlayheadOnly && subtitleContext.vlcState === "paused") {
+    const extended = pausedPhraseContext(
+      subtitleContext.subtitleBlocks, subtitleContext.currentTime, completionWords, typed.completedWords,
+    );
+    if (extended !== completionWords) {
+      const candidate = createSubtitleCompletion(linePrefix, extended, config, options);
+      if (candidate.insertText && candidate.insertText !== completion.insertText) {
+        completionWords = extended;
+        completion = candidate;
+      }
+    }
+  }
   if (!completion.prefix && config.get("capitalizationCorrectionEnabled", true) &&
       config.get("capitalizationCorrectionNamesEnabled", true)) {
     completion.insertText = completion.insertText.replace(/^([^\p{L}\p{N}_]*)([а-яё]+(?:-[а-яё]+)*)/u,
@@ -1599,11 +1579,15 @@ function resolveCurrentSubtitleCueCompletion(document, position, completion) {
   if (index < 0) {
     return "";
   }
-  // The explicit whole-cue action starts from the source, including a comma that the word offer hid.
-  const primary = words[index].after?.trim() === "," && !/,\s*$/u.test(completion.insertText)
-    ? completion.insertText.trimEnd() + ", "
-    : completion.insertText;
-  const tail = words.slice(index + 1).map((word) => `${word.before || ""}${word.text}${word.after || ""}`).join("");
+  // Use the same punctuation decisions for a single word and for the rest of the cue.
+  const separator = (word) => word.verifiedCommaAfter === false && word.after?.trim() === "," ? " " : word.after || "";
+  let primary = completion.insertText;
+  const after = separator(words[index]);
+  if (after.trim() === "," && !/,\s*$/u.test(primary)) primary = primary.trimEnd() + ", ";
+  if (startsWithStandaloneDashSeparator(after) && !primary.trimEnd().endsWith(after.trim())) {
+    primary = primary.trimEnd() + " " + after.trim() + " ";
+  }
+  const tail = words.slice(index + 1).map((word) => `${word.before || ""}${word.text}${separator(word)}`).join("");
   return normalizeCompletionText(primary + tail).trimEnd();
 }
 
@@ -2154,6 +2138,11 @@ function participantCompletionForPrefix(linePrefix, participantNames, config) {
   return completion.insertText ? withGhostPreview(completion, completion.insertText) : null;
 }
 
+function startsSpeakerReply(prepared) {
+  // The first letter after a label is auto-capitalized, even for ordinary words.
+  return prepared.afterSpeakerLabel && /^\s*[\p{Pi}"(]*\p{L}+$/u.test(prepared.textPrefix);
+}
+
 function createPreferredTypeMateCompletionSync(document, position, config, participantNames) {
   const lineText = document.lineAt(position.line).text;
   const linePrefix = lineText.slice(0, position.character);
@@ -2167,15 +2156,17 @@ function createPreferredTypeMateCompletionSync(document, position, config, parti
   // fresh prefix match for what the user is actually typing ("допо" → "лнительный").
   const suppressRejectedHang = suppressInlineCompletionUntilWordBoundary && !isInlineWordBoundaryPrefix(linePrefix);
   const nameCompletion = triggerKind === "text" ? participantCompletionForPrefix(linePrefix, participantNames, config) : null;
-  if (nameCompletion?.overlapsHotstring) {
+  const preparedPrefix = prepareSubtitleLinePrefix(linePrefix, participantNames);
+  const nameFallback = nameCompletion && startsSpeakerReply(preparedPrefix);
+  if (nameCompletion?.overlapsHotstring && !nameFallback) {
     suppressInlineCompletionUntilWordBoundary = false;
     return { triggerKind, completion: nameCompletion };
   }
-  const preparedPrefix = prepareSubtitleLinePrefix(linePrefix, participantNames);
   // After "Модератор: " prefer a fresh live first-word ("Давайте") over a stale hang ("С...").
   const afterSpeakerEmpty =
     preparedPrefix.afterSpeakerLabel && String(preparedPrefix.textPrefix || "").trim() === "";
-  if (!suppressRejectedHang && !afterSpeakerEmpty) {
+  const preferLiveReply = afterSpeakerEmpty || nameFallback;
+  if (!suppressRejectedHang && !preferLiveReply) {
     const carriedHang = tryReanchorHangingNextWordCompletion(document, position, linePrefix, participantNames);
     if (carriedHang && carriedHang.insertText) {
       return { triggerKind, completion: carriedHang };
@@ -2186,7 +2177,7 @@ function createPreferredTypeMateCompletionSync(document, position, config, parti
       return emptyPreferredCompletion(triggerKind);
     }
   }
-  if (nameCompletion) {
+  if (nameCompletion && !nameFallback) {
     if (suppressRejectedHang) {
       suppressInlineCompletionUntilWordBoundary = false;
     }
@@ -2201,7 +2192,7 @@ function createPreferredTypeMateCompletionSync(document, position, config, parti
   const usableHotSubtitleContext =
     hotObservation.accepted || !isAuthoritativeSubtitleContext(hotSubtitleContext) ? hotSubtitleContext : null;
   const cachedSubtitleContext = getCachedInlineSubtitleContext(document);
-  if (!suppressRejectedHang && !afterSpeakerEmpty && !isInlineWordBoundaryPrefix(linePrefix)) {
+  if (!suppressRejectedHang && !preferLiveReply && !isInlineWordBoundaryPrefix(linePrefix)) {
     const stableEarly = stableSubtitleCompletionForPrefix(document, position, linePrefix);
     if (stableEarly && stableEarly.insertText) {
       const liveForSticky = usableHotSubtitleContext || cachedSubtitleContext;
@@ -2211,7 +2202,7 @@ function createPreferredTypeMateCompletionSync(document, position, config, parti
       stableInlineSubtitleCompletion = null;
     }
   }
-  if (!suppressRejectedHang && afterSpeakerEmpty) {
+  if ((!suppressRejectedHang && afterSpeakerEmpty) || nameFallback) {
     const liveAfterLabel = computeSubtitleCompletionForContexts(
       triggerKind,
       document,
@@ -2228,6 +2219,10 @@ function createPreferredTypeMateCompletionSync(document, position, config, parti
       }
       rememberStableSubtitleCompletion(document, position, linePrefix, liveAfterLabel);
       return { triggerKind, completion: liveAfterLabel };
+    }
+    if (nameFallback) {
+      suppressInlineCompletionUntilWordBoundary = false;
+      return { triggerKind, completion: nameCompletion };
     }
     // Do not resurrect a previous-cue hang once the playhead is already on a new cue.
     const liveCue = liveCueSignatureForHangGuard();
@@ -2316,6 +2311,9 @@ async function createPreferredTypeMateCompletion(document, position, config, par
     const visibleCompletion = getVisibleInlineCompletionIfValid(document, position);
     if (visibleCompletion) {
       const name = triggerKind === "text" ? participantCompletionForPrefix(linePrefix, participantNames, config) : null;
+      if (name && startsSpeakerReply(prepareSubtitleLinePrefix(linePrefix, participantNames))) {
+        return createPreferredTypeMateCompletionSync(document, position, config, participantNames);
+      }
       if (name?.overlapsHotstring) return { triggerKind, completion: name };
       return { triggerKind, completion: visibleCompletion };
     }
@@ -2449,7 +2447,7 @@ function clampInlineCompletionToSingleOffer(completion, triggerKind) {
 
 async function provideSubtitleInlineCompletionItems(document, position, inlineContext, token) {
   const config = vscode.workspace.getConfiguration("typemate");
-  if (!config.get("inlineAutocompleteEnabled", true)) {
+  if (isSpeakerInputBlocked() || !config.get("inlineAutocompleteEnabled", true)) {
     clearVisibleInlineCompletion();
     hideStaleInlineSuggestion();
     return emptyInlineCompletionList();
@@ -2501,29 +2499,6 @@ async function provideSubtitleInlineCompletionItems(document, position, inlineCo
     clearInlineCompletionSignal();
     clearVisibleInlineCompletion({ hideSuggestion: false });
     return emptyInlineCompletionList();
-  }
-  // Absolute last gate: never publish a multi-word / multi-line InlineCompletionItem.
-  const offeredText =
-    result.triggerKind === "blank"
-      ? limitBlankLineInlineCompletion(completion.insertText)
-      : limitSubtitleCompletionToSingleWord(completion.insertText);
-  if (!offeredText) {
-    if (hangingVisible && hangingVisible.insertText) {
-      return presentTypeMateInlineOffer(document, position, linePrefix, hangingVisible);
-    }
-    clearInlineCompletionSignal();
-    clearVisibleInlineCompletion({ hideSuggestion: false });
-    return emptyInlineCompletionList();
-  }
-  if (offeredText !== completion.insertText) {
-    const previousPrimary = String(completion.insertText || "");
-    completion.insertText = offeredText;
-    completion.completionText = completion.prefix ? `${completion.prefix}${offeredText}` : offeredText;
-    completion.ghost = {
-      primaryText: offeredText,
-      secondaryText:
-        offeredText === previousPrimary ? String((completion.ghost && completion.ghost.secondaryText) || "") : "",
-    };
   }
   return presentTypeMateInlineOffer(document, position, linePrefix, completion);
 }
@@ -2646,7 +2621,7 @@ function createTypeMateInlineCompletionItem(document, position, linePrefix, comp
   const offered = useWordRange ? fullText : remainder;
   const insertText = completion.subtitleSourceKey
     ? normalizeSubtitleSuggestionSpacing(offered, linePrefix.slice(0, range.start.character),
-       document.lineAt(position.line).text.slice(position.character), { keepTrailingComma: true })
+      document.lineAt(position.line).text.slice(position.character), { keepSourceCommas: true })
     : offered;
   if (!insertText.trim()) return null;
   const item = new vscode.InlineCompletionItem(insertText, range);

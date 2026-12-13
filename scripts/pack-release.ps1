@@ -4,7 +4,8 @@ param(
     [switch] $RequireSigned,
     [switch] $PublicRelease,
     [string] $SigningKeyPath = "",
-    [switch] $InitializeSigningKey
+    [switch] $InitializeSigningKey,
+    [string] $ReportDeploymentId = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,20 +74,65 @@ function Write-ReleaseZip($Files, [string] $Destination) {
     } finally { $zip.Dispose() }
 }
 
+function Assert-ReleaseAssets([string] $App, [string] $Scratch, $Files) {
+    # Check the actual upgrade EXE, including when packaging with -SkipBuild.
+    $info = [Diagnostics.ProcessStartInfo]::new($App, "--self-test")
+    $info.WorkingDirectory = [IO.Path]::GetDirectoryName($App)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.EnvironmentVariables["TYPEMATE_SELF_TEST_ROOT"] = $Scratch
+    $test = [Diagnostics.Process]::Start($info)
+    try {
+        if (-not $test.WaitForExit(45000)) {
+            $test.Kill()
+            $test.WaitForExit()
+            throw "Release self-test timed out."
+        }
+        if ($test.ExitCode -ne 0) { throw "Release self-test failed (exit $($test.ExitCode))." }
+    } finally { $test.Dispose() }
+
+    $root = Join-Path $Scratch "Local\TypeMate\Runtime"
+    foreach ($name in @("typemate-vscode.vsix", "setup-transcriber-profile.ps1", "transcriber-profile.json", "update-release.ps1")) {
+        $folder = if ($name -eq "update-release.ps1") { "scripts" } else { "vscode-extension" }
+        $embedded = Join-Path $root "$folder\$name"
+        if ((Get-FileHash -LiteralPath $embedded).Hash -ne (Get-FileHash -LiteralPath $Files[$name]).Hash) {
+            throw "Setup and update disagree on $name. Rebuild TypeMate before packaging."
+        }
+    }
+    $source = Join-Path $repoRoot "vscode-extension\typemate-vscode"
+    $zip = [IO.Compression.ZipFile]::OpenRead($Files["typemate-vscode.vsix"])
+    try {
+        $inputs = & (Join-Path $PSScriptRoot "build-vscode-extension-vsix.ps1") -ListInputs
+        foreach ($file in Get-ChildItem -LiteralPath $inputs -Recurse -File) {
+            $name = "extension/" + $file.FullName.Substring($source.Length + 1).Replace('\', '/')
+            $entry = $zip.GetEntry($name)
+            if (-not $entry) { throw "Missing VSIX entry: $name" }
+            $stream = $entry.Open()
+            try {
+                if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+                    throw "Stale VSIX entry: $name. Rebuild TypeMate before packaging."
+                }
+            } finally { $stream.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+}
+
 function New-SetupExecutable([string] $Stage, [string] $Destination, [string] $Version, [string] $PackHash, [string] $Base) {
     $ahkRoot = Join-Path $env:ProgramFiles "AutoHotkey"
     $compiler = Join-Path $ahkRoot "Compiler\Ahk2Exe.exe"
     $icon = Join-Path $distDir "TypeMate.ico"
     $launcher = Join-Path $Stage "TypeMate-Setup.ahk"
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "TypeMate-Setup.ahk"))
-    [IO.File]::WriteAllText($launcher, $template.Replace("__SETUP_VERSION__", "$Version.0").Replace("__KIT_SHA256__", $PackHash),
-        [Text.UTF8Encoding]::new($true))
+    $source = $template.Replace("__SETUP_VERSION__", "$Version.0").Replace("__KIT_SHA256__", $PackHash)
+    [IO.File]::WriteAllText($launcher, $source.Replace("__REPORT_DEPLOYMENT__", $ReportDeploymentId), [Text.UTF8Encoding]::new($true))
     $setupIncludeDir = Join-Path $Stage "includes"
     [IO.Directory]::CreateDirectory($setupIncludeDir) | Out-Null
-    foreach ($name in @("app_paths.ahk", "hidden_process.ahk", "notification_center.ahk", "ui_native.ahk", "window_bounds.ahk")) {
+    foreach ($name in @("app_paths.ahk", "hidden_process.ahk", "notification_center.ahk", "notification_surface.ahk",
+        "speaker_block_sound.ahk", "ui_native.ahk", "window_bounds.ahk")) {
         [IO.File]::Copy((Join-Path $repoRoot "includes\$name"), (Join-Path $setupIncludeDir $name))
     }
     [IO.File]::Copy((Join-Path $PSScriptRoot "extract-release.ps1"), (Join-Path $Stage "extract-release.ps1"))
+    [IO.File]::Copy((Join-Path $PSScriptRoot "setup-diagnostics.ahk"), (Join-Path $Stage "setup-diagnostics.ahk"))
     $arguments = '/in "{0}" /out "{1}" /base "{2}" /icon "{3}" /silent' -f $launcher, $Destination, $base, $icon
     $process = Start-Process -FilePath $compiler -ArgumentList $arguments -WorkingDirectory $Stage -Wait -PassThru -WindowStyle Hidden
     try {
@@ -97,6 +143,8 @@ function New-SetupExecutable([string] $Stage, [string] $Destination, [string] $V
 }
 
 if ($PublicRelease) {
+    $ReportDeploymentId = Get-TypeMateReportDeployment $ReportDeploymentId
+    if (-not $ReportDeploymentId) { Write-Warning "Setup will only log errors locally. No reporting deployment configured." }
     $version = [IO.File]::ReadAllText((Join-Path $repoRoot "release-version.txt")).Trim()
     if ($version -cnotmatch '\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z') {
         throw "release-version.txt must contain a version in x.y.z form."
@@ -116,13 +164,14 @@ if ($PublicRelease) {
     if (-not $InitializeSigningKey -and -not $keyExists) {
         throw "Signing key not found: $SigningKeyPath. Use -InitializeSigningKey only for the first public release."
     }
-} elseif ($SigningKeyPath -or $InitializeSigningKey) {
-    throw "Signing key options require -PublicRelease."
+} elseif ($SigningKeyPath -or $InitializeSigningKey -or $ReportDeploymentId) {
+    throw "Signing and reporting options require -PublicRelease."
 }
 
 if (-not $SkipBuild) {
     $buildArguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $PSScriptRoot "build.ps1"))
     if ($PublicRelease) { $buildArguments += "-PackageOnly" }
+    if ($ReportDeploymentId) { $buildArguments += @("-ReportDeploymentId", $ReportDeploymentId) }
     & powershell.exe @buildArguments
     if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed with exit code $LASTEXITCODE" }
 }
@@ -168,6 +217,15 @@ foreach ($sourcePath in $payload.Values) {
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+if ($PublicRelease) {
+    . (Join-Path $PSScriptRoot "public-privacy.ps1")
+    foreach ($item in $payload.GetEnumerator()) {
+        Assert-PublicContent -Path $item.Value -RelativePath $item.Key
+    }
+    foreach ($file in @("extract-release.ps1", "TypeMate-Setup.ahk", "setup-diagnostics.ahk")) {
+        Assert-PublicContent -Path (Join-Path $PSScriptRoot $file) -RelativePath $file
+    }
+}
 $stage = Join-Path $releaseRoot (".TypeMate-pack-" + [guid]::NewGuid().ToString("N"))
 [IO.Directory]::CreateDirectory($stage) | Out-Null
 try {
@@ -184,6 +242,7 @@ try {
             throw "TypeMate.exe has version $actual, expected $version.0. Run build.ps1 before public packaging."
         }
         $payload["TypeMate.exe"] = $app
+        Assert-ReleaseAssets $app (Join-Path $stage "self-test") $payload
         $payload["update-config.json"] = Join-Path $stage "update-config.json"
         $utf8 = [Text.UTF8Encoding]::new($false)
         $body = [ordered]@{

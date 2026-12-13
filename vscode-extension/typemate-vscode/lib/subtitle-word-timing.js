@@ -145,9 +145,20 @@ function subtitleBlockWordsForContext(block, blockIndex, relativeBlockIndex, cur
   }));
 }
 
+// The index selects the first cue ending after the playhead, even minutes ahead.
+// Keep the existing short lead-in, but never start a chain across a long break.
+function isSubtitleGap(blocks, blockIndex, currentTime) {
+  if (!blocks?.length || !Number.isFinite(currentTime) || currentTime < 0) {
+    return false;
+  }
+  return blockIndex < 0
+    ? currentTime - blocks[blocks.length - 1].end > SUBTITLE_PARAGRAPH_GAP_SECONDS
+    : blocks[blockIndex].start - currentTime > SUBTITLE_PARAGRAPH_GAP_SECONDS;
+}
+
 function getSubtitleWordsNearTime(blocks, currentTime) {
   const blockIndex = findSubtitleBlockIndex(blocks, currentTime);
-  if (blockIndex < 0) {
+  if (blockIndex < 0 || isSubtitleGap(blocks, blockIndex, currentTime)) {
     return [];
   }
 
@@ -207,7 +218,7 @@ function shouldIncludeAdjacentSubtitleBlock(previousBlock, nextBlock) {
 
 function getSubtitleWordsNearTimeWithAdjacentBlocksOnPause(blocks, currentTime) {
   const blockIndex = findSubtitleBlockIndex(blocks, currentTime);
-  if (blockIndex < 0) {
+  if (blockIndex < 0 || isSubtitleGap(blocks, blockIndex, currentTime)) {
     return [];
   }
 
@@ -261,6 +272,45 @@ function getSubtitleWordsNearTimeWithAdjacentBlocksOnPause(blocks, currentTime) 
   }
 
   return words;
+}
+
+// A two- or three-word tail can hide the beginning of the phrase just typed.
+// Only borrow enough history to identify that phrase. Never displace live words.
+function pausedPhraseContext(blocks, currentTime, words, typed) {
+  if (!Array.isArray(blocks) || !Number.isFinite(currentTime) || words.length >= SUBTITLE_MAX_CONTEXT_WORDS ||
+      typed.length < 2 || words[0]?.subtitleRelativeBlockIndex !== -1) {
+    return words;
+  }
+  const index = words[0].subtitleBlockIndex;
+  const earlier = blocks[index - 1];
+  const previous = blocks[index];
+  const current = blocks[index + 1];
+  if (!earlier?.words?.length || !previous?.words?.length || !current || previous.words.length > 3 ||
+      currentTime - current.start > 2 || currentTime - earlier.end > 6 ||
+      previous.start - earlier.end > 0.15 || current.start - previous.end > 0.15 ||
+      endsSentenceAfterWord(earlier.words.at(-1))) {
+    return words;
+  }
+  const limit = Math.min(3, SUBTITLE_MAX_CONTEXT_WORDS - words.length);
+  let start = earlier.words.length - 1;
+  while (start > 0 && earlier.words.length - start < limit && !endsSentenceAfterWord(earlier.words[start - 1])) {
+    start--;
+  }
+  const tail = earlier.words.slice(start);
+  const phrase = tail.concat(previous.words);
+  // A suffix match in the existing context alone must not bring back an older turn.
+  const matches = tail.some((_, i) => {
+    for (let n = 2; n <= typed.length && i + n <= phrase.length; n++) {
+      if (phrase.slice(i, i + n).every((word, j) => word.norm === typed[typed.length - n + j])) return true;
+    }
+    return false;
+  });
+  if (!matches) return words;
+  const extra = subtitleBlockWordsForContext(earlier, index - 1, -2, earlier.end - 0.001, {
+    lookbehindBlock: true, wordStart: start,
+  });
+  addSpaceBeforeSubtitleBlock(extra);
+  return extra.concat(words);
 }
 
 function appendFollowingSubtitleBlocksForChain(blocks, currentTime, words) {
@@ -404,11 +454,13 @@ module.exports = {
   SUBTITLE_MAX_LOOKAHEAD_SECONDS,
   SUBTITLE_PARAGRAPH_GAP_SECONDS,
   SUBTITLE_CONTEXT_LOOKBEHIND_WORDS,
+  isSubtitleGap,
   getSubtitleWordsNearTime,
   getSubtitleWordsNearTimeWithAdjacentBlocksOnPause,
   getSubtitleWordsNearTimeWithPreviousContext,
   getSubtitleWordsAtAcceptedWord,
   findUniqueAcceptedSubtitleWord,
+  pausedPhraseContext,
   appendFollowingSubtitleBlocksForChain,
   shouldIncludeAdjacentSubtitleBlock,
   dominantSpeakerIdForWords,

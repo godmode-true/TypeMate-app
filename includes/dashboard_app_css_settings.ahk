@@ -1421,7 +1421,7 @@ class DashboardAppCssSettings {
 
                 .transcript-filler-form label,
                 .transcript-filler-form-options,
-                .transcript-autocorrect-form label,
+                .transcript-autocorrect-form > label,
                 .transcript-autocorrect-form-options,
                 .transcript-list-search {
                     min-width: 0;
@@ -1431,7 +1431,7 @@ class DashboardAppCssSettings {
                     font-size: 12px;
                 }
 
-                .transcript-autocorrect-form label,
+                .transcript-autocorrect-form > label,
                 .transcript-autocorrect-form-options {
                     gap: 0;
                 }
@@ -1460,7 +1460,7 @@ class DashboardAppCssSettings {
 
                 .transcript-filler-form input,
                 .transcript-filler-input,
-                .transcript-autocorrect-form input,
+                .transcript-autocorrect-form > label input,
                 .transcript-autocorrect-source-input,
                 .transcript-autocorrect-replacement-input,
                 .transcript-list-search > input {
@@ -1501,7 +1501,7 @@ class DashboardAppCssSettings {
 
                 .transcript-filler-form input:focus,
                 .transcript-filler-input:focus,
-                .transcript-autocorrect-form input:focus,
+                .transcript-autocorrect-form > label input:focus,
                 .transcript-autocorrect-source-input:focus,
                 .transcript-autocorrect-replacement-input:focus,
                 .transcript-list-search > input:focus {
@@ -1677,8 +1677,8 @@ class DashboardAppCssSettings {
                     max-height: 260px;
                     overflow: auto;
                     display: grid;
-                    gap: 2px;
-                    padding: 8px;
+                    gap: var(--space-1);
+                    padding: var(--space-2);
                     border: 1px solid var(--line);
                     border-radius: var(--radius-control);
                     background: var(--surface-modal);
@@ -1708,8 +1708,8 @@ class DashboardAppCssSettings {
                     display: grid;
                     grid-template-columns: auto minmax(0, 1fr);
                     align-items: center;
-                    gap: 8px;
-                    padding: 7px 8px;
+                    gap: var(--space-2);
+                    padding: var(--space-2);
                     border-radius: var(--radius-control);
                     color: var(--text);
                     font: 500 12px/1.25 var(--font);
@@ -1731,6 +1731,7 @@ class DashboardAppCssSettings {
 
                 .transcript-autocorrect-form .transcript-autocorrect-topics {
                     align-self: center;
+                    justify-self: start;
                 }
 
                 .transcript-autocorrect-item {

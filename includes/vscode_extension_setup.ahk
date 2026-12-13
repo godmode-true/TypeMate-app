@@ -59,7 +59,7 @@ class VSCodeExtensionSetup {
                         throw Error("Не удалось обновить расширение в профиле TypeMate.")
                 }
                 AppUtil.WriteTextAtomic(marker, revision, "UTF-8-RAW")
-                this.NotifyInstalledIfNeeded()
+                this.NotifyInstalledIfNeeded(version)
             }
             this.version := version
             SetTimer(this.checkTimerCallback, 0)
@@ -74,7 +74,32 @@ class VSCodeExtensionSetup {
             editor := this.FindStableVSCode()
         if !editor.found
             throw Error("Microsoft VS Code не найден.")
-        Run(AppUtil.QuoteArg(editor.path) ' --profile "Transcriber" --locale ru --new-window ' AppUtil.QuoteArg(path), , "Max")
+        mode := this.TranscriptWindowMode(editor.path)
+        Run(AppUtil.QuoteArg(editor.path) ' --profile "Transcriber" --locale ru ' mode " " AppUtil.QuoteArg(path), , "Max")
+    }
+
+    static TranscriptWindowMode(editorPath) {
+        ; --reuse-window targets the last active editor, even with --profile.
+        ; Only open a separate window if the available editors use another profile.
+        otherProfile := false
+        for hwnd in WinGetList("ahk_exe " editorPath) {
+            try {
+                title := WinGetTitle(hwnd)
+                if !RegExMatch(title, "(?:^| - )Visual Studio Code$")
+                    continue
+                if !RegExMatch(title, AppController.transcriberWindowTitle) {
+                    otherProfile := true
+                    continue
+                }
+                if otherProfile {
+                    WinActivate(hwnd)
+                    if !WinWaitActive(hwnd, , 0.4)
+                        continue
+                }
+                return "--reuse-window"
+            }
+        }
+        return otherProfile ? "--new-window" : "--reuse-window"
     }
 
     static InstallIfPossible(*) {
@@ -286,6 +311,8 @@ class VSCodeExtensionSetup {
         return DirExist(targetDir)
             && FileExist(targetDir "\extension.js")
             && FileExist(targetDir "\lib\document-decorations.js")
+            && FileExist(targetDir "\media\problem-review.js")
+            && FileExist(targetDir "\dictionaries\ru_RU.bin")
             && FileExist(targetDir "\tenge.woff")
     }
 
@@ -354,19 +381,6 @@ class VSCodeExtensionSetup {
         catch
             size := ""
         return modified ":" size
-    }
-
-    static InstallVsix(codeCli, vsixPath, profileName) {
-        if (profileName = "")
-            command := this.QuoteArg(codeCli) " --install-extension " this.QuoteArg(vsixPath) " --force"
-        else
-            command := this.QuoteArg(codeCli) " --profile " this.QuoteArg(profileName) " --install-extension " this.QuoteArg(vsixPath) " --force"
-
-        exitCode := HiddenProcess.RunWait(A_ComSpec ' /d /s /c "' command '"')
-        if (exitCode != 0) {
-            target := profileName = "" ? "default profile" : "profile " profileName
-            throw Error("VS Code CLI failed to install TypeMate extension into " target ".")
-        }
     }
 
     static TryInstallVsixBestEffort(codeCli, vsixPath, profileName) {
@@ -732,7 +746,7 @@ class VSCodeExtensionSetup {
     }
 
     static AssetFiles() {
-        return ["package.json", "extension.js", "README.md"]
+        return ["package.json", "extension.js", "README.md", "media\problem-review.js"]
     }
 
     static AppPathRegistryKeys() {
@@ -756,8 +770,8 @@ class VSCodeExtensionSetup {
         return ""
     }
 
-    static NotifyInstalledIfNeeded() {
-        if this.ReadActiveExtensionVersion() = this.version
+    static NotifyInstalledIfNeeded(version := "") {
+        if this.ReadActiveExtensionVersion() = (version != "" ? version : this.version)
             return
 
         if !ProcessExist("Code.exe")
@@ -769,10 +783,9 @@ class VSCodeExtensionSetup {
         this.installedNoticeShown := true
         DirCreate(AppPaths.UserDataDir())
         NotificationCenter.Show(
-            "Новая версия расширения TypeMate готова",
-            "Если в карточке TypeMate есть кнопка «Перезапустить расширения», нажмите её. При следующем запуске VS Code новая версия загрузится автоматически.",
-            "success",
-            9000
+            "Расширение TypeMate обновлено",
+            "VS Code загрузит новую версию при следующем запуске.",
+            "success"
         )
     }
 
@@ -793,7 +806,7 @@ class VSCodeExtensionSetup {
 
         if !this.failedNoticeShown {
             this.failedNoticeShown := true
-            NotificationCenter.Show("VS Code extension", "Не удалось установить: " message, "error", 6500)
+            NotificationCenter.Show("Не удалось установить расширение", message, "error")
         }
     }
 
@@ -1015,7 +1028,7 @@ class VSCodeExtensionSettings {
             {
                 id: "workbenchNavMenuEnabled",
                 key: "typemate.workbenchNavMenuEnabled",
-                title: "Меню навигации (шестерёнка)",
+                title: "Меню навигации VS Code",
                 description: "Добавляет слева внизу меню для перехода к разделам VS Code.",
                 default: true
             },
@@ -1473,15 +1486,10 @@ class VSCodeExtensionSettings {
     }
 
     static ClampNumber(value, minValue, maxValue, fallback) {
-        try number := Number(value)
+        try parsed := Number(value)
         catch
-            number := fallback
-
-        if (number < minValue)
-            number := minValue
-        if (number > maxValue)
-            number := maxValue
-        return Floor(number)
+            parsed := fallback
+        return Floor(Max(minValue, Min(parsed, maxValue)))
     }
 
     static StringArrayJson(values) {

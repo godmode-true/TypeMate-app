@@ -18,8 +18,14 @@ class DashboardBridge {
             kind := parts.Length >= 1 ? parts[1] : ""
             switch kind {
                 case "set":
-                    if (parts.Length = 3)
-                        HotstringSettings.SetEnabled(parts[2], parts[3] = "1")
+                    if (parts.Length = 3) {
+                        id := parts[2]
+                        if !HotstringSettings.HasCategory(id)
+                            throw Error("Категория больше не существует.")
+                        enabled := HotstringSettings.SetEnabled(id, parts[3] = "1")
+                        status := enabled ? "Категория включена." : "Категория отключена."
+                        DashboardBridge.PostHotstringEditorResult(HotstringEditor.DashboardJson("", true, status, "categoryState"))
+                    }
                 case "hotstring":
                     if (parts.Length >= 3)
                         DashboardBridge.HandleHotstringMessage(StrSplit(message, "|"))
@@ -54,9 +60,6 @@ class DashboardBridge {
                         DashboardBridge.HandleVSCodeActionMessage(parts.Length >= 3 ? parts[2] : "")
                 case "spellingReplacement":
                     DashboardBridge.HandleSpellingReplacementMessage(StrSplit(message, "|"))
-                case "feature":
-                    if (parts.Length = 3)
-                        DashboardBridge.HandleFeatureMessage(parts[2], parts[3])
                 case "action":
                     if (parts.Length >= 2) {
                         ; The file chooser and setup WebView must run after this COM callback returns.
@@ -155,23 +158,15 @@ class DashboardBridge {
         try Dashboard.window.PostWebMessageAsJson(json)
     }
 
-    static HandleFeatureMessage(id, value) {
-        enabled := value = "1"
-
-        switch id {
-            case "hotstrings":
-                enabled := HotstringSettings.SetFeatureEnabled(enabled)
-                DashboardBridge.PostFeatureChanged("hotstrings", enabled)
-            case "names":
-                enabled := NamesManager.SetFeatureEnabled(enabled)
-                DashboardBridge.PostFeatureChanged("names", enabled)
-        }
-    }
-
     static HandleWebMessageError(message, err) {
         AppErrorHandler.Report("DashboardBridge.OnWebMessage", err)
 
         parts := StrSplit(message, "|")
+        if (parts.Length = 3 && parts[1] = "set") {
+            DashboardBridge.PostHotstringEditorResult(HotstringEditor.DashboardJson("", false,
+                "Не удалось сохранить состояние категории. " err.Message, "categoryState"))
+            return
+        }
         if (parts.Length >= 3 && parts[1] = "hotstring") {
             action := parts[2]
             if (DashboardBridge.IsHotstringDashboardAction(action)) {
@@ -206,11 +201,6 @@ class DashboardBridge {
             return
 
         action := parts[2]
-        if (!HotstringSettings.IsFeatureEnabled() && action != "dashboard") {
-            DashboardBridge.PostHotstringEditorResult(DashboardBridge.DisabledHotstringMessageJson(action, parts))
-            return
-        }
-
         if (action = "create") {
             if (parts.Length < 3)
                 json := HotstringEditor.CategoryCreatedJson(false, "Введите название категории.")
@@ -415,20 +405,6 @@ class DashboardBridge {
         if (action = "moveDashboardGroup")
             return parts.Length >= 10 ? parts[9] : ""
         return ""
-    }
-
-    static DisabledHotstringMessageJson(action, parts) {
-        message := "Раздел «Сокращения» выключен."
-
-        if (action = "create")
-            return HotstringEditor.CategoryCreatedJson(false, message)
-
-        if (DashboardBridge.IsHotstringCategoryAction(action)) {
-            categoryId := parts.Length >= 3 ? parts[3] : ""
-            return HotstringEditor.CategoryJson(categoryId, false, message)
-        }
-
-        return HotstringEditor.DashboardJson(DashboardBridge.HotstringDashboardQueryFromParts(parts, action), false, message)
     }
 
     static HandleSettingMessage(id, value) {
@@ -719,6 +695,7 @@ class DashboardBridge {
 
     static DeferredDashboardActionNames() {
         return [
+            "enhanceJobAudio",
             "stopJob", "restartJob", "resumeJob", "polishJobSubtitle", "pausePolishJob", "deleteJob",
             "mediaBlackVideo", "mediaCompressVlc", "mediaCleanAudio", "mediaCleanAudioMp4", "mediaCleanVideo",
             "stopActiveJob", "restartActiveJob", "polishActiveTranscript",
@@ -762,7 +739,7 @@ class DashboardBridge {
                 return "Создаю чёрное видео…"
             case "mediaCompressVlc":
                 return "Сжимаю медиа для VLC…"
-            case "mediaCleanAudio":
+            case "mediaCleanAudio", "enhanceJobAudio":
                 return "Очищаю звук…"
             case "mediaCleanAudioMp4":
                 return "Готовлю видео с очищенным звуком…"
@@ -856,6 +833,7 @@ class DashboardBridge {
         return DashboardBridge.IsLongRunningDashboardDeleteAction(action)
             || DashboardBridge.IsLongRunningDashboardPolishAction(action)
             || action = "showPolishReview"
+            || action = "previewSubtitlePreparation"
     }
 
     static IsLongRunningDashboardPolishAction(action) {
@@ -869,6 +847,8 @@ class DashboardBridge {
             return ""
         if (action = "showPolishReview")
             return "Открывается таблица ИИ-автоисправлений…"
+        if (action = "previewSubtitlePreparation")
+            return "Сравниваю весь SRT. Большая запись займёт больше времени…"
         return "Действие ещё выполняется…"
     }
 
@@ -880,6 +860,8 @@ class DashboardBridge {
             return 0
         if (action = "showPolishReview")
             return 120000
+        if (action = "previewSubtitlePreparation")
+            return 600000
         return 0
     }
 
@@ -890,6 +872,8 @@ class DashboardBridge {
             return "ИИ-проверка на паузе после долгой работы. Нажмите «Продолжить»."
         if (action = "showPolishReview")
             return "Не удалось открыть таблицу ИИ-автоисправлений вовремя. Повторите ещё раз."
+        if (action = "previewSubtitlePreparation")
+            return "Сравнение SRT заняло больше 10 минут. Файл не изменён."
         return "Действие прервано по таймауту. Повторите ещё раз."
     }
 
@@ -949,9 +933,9 @@ class DashboardBridge {
             AppErrorHandler.Report("DashboardBridge.RunQueuedDashboardAction", err)
             result := { ok: false, message: "Ошибка: " err.Message }
         } finally {
-            if IsObject(DashboardBridge.dashboardActionWatchdogCallback)
-                SetTimer(DashboardBridge.dashboardActionWatchdogCallback, 0)
             if (generation = DashboardBridge.dashboardActionGeneration) {
+                if IsObject(DashboardBridge.dashboardActionWatchdogCallback)
+                    SetTimer(DashboardBridge.dashboardActionWatchdogCallback, 0)
                 DashboardBridge.dashboardActionPending := false
                 DashboardBridge.dashboardActionName := ""
                 DashboardBridge.dashboardActionArg := ""
@@ -989,6 +973,8 @@ class DashboardBridge {
                 return JobManager.OpenJobTranscriptionPrompt(arg)
             case "openJobMedia":
                 return AppController.OpenJobMediaInVlc(arg)
+            case "enhanceJobAudio":
+                return MediaActions.EnhanceJobAudio(arg)
             case "exportJobToDesktop":
                 return JobManager.ExportJobToDesktop(arg)
             case "forceJobSubtitleToVlc":
@@ -1110,6 +1096,7 @@ class DashboardBridge {
 
     static MediaSummaryActionNames() {
         return [
+            "enhanceJobAudio",
             "mediaBlackVideo", "mediaCompressVlc", "mediaCleanAudio", "mediaCleanAudioMp4", "mediaCleanVideo",
             "mediaStop", "openMediaOutput", "openMediaLog"
         ]
@@ -1408,14 +1395,6 @@ class DashboardBridge {
             result := NamesManager.Snapshot()
             result.history := NamesManager.HistoryEntries()
             result.syncOnly := true
-            DashboardBridge.PostNamesResult(result)
-            return
-        }
-
-        if (!NamesManager.IsFeatureEnabled()) {
-            result := NamesManager.Snapshot(false, "Раздел «Участники» выключен.")
-            result.syncOnly := false
-            result.preserveDrafts := false
             DashboardBridge.PostNamesResult(result)
             return
         }
@@ -1869,18 +1848,6 @@ class DashboardBridge {
         try Dashboard.window.PostWebMessageAsJson(json)
     }
 
-    static PostFeatureChanged(id, enabled) {
-        if !Dashboard.HasWindow()
-            return
-
-        json := "{"
-        json .= '"type":"featureChanged",'
-        json .= '"id":"' Dashboard.JsonEscape(id) '",'
-        json .= '"enabled":' (enabled ? "true" : "false")
-        json .= "}"
-        try Dashboard.window.PostWebMessageAsJson(json)
-    }
-
     static PostSettingsActionResult(result, includeJobs := true) {
         if !IsObject(result)
             result := { ok: false, message: "Не удалось выполнить действие." }
@@ -2055,6 +2022,7 @@ class DashboardBridge {
             json .= '"enhancedAudioPath":"' Dashboard.JsonEscape(DashboardBridge.SummaryField(summary, "enhancedAudioPath")) '",'
             json .= '"enhancedPlaybackPath":"' Dashboard.JsonEscape(DashboardBridge.SummaryField(summary, "enhancedPlaybackPath")) '",'
             json .= '"hasEnhancedAudio":' DashboardBridge.SummaryBool(summary, "hasEnhancedAudio") ","
+            json .= '"enhancingPlayback":' DashboardBridge.SummaryBool(summary, "enhancingPlayback") ","
             json .= '"subtitlePath":"' Dashboard.JsonEscape(DashboardBridge.SummaryField(summary, "subtitlePath")) '",'
             json .= '"progressVisible":' DashboardBridge.SummaryBool(summary, "progressVisible") ","
             json .= '"progressMode":"' Dashboard.JsonEscape(DashboardBridge.SummaryField(summary, "progressMode")) '",'

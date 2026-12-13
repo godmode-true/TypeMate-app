@@ -19,7 +19,6 @@ class DashboardAppCssAlignment {
                 .archive-delete,
                 .archive-restore,
                 .danger-button:not(.transcript-autocorrect-delete):not(.transcript-filler-delete),
-                .feature-control,
                 .text-file-search-button,
                 .modal-backdrop button.primary-button,
                 .modal-backdrop button.secondary-button {
@@ -113,14 +112,6 @@ class DashboardAppCssAlignment {
                     line-height: 1;
                 }
 
-                .feature-state {
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    line-height: 1;
-                    transform: none;
-                }
-
                 .tab {
                     line-height: var(--control-text-line);
                 }
@@ -131,7 +122,6 @@ class DashboardAppCssAlignment {
                 .dependency-state,
                 .job-state,
                 .job-card-state,
-                .job-card-polish,
                 .name-collection-count,
                 .hotkey-context {
                     padding-block: 0;
@@ -144,10 +134,7 @@ class DashboardAppCssAlignment {
                 .dependency-state,
                 .job-state,
                 .job-card-state,
-                .job-card-polish,
-                .name-collection-count,
-                .page-title-row h1,
-                .section-message.settings-message {
+                .name-collection-count {
                     line-height: 1;
                     padding-block: 0;
                 }
@@ -164,7 +151,7 @@ class DashboardAppCssAlignment {
                 .hotstring-form input,
                 .category-form input,
                 .transcript-filler-form input,
-                .transcript-autocorrect-form input,
+                .transcript-autocorrect-form > label input,
                 .transcript-style-form input,
                 .transcript-list-search input,
                 .search-field input[type='search'],
@@ -187,7 +174,7 @@ class DashboardAppCssAlignment {
                 .hotstring-form input,
                 .hotstring-global-form input,
                 .transcript-filler-form input,
-                .transcript-autocorrect-form input,
+                .transcript-autocorrect-form > label input,
                 .transcript-style-form input,
                 .transcript-list-search input,
                 .setting-number,
@@ -214,7 +201,7 @@ class DashboardAppCssAlignment {
                 }
 
                 .transcript-filler-form input,
-                .transcript-autocorrect-form input,
+                .transcript-autocorrect-form > label input,
                 .transcript-style-form input,
                 .transcript-list-search input {
                     transform: translateY(var(--control-text-shift));
@@ -550,11 +537,6 @@ class DashboardAppCssAlignment {
                     min-height: 0;
                 }
 
-                .topic-body {
-                    gap: 2px;
-                    align-content: center;
-                }
-
                 .topic-meta {
                     justify-content: flex-start;
                 }
@@ -632,7 +614,7 @@ class DashboardAppCssAlignment {
                     box-sizing: border-box;
                     margin: 0;
                     padding: 0;
-                    line-height: 1;
+                    line-height: var(--leading-title);
                     flex: 0 1 auto;
                     min-width: 0;
                 }
@@ -643,27 +625,14 @@ class DashboardAppCssAlignment {
                 }
 
                 .page-title-line > .section-message.settings-message:not(:empty),
-                .modal-title-line > .section-message.settings-message:not(:empty),
-                .hotstring-modal .modal-title-heading > .section-message.settings-message:not(:empty) {
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    box-sizing: border-box;
-                    margin: 0;
-                    padding-block: 4px;
-                    line-height: 1;
-                    flex: 0 0 auto;
+                .modal-title-line > .section-message.settings-message:not(:empty) {
+                    flex: 0 1 auto;
                     align-self: center;
-                    transform: translateY(var(--title-status-optical-shift));
-                }
-
-                .hotstring-modal .modal-title-heading > .section-message.settings-message:not(:empty) {
-                    margin-inline-start: calc(var(--modal-title-meta-separator-gap) + 1ch + var(--modal-title-meta-separator-gap));
+                    line-height: var(--leading-caption);
                 }
 
                 .page-title-line > .section-message.settings-message:empty,
                 .modal-title-line > .section-message.settings-message:empty,
-                .hotstring-modal .modal-title-heading > .section-message.settings-message:empty,
                 .page-header .page-title-row > .section-message.settings-message:empty,
                 .modal-header .modal-title-row > .section-message.settings-message:empty {
                     display: none;
@@ -675,16 +644,6 @@ class DashboardAppCssAlignment {
                     padding: 0;
                     border: 0;
                     overflow: hidden;
-                }
-
-                .feature-control {
-                    align-items: center;
-                    gap: var(--space-3);
-                }
-
-                .feature-state {
-                    margin: 0;
-                    padding: 0;
                 }
 
                 .feature-switch {
@@ -766,7 +725,7 @@ class DashboardAppCssAlignment {
                     line-height: 1;
                 }
 
-                .hotstring-add-modal .hotstring-duplicate-delete .hotstring-delete-icon {
+                .hotstring-delete-icon {
                     width: 22px;
                     height: 22px;
                     display: block;

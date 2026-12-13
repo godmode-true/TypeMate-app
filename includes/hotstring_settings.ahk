@@ -1,10 +1,8 @@
 class HotstringSettings {
     static section := "Hotstrings"
-    static featureEnabledKey := "__enabled"
     static userCategorySection := "HotstringCategories"
     static userCategorySectionPrefix := "HotstringCategory."
     static initialized := false
-    static featureEnabled := true
     static enabled := Map()
     static builtinCategories := [{ id: "base", name: "Основные", description: "Частые фразы, связки, сокращения." }, { id: "food_drinks",
         name: "Еда и напитки", description: "Напитки, снеки, сладости, фастфуд." }, { id: "beer", name: "Пиво",
@@ -28,7 +26,6 @@ class HotstringSettings {
         this.archivedCategories := []
         this.enabled := Map()
         DirCreate(AppPaths.UserDataDir())
-        this.featureEnabled := this.ReadFeatureEnabled()
         for category in this.builtinCategories {
             archived := this.IsCategoryArchivedInSettings(category.id)
             builtinCategory := { id: category.id, name: category.name, description: category.description, user: false,
@@ -100,26 +97,6 @@ class HotstringSettings {
         return this.fallbackCategoryId
     }
 
-    static IsFeatureEnabled() {
-        if !this.initialized
-            this.Init()
-
-        return this.featureEnabled
-    }
-
-    static SetFeatureEnabled(enabled) {
-        if !this.initialized
-            this.Init()
-
-        enabled := !!enabled
-        this.featureEnabled := enabled
-        IniWrite(enabled ? "1" : "0", this.SettingsPath(), this.section, this.featureEnabledKey)
-        HotstringGuard.Reset()
-        if HotstringGuard.initialized
-            HotstringGuard.SyncForActiveWindow()
-        return enabled
-    }
-
     static IsEnabled(id) {
         if !this.initialized
             this.Init()
@@ -135,8 +112,8 @@ class HotstringSettings {
             return false
 
         enabled := !!enabled
-        this.enabled[id] := enabled
         IniWrite(enabled ? "1" : "0", this.SettingsPath(), this.section, id)
+        this.enabled[id] := enabled
         HotstringGuard.Reset()
         return enabled
     }
@@ -145,26 +122,13 @@ class HotstringSettings {
         if !this.initialized
             this.Init()
 
-        this.featureEnabled := true
-        IniWrite("1", this.SettingsPath(), this.section, this.featureEnabledKey)
         for category in this.categories {
             this.enabled[category.id] := true
             IniWrite("1", this.SettingsPath(), this.section, category.id)
         }
 
         HotstringGuard.Reset()
-        if HotstringGuard.initialized
-            HotstringGuard.SyncForActiveWindow()
         return true
-    }
-
-    static ReadFeatureEnabled() {
-        value := IniRead(this.SettingsPath(), this.section, this.featureEnabledKey, "__missing__")
-        if (value = "__missing__")
-            value := "1"
-        enabled := value != "0"
-        IniWrite(enabled ? "1" : "0", this.SettingsPath(), this.section, this.featureEnabledKey)
-        return enabled
     }
 
     static CategoriesJson() {
@@ -744,7 +708,7 @@ class HotstringSettings {
     }
 
     static IsValidCategoryId(id) {
-        return RegExMatch(id, "^[a-z0-9_]{1,64}$")
+        return id != "__enabled" && RegExMatch(id, "^[a-z0-9_]{1,64}$")
     }
 
     static SettingsPath() {

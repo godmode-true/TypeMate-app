@@ -396,7 +396,6 @@ class UserConfig {
             HotstringSettings.Init()
         }
         HotstringEditor.InvalidateParseCache()
-        HotstringGuard.LoadAbbreviations()
         HotstringRuntime.MarkStyleDataChanged()
     }
 

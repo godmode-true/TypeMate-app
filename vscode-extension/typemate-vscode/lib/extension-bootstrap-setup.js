@@ -125,7 +125,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
     disposeParticipantNamesRefreshWatcher,
     startParticipantNamesRefreshWatcher,
     handleParticipantNamesActions,
-    addParticipantNamesFromDocument,
     openParticipantNamesFile,
     importParticipantNames,
     exportParticipantNames,
@@ -140,7 +139,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
     getTypeMateRuntimeDir,
     getDefaultStatePath,
     getDefaultNamesPath,
-    getSagePythonCommand,
   } = m.typematePaths;
   const speakerRoleExpansion = m.speakerRoleExpansion;
   const { MODERATOR_LABEL, RESPONDENT_LABEL, INTERVIEWER_LABEL } = speakerRoleExpansion;
@@ -238,8 +236,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
     getDocumentProblems,
     pruneDismissedProblemsForDocumentChange,
   } = problemNavigation;
-  const problemDiagnostics = m.problemDiagnostics;
-  const { registerProblemDiagnostics, disposeProblemDiagnostics } = problemDiagnostics;
   const speakerSidecars = m.speakerSidecars;
   const { configureSpeakerSidecars, speakerLabelFromJobSidecars } = speakerSidecars;
   const hotstringCatalog = m.hotstringCatalog;
@@ -297,7 +293,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
     startInlineCompletionPrefetch,
     updateInlineCompletionPrefetch,
     scheduleInlineCompletionTrigger,
-    shouldTriggerTypeMateInlineCompletion,
     createPreferredTypeMateCompletionSync,
     createPreferredTypeMateCompletion,
     prearmNextVisibleInlineCompletionAfterAccept,
@@ -320,7 +315,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
     configureVlcSubtitleContext,
     clearVlcSubtitleFileCaches,
     clearVlcStatusCache,
-    getStatePath,
     readTypeMateState,
     readVlcStatus,
     peekCachedVlcStatus,
@@ -385,9 +379,11 @@ function installExtensionBootstrap({ m, path, vscode }) {
     clearScheduledTimer,
     configureDocumentDecorations,
     configureSageCorrectionProblems,
+    clearDocumentSageState: sageCorrectionProblems.clearDocumentSageState,
     configureProblemCollection,
     getDocumentProblems,
     getSageCorrectionProblems,
+    updateSageScanStatusBar: m.problemStatusBar.updateSageScanStatusBar,
     updateProblemStatusBars,
     readSpeakerLabelExceptionKeySet,
     configureHotstringHintUi,
@@ -420,6 +416,7 @@ function installExtensionBootstrap({ m, path, vscode }) {
     configureSpeakerSidecars,
     dominantSpeakerIdForWords,
     configureTypeMateStatusBar,
+    showDictionaryMenu: m.dictionaryMenu.showDictionaryMenu,
     registerProblemStatusBars,
     participantNameStatusEntries,
     formatParticipantNamesStatusText,
@@ -462,18 +459,14 @@ function installExtensionBootstrap({ m, path, vscode }) {
     registerTypeMateStatusBar,
     startInlineCompletionPrefetch,
     startLineStartInsertRequestWatcher,
-    startSubtitleReloadRequestWatcher,
     startQuickFixRequestWatcher,
     configureQuickFixRequest,
     QUICK_FIX_REQUEST_FILE,
     startEditorCommandRequestWatcher,
     configureEditorCommandRequest,
     EDITOR_COMMAND_REQUEST_FILE,
-    disposeSubtitleReloadRequestWatcher,
-    SUBTITLE_RELOAD_REQUEST_FILE,
     registerProblemHoverProvider,
     registerRepeatedWordCodeActionProvider,
-    registerProblemDiagnostics,
     configureEditorEventHandlers,
     updateActiveLineStartContext,
     clearLeftoverPostUndoHotstringSignal,
@@ -506,7 +499,6 @@ function installExtensionBootstrap({ m, path, vscode }) {
     clearCurrentSageProblems,
     handleOpenCurrentJobActions,
     handleParticipantNamesActions,
-    addParticipantNamesFromDocument,
     openParticipantNamesFile,
     importParticipantNames,
     exportParticipantNames,
@@ -552,12 +544,10 @@ function installExtensionBootstrap({ m, path, vscode }) {
     disposeSageCorrectionService,
     disposeTypeMateStatusBar,
     disposeProblemNavigation,
-    disposeProblemDiagnostics,
     disposeHotstringHintUi,
     disposeDocumentDecorations,
     disposeInlineCompletionProvider,
     disposeInlineCompletionIpc,
-    disposeSageCorrectionService,
     clearDocumentDecorations,
     clearCapitalizationCorrectionSuppressions,
   });

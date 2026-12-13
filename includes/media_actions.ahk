@@ -1,5 +1,6 @@
 class MediaActions {
     static activePid := 0
+    static activeJobId := ""
     static activeAction := ""
     static activeLabel := ""
     static activeInputPath := ""
@@ -43,6 +44,36 @@ class MediaActions {
 
     static CleanVideoSound() {
         return this.StartFromSelection("cleanVideo")
+    }
+
+    static EnhanceJobAudio(jobId) {
+        if this.activePid && !this.IsActive()
+            this.CheckActive()
+        if this.starting || this.activePid
+            return this.Result(false, "Дождитесь завершения текущей обработки медиа.")
+
+        job := JobManager.JobById(jobId)
+        if !IsObject(job) || !JobManager.IsJobAutocompleteReady(job) || !FileExist(job.mediaPath)
+            return this.Result(false, "Сначала дождитесь готовой расшифровки.")
+        output := JobManager.EnhancedPlaybackVideoPath(job)
+        SplitPath(output, , &outputDir)
+        if AppUtil.PathKey(outputDir) != AppUtil.PathKey(job.dir) || FileExist(output)
+            return this.Result(false, "Не могу безопасно создать копию записи для VLC.")
+
+        this.starting := true
+        this.activeJobId := jobId
+        try {
+            ffmpeg := this.FindFfmpeg()
+            if (ffmpeg = "")
+                return this.Result(false, "Не найден FFmpeg.")
+            action := AppUtil.IsVideoFile(job.mediaPath) ? "cleanVideo" : "cleanAudioMp4"
+            ; Only publish a completed copy inside the job. Leave the transcript and ASR audio untouched.
+            return this.StartEnhance(action, job.mediaPath, this.ActionConfig(action), ffmpeg, output, "", true)
+        } finally {
+            if !this.activePid
+                this.activeJobId := ""
+            this.starting := false
+        }
     }
 
     static IsEnhanceAction(action) {
@@ -136,10 +167,10 @@ class MediaActions {
         logPath := this.WorkDir() "\" operationId ".ffmpeg.log"
         stdoutPath := this.WorkDir() "\" operationId ".ffmpeg.out"
         progressPath := this.WorkDir() "\" operationId ".progress.txt"
-        stagedPath := nearSource ? this.WorkDir() "\" operationId "." config.outputExt : ""
+        stagedPath := this.WorkDir() "\" operationId "." config.outputExt
 
         durationSeconds := this.ProbeDuration(inputPath, ffmpegPath)
-        command := this.BuildCommand(action, ffmpegPath, inputPath, stagedPath != "" ? stagedPath : outputPath, progressPath)
+        command := this.BuildCommand(action, ffmpegPath, inputPath, stagedPath, progressPath)
 
         try {
             HiddenProcess.RunWithOutput(command, this.WorkDir(), stdoutPath, logPath, &pid)
@@ -157,7 +188,7 @@ class MediaActions {
         this.activeStdoutPath := stdoutPath
         this.activeProgressPath := progressPath
         this.activeSubtitleSource := subtitleSource
-        this.activeStartedAt := FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")
+        this.activeStartedAt := A_Now
         this.activeDurationSeconds := durationSeconds
         this.activeMessage := config.runningMessage
         this.lastMessage := ""
@@ -200,7 +231,7 @@ class MediaActions {
             return this.Result(false, "Не удалось подготовить план очистки звука.")
 
         deepFilterPath := filter.path
-        stagedPath := nearSource ? operationDir "\result." config.outputExt : ""
+        stagedPath := operationDir "\result." config.outputExt
         logPath := operationDir "\enhance.ffmpeg.err"
         stdoutPath := operationDir "\enhance.out"
         progressPath := operationDir "\enhance.progress.txt"
@@ -213,7 +244,7 @@ class MediaActions {
         try FileDelete(paramsPath)
 
         durationSeconds := this.ProbeDuration(inputPath, ffmpegPath)
-        if !this.WriteEnhanceParams(paramsPath, action, inputPath, stagedPath != "" ? stagedPath : outputPath, ffmpegPath, deepFilterPath, planPath,
+        if !this.WriteEnhanceParams(paramsPath, action, inputPath, stagedPath, ffmpegPath, deepFilterPath, planPath,
             progressPath, operationDir, durationSeconds)
             return this.Result(false, "Не удалось подготовить параметры очистки звука.")
 
@@ -237,7 +268,7 @@ class MediaActions {
         this.activeStdoutPath := stdoutPath
         this.activeProgressPath := progressPath
         this.activeSubtitleSource := subtitleSource
-        this.activeStartedAt := FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")
+        this.activeStartedAt := A_Now
         this.activeDurationSeconds := durationSeconds
         this.activeMessage := plan.summary
         this.lastMessage := ""
@@ -249,6 +280,8 @@ class MediaActions {
     }
 
     static StartedMessage(config, nearSource, outputPath) {
+        if (this.activeJobId != "")
+            return "Убираю шум в копии для VLC. Расшифровка останется прежней."
         location := nearSource ? "рядом с исходником" : "на рабочем столе"
         return config.startedMessage " Результат появится " location " — «" this.FileName(outputPath) "»."
     }
@@ -297,7 +330,7 @@ class MediaActions {
         this.activeOutputPath := outputPath
         this.activeLogPath := operationDir "\telegram.log"
         this.activeProgressPath := operationDir "\progress.txt"
-        this.activeStartedAt := FormatTime(A_Now, "yyyy-MM-dd HH:mm:ss")
+        this.activeStartedAt := A_Now
         this.activeMessage := config.runningMessage
         this.lastMessage := ""
         this.StartMonitor()
@@ -331,7 +364,7 @@ class MediaActions {
 
         pid := this.activePid
         label := this.activeLabel
-        outputPath := this.activeStagedPath != "" ? this.activeStagedPath : this.activeOutputPath
+        outputPath := this.activeStagedPath
         logPath := this.activeLogPath
 
         try {
@@ -396,19 +429,25 @@ class MediaActions {
 
         isTelegramMedia := this.activeAction = "telegramMedia"
         telegramState := isTelegramMedia ? this.EnhanceProgressState(this.activeProgressPath) : ""
-        ok := this.OutputLooksReady(this.activeOutputPath)
+        ok := false
         publishError := ""
         if (this.activeStagedPath != "") {
-            ok := false
             try {
                 complete := this.IsEnhanceAction(this.activeAction)
                     ? this.EnhanceProgressState(this.activeProgressPath).status = "complete"
                     : RegExMatch(FileRead(this.activeProgressPath, "UTF-8"), "m)^progress=end\s*$")
                 if complete && this.OutputLooksReady(this.activeStagedPath) {
-                    SplitPath(this.activeOutputPath, , &outputDir)
-                    config := this.ActionConfig(this.activeAction)
-                    this.activeOutputPath := this.UniqueOutputPath(outputDir, this.activeInputPath, config.suffix,
-                        config.outputExt, this.activeSubtitleSource)
+                    if (this.activeJobId != "") {
+                        job := JobManager.JobById(this.activeJobId)
+                        if !IsObject(job) || job.mediaPath != this.activeInputPath
+                            || JobManager.EnhancedPlaybackVideoPath(job) != this.activeOutputPath
+                            throw Error("Запись изменилась во время обработки.")
+                    } else {
+                        SplitPath(this.activeOutputPath, , &outputDir)
+                        config := this.ActionConfig(this.activeAction)
+                        this.activeOutputPath := this.UniqueOutputPath(outputDir, this.activeInputPath, config.suffix,
+                            config.outputExt, this.activeSubtitleSource)
+                    }
                     FileMove(this.activeStagedPath, this.activeOutputPath, false)
                     try MediaFolderWatcher.IgnoreExistingPath(this.activeOutputPath)
                     ok := true
@@ -419,7 +458,6 @@ class MediaActions {
             try FileDelete(this.activeStagedPath)
         }
         if isTelegramMedia {
-            ok := false
             if (telegramState.status = "small")
                 this.activeOutputPath := this.activeInputPath
             else if (telegramState.status = "complete") {
@@ -451,6 +489,9 @@ class MediaActions {
             this.lastMessage := telegramState.message
             if ok && telegramState.status = "complete"
                 this.lastMessage .= " Рядом с исходником: " this.FileName(this.activeOutputPath)
+        } else if ok && this.activeJobId != "" {
+            try JobManager.SyncSubtitleSidecarForMedia(job, this.activeOutputPath, JobManager.SubtitlePathForJob(job))
+            this.lastMessage := "Звук очищен. Откройте запись из карточки в VLC."
         } else if ok {
             this.lastMessage := this.activeLabel " готово: " this.FileName(this.activeOutputPath) "."
             if (subtitleOutput != "")
@@ -737,7 +778,7 @@ class MediaActions {
         if (this.activeStartedAt = "" || this.activeDurationSeconds <= 0)
             return -1
 
-        elapsed := Max(0, DateDiff(this.activeStartedAt, A_Now, "Seconds"))
+        elapsed := Max(0, DateDiff(A_Now, this.activeStartedAt, "Seconds"))
         estimate := Max(45, this.activeDurationSeconds * 1.15)
         tau := estimate * 0.75
         ratio := 1 - Exp(-elapsed / tau)
@@ -910,6 +951,7 @@ class MediaActions {
 
     static ClearActive() {
         this.activePid := 0
+        this.activeJobId := ""
         this.activeAction := ""
         this.activeLabel := ""
         this.activeInputPath := ""
@@ -988,11 +1030,12 @@ class MediaActions {
         return AppUtil.JsonEscape(value)
     }
 
-    static ExtractVideoPoster(sourcePath, outputPath, width := 320, height := 180) {
+    static ExtractVideoPoster(sourcePath, outputPath, width := 320, height := 180, timeoutMs := 0, ffmpegPath := "") {
         if (sourcePath = "" || outputPath = "" || !FileExist(sourcePath) || !AppUtil.IsVideoFile(sourcePath))
             return false
 
-        ffmpegPath := this.FindFfmpeg()
+        if (ffmpegPath = "")
+            ffmpegPath := this.FindFfmpeg()
         if (ffmpegPath = "" || !FileExist(ffmpegPath))
             return false
 
@@ -1005,23 +1048,23 @@ class MediaActions {
                 FileDelete(outputPath)
         }
 
-        if this.RunVideoPosterExtract(ffmpegPath, sourcePath, outputPath, width, height, true)
+        if this.RunVideoPosterExtract(ffmpegPath, sourcePath, outputPath, width, height, true, timeoutMs)
             return true
-        return this.RunVideoPosterExtract(ffmpegPath, sourcePath, outputPath, width, height, false)
+        return this.RunVideoPosterExtract(ffmpegPath, sourcePath, outputPath, width, height, false, timeoutMs)
     }
 
-    static RunVideoPosterExtract(ffmpegPath, sourcePath, outputPath, width, height, useSeek) {
+    static RunVideoPosterExtract(ffmpegPath, sourcePath, outputPath, width, height, useSeek, timeoutMs) {
         stdoutPath := outputPath ".out"
         stderrPath := outputPath ".log"
         ; 16:9 YouTube-style: fit inside frame and letterbox — never crop.
         filter := "scale=" width ":" height ":force_original_aspect_ratio=decrease,pad=" width ":" height ":(ow-iw)/2:(oh-ih)/2:color=0x0f1217"
-        command := this.QuoteArg(ffmpegPath) " -hide_banner -loglevel error -y "
+        command := this.QuoteArg(ffmpegPath) " -nostdin -hide_banner -loglevel error -y "
         if useSeek
             command .= "-ss 00:00:02 "
         command .= "-i " this.QuoteArg(sourcePath) " -frames:v 1 -vf " this.QuoteArg(filter) " -q:v 4 " this.QuoteArg(outputPath)
 
         try {
-            exitCode := HiddenProcess.RunWithOutputWait(command, AppPaths.UserDataDir(), stdoutPath, stderrPath)
+            exitCode := HiddenProcess.RunWithOutputWait(command, AppPaths.UserDataDir(), stdoutPath, stderrPath, timeoutMs)
             try FileDelete(stdoutPath)
             try FileDelete(stderrPath)
             return exitCode = 0 && FileExist(outputPath) && FileGetSize(outputPath) > 800

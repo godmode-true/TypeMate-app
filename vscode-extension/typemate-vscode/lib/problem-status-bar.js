@@ -1,9 +1,11 @@
 const vscode = require("vscode");
+const { RIGHT_STATUS_PRIORITY } = require("./status-bar-order");
+const { setForegroundEditorTask } = require("./background-tasks");
+const { sanitizeStatusBarText, truncateStatusBarText } = require("./hotstring-hints");
 const {
   correctionAccentColor, getLastSageAutocorrectStatus, registerCorrectionMessages, showCorrectionReplacement,
 } = require("./sage-autocorrect-feedback");
 const { canExportFinishedTranscript } = require("./typemate-job-actions");
-const { ADD_PARTICIPANT_NAMES_LABEL } = require("./participant-names-actions");
 const {
   PROBLEM_STATUS_FRAGMENT_COLOR,
   comparePositions,
@@ -12,17 +14,19 @@ const {
   formatProblemStatusBarText,
   formatNoProblemStatusBarTooltip,
   formatProblemStatusPrevText,
-  formatProblemNavigatePrevTooltip,
+  formatProblemStatusNextText,
+  formatProblemStatusSkipText,
+  formatKeybindingLabel,
+  getProblemNavigationKeybindings,
   formatProblemSummary,
   formatProblemStatusBarFragment,
   getSageScanProgress,
   shouldScanDocument,
 } = require("./problems");
-const { pluralRu } = require("./problem-shared");
 const {
   getNavigationConfig, getNavigatedProblem, getProblemReviewOutcome, isAtProblemReviewEnd,
 } = require("./problem-navigation-shared");
-const { getNavigableDocumentProblems, exactSelectedProblem, readDismissedProblemKeys } = require("./problem-document-problems");
+const { getNavigableDocumentProblems, getSageReviewProblems, otherReviewProblems, exactSelectedProblem, readDismissedProblemKeys } = require("./problem-document-problems");
 const { getLastProblemSkipSignature, getProblemReviewOffset, getProblemSkipUndo } = require("./problem-review-state");
 const { setCurrentProblemHighlight, clearCurrentProblemHighlight } = require("./problem-highlight");
 const { buildProblemSuggestions } = require("./problem-fix-utils");
@@ -37,6 +41,7 @@ let typeMateProblemExceptionStatusBar = null;
 let typeMateProblemPrevStatusBar = null;
 let typeMateProblemSkipStatusBar = null;
 let typeMateProblemMenuStatusBar = null;
+let typeMateOtherProblemsStatusBar = null;
 let typeMateSageScanStatusBar = null;
 let typeMateSageRestartStatusBar = null;
 let typeMateSageClearStatusBar = null;
@@ -46,6 +51,10 @@ const PROBLEM_STATUS_DISPLAY_MODE_LAST = "last";
 
 let reviewActions;
 let renderedReview;
+
+function otherProblemsLabel(count) {
+  return `Остальные замечания: ${count}`;
+}
 
 function problemStatusDisplayModeLabel(mode = PROBLEM_STATUS_DISPLAY_MODE_LAST) {
   return mode === PROBLEM_STATUS_DISPLAY_MODE_LAST ? "снизу-вверх" : "сверху-вниз";
@@ -76,25 +85,51 @@ async function showProblemStatusMenu() {
   const items = [];
 
   if (enabled) {
-    const problems = shouldScanDocument(document) ? getNavigableDocumentProblems(document, editor, config) : [];
-    const atEnd = isAtProblemReviewEnd(problems, editor);
-    const problem = atEnd ? null : resolveProblemStatusDisplayProblem(problems, editor);
-    if (problem) {
-      const skip = resolveArmedReviewProblem(problems, editor) === problem;
-      const position = `${problems.indexOf(problem) + 1} из ${problems.length}`;
-      items.push({
-        label: skip ? "$(debug-step-over) Пропустить замечание" : "$(chevron-right) Открыть замечание",
-        description: skip ? `${position} · скрыть совпадающие замечания в этом файле` : position,
-        action: "displayed",
-        target: problemReviewTarget(document, problem, skip),
-      });
-      items.push({ label: "$(lightbulb) Действия с текущим замечанием", command: "typemate.showCurrentProblemActions" });
+    const canScan = shouldScanDocument(document);
+    const problems = canScan ? getNavigableDocumentProblems(document, editor, config) : [];
+    const others = otherReviewProblems(problems);
+    const progress = canScan && getSageScanProgress(document, config);
+    if (problems.length && getSageReviewProblems(document, config).length) {
+      items.push({ label: "$(sparkle) Разобрать ИИ-замечания…", command: "typemate.reviewSageCorrections" });
     }
-    if (problems.length > 1 || (problems.length && atEnd)) {
-      items.push({ label: "$(chevron-left) Предыдущее замечание", command: "typemate.gotoPrevProblem" });
+    if (others.length) {
+      items.push({ label: "$(list-unordered) " + otherProblemsLabel(others.length), description: "Проверки без ИИ", command: "typemate.reviewOtherProblems" });
+    }
+    items.push({ label: "$(book) Словарь и автозамены…", command: "typemate.showDictionaryMenu" });
+    if (progress?.visible) {
+      const label = progress.active ? "$(debug-pause) Приостановить ИИ-проверку" :
+        progress.paused ? "$(debug-continue) Продолжить ИИ-проверку" : "$(sparkle) Запустить ИИ-проверку";
+      items.push({ label, command: "typemate.rescanCurrentDocument" });
     }
     if (problems.length) {
-      items.push({ label: "$(debug-restart) Начать вычитку с первого замечания", action: "first" });
+      items.push({ label: "Переходы и исправления", kind: vscode.QuickPickItemKind.Separator });
+      const { atEnd, displayed, armed, index, prevIndex, nextIndex } = problemNavigationTargets(problems, editor);
+      const position = (i) => `${i + 1} из ${problems.length}`;
+      if (problems.length > 1) {
+        items.push({ label: "$(chevron-left) Предыдущее замечание", description: position(prevIndex), command: "typemate.gotoPrevProblem" });
+      }
+      if (!armed || problems.length > 1) {
+        items.push({
+          label: armed ? "$(chevron-right) Следующее замечание" : "$(chevron-right) Открыть замечание",
+          description: position(nextIndex),
+          action: "displayed",
+          target: problemReviewTarget(document, displayed, false),
+        });
+      }
+      if (!atEnd) {
+        items.push({ label: "$(lightbulb) Действия с текущим замечанием", description: position(index), command: "typemate.showCurrentProblemActions" });
+      }
+      if (armed) {
+        items.push({
+          label: "$(debug-step-over) Пропустить замечание",
+          description: "Скрыть совпадающие замечания в этом файле",
+          action: "displayed",
+          target: problemReviewTarget(document, armed, true),
+        });
+      }
+      if (problems.length > 1 && nextIndex !== 0) {
+        items.push({ label: "$(debug-restart) Начать вычитку с первого замечания", action: "first" });
+      }
     }
     if (document && getProblemReviewOffset(document) !== null) {
       items.push({
@@ -109,14 +144,14 @@ async function showProblemStatusMenu() {
     if (hasSkip || (document && readDismissedProblemKeys(document).size)) {
       items.push({ label: "$(history) Вернуть все пропущенные замечания", action: "restore-skips" });
     }
-    if (shouldScanDocument(document)) {
-      items.push({ label: `$(person-add) ${ADD_PARTICIPANT_NAMES_LABEL}`, command: "typemate.addParticipantNamesFromDocument" });
-    }
     if (canExportFinishedTranscript(document)) {
+      items.push({ label: "Текст", kind: vscode.QuickPickItemKind.Separator });
       items.push({ label: "$(tasklist) Проверка перед сдачей…", command: "typemate.showTranscriptPreflight" });
-      items.push({ label: "$(play) Прослушать следующий неразборчивый фрагмент", command: "typemate.listenToNextUnclearMark" });
-      items.push({ label: "$(play) Прослушать фрагмент по метке…", command: "typemate.listenToTranscriptMarks" });
+      items.push({ label: "$(play) Открыть запись в VLC", command: "typemate.openTranscriptMediaInVlc" });
+      items.push({ label: "$(unmute) Прослушать следующий неразборчивый фрагмент", command: "typemate.listenToNextUnclearMark" });
+      items.push({ label: "$(bookmark) Прослушать фрагмент по метке…", command: "typemate.listenToTranscriptMarks" });
     }
+    items.push({ label: "Интерфейс", kind: vscode.QuickPickItemKind.Separator });
     items.push({
       label: "$(eye-closed) Скрыть замечания в строке состояния",
       description: "Счётчик и кнопки вычитки",
@@ -131,7 +166,9 @@ async function showProblemStatusMenu() {
   }
 
   const picked = await vscode.window.showQuickPick(items, {
-    placeHolder: "Действия вычитки TypeMate",
+    title: "Вычитка · TypeMate",
+    placeHolder: "Найти действие",
+    matchOnDescription: true,
   });
   if (!picked) {
     return false;
@@ -179,6 +216,8 @@ function registerProblemStatusBars(context, actions) {
   registerCorrectionMessages(context);
   if (actions && !reviewActions && typeof vscode.commands.registerCommand === "function") {
     context.subscriptions.push(
+      vscode.commands.registerCommand("typemate.reviewSageCorrections", () => actions.showReview("sage")),
+      vscode.commands.registerCommand("typemate.reviewOtherProblems", () => actions.showReview("other")),
       vscode.commands.registerCommand("typemate.toggleProblemNav", (target) => actions.advanceProblemReview("displayed", target)),
       vscode.commands.registerCommand("typemate.undoProblemSkip", () => actions.undoProblemSkip()),
       vscode.commands.registerCommand("typemate.restoreLastProblemSkip", () => actions.undoProblemSkip(true)),
@@ -186,69 +225,89 @@ function registerProblemStatusBars(context, actions) {
   }
   reviewActions = actions;
   typeMateAutocorrectStatusBar = createStatusBarItem(context, {
+    id: "typemate.autocorrect",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10012,
-    name: "TypeMate Last Autocorrect",
+    priority: RIGHT_STATUS_PRIORITY.autocorrect,
+    name: "TypeMate · Последняя автозамена",
   });
   typeMateProblemFragmentStatusBar = createStatusBarItem(context, {
+    id: "typemate.problemFragment",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10009,
-    name: "TypeMate Current Problem Fragment",
+    priority: RIGHT_STATUS_PRIORITY.problemFragment,
+    name: "TypeMate · Текущее замечание",
     command: "typemate.showCurrentProblemActions",
   });
   typeMateProblemExceptionStatusBar = createStatusBarItem(context, {
+    id: "typemate.problemException",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10007,
-    name: "TypeMate Add Problem Exception",
+    priority: RIGHT_STATUS_PRIORITY.problemException,
+    name: "TypeMate · Добавить исключение",
   });
   typeMateProblemFixStatusBar = createStatusBarItem(context, {
+    id: "typemate.problemFix",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10008,
-    name: "TypeMate Fix Current Problem",
+    priority: RIGHT_STATUS_PRIORITY.problemFix,
+    name: "TypeMate · Исправить замечание",
     command: "typemate.fixCurrentProblem",
   });
+  // Keep both arrows anchored when the optional skip action appears.
   typeMateProblemPrevStatusBar = createStatusBarItem(context, {
+    id: "typemate.problemPrev",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10005,
-    name: "TypeMate Previous Problem",
+    priority: RIGHT_STATUS_PRIORITY.problemPrev,
+    name: "TypeMate · Предыдущее замечание",
     command: "typemate.gotoPrevProblem",
   });
-  typeMateProblemPrevStatusBar.accessibilityInformation = { label: "Предыдущее замечание", role: "button" };
   typeMateProblemSkipStatusBar = createStatusBarItem(context, {
+    id: "typemate.problemSkip",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10003,
-    name: "TypeMate Skip Current Problem",
+    priority: RIGHT_STATUS_PRIORITY.problemSkip,
+    name: "TypeMate · Пропустить замечание",
   });
-  typeMateProblemSkipStatusBar.accessibilityInformation = { label: "Пропустить замечание", role: "button" };
+  typeMateProblemSkipStatusBar.accessibilityInformation = { label: "Пропустить совпадающие замечания в этом файле", role: "button" };
   typeMateProblemCountStatusBar = createStatusBarItem(context, {
+    id: "typemate.problemCount",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10004,
-    name: "TypeMate Document Problem Count",
+    priority: RIGHT_STATUS_PRIORITY.problemCount,
+    name: "TypeMate · Счётчик замечаний",
     command: "typemate.toggleProblemNav",
   });
   typeMateProblemMenuStatusBar = createStatusBarItem(context, {
+    id: "typemate.problemMenu",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10006,
-    name: "TypeMate Review Actions",
+    priority: RIGHT_STATUS_PRIORITY.problemMenu,
+    name: "TypeMate · Вычитка текста",
     command: "typemate.showProblemStatusMenu",
   });
   typeMateProblemMenuStatusBar.accessibilityInformation = { label: "Действия вычитки", role: "button" };
-  typeMateSageScanStatusBar = createStatusBarItem(context, {
+  typeMateOtherProblemsStatusBar = createStatusBarItem(context, {
+    id: "typemate.otherProblems",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10019,
-    name: "TypeMate Sage Manual Check",
+    priority: RIGHT_STATUS_PRIORITY.otherProblems,
+    name: "TypeMate · Остальные замечания",
+    command: "typemate.reviewOtherProblems",
+  });
+  typeMateSageScanStatusBar = createStatusBarItem(context, {
+    id: "typemate.sageScan",
+    alignment: vscode.StatusBarAlignment.Right,
+    // VS Code clips the leftmost right-aligned items first. Keep the primary
+    // control to the right of restart and clear, anchored across pause/resume.
+    priority: RIGHT_STATUS_PRIORITY.sageScan,
+    name: "TypeMate · ИИ-проверка",
     command: "typemate.rescanCurrentDocument",
   });
   typeMateSageRestartStatusBar = createStatusBarItem(context, {
+    id: "typemate.sageRestart",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10018,
-    name: "TypeMate Restart Sage Manual Check",
+    priority: RIGHT_STATUS_PRIORITY.sageRestart,
+    name: "TypeMate · Перезапустить ИИ-проверку",
     command: "typemate.restartSageDocumentScan",
   });
   typeMateSageClearStatusBar = createStatusBarItem(context, {
+    id: "typemate.sageClear",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 10017,
-    name: "TypeMate Clear Sage Highlights",
+    priority: RIGHT_STATUS_PRIORITY.sageClear,
+    name: "TypeMate · Убрать отметки ИИ-проверки",
     command: "typemate.clearSageDocumentProblems",
   });
 }
@@ -262,6 +321,7 @@ function showStatusBarItem(item, options) {
 }
 
 function hideStatusBarItems(items) {
+  if (items.includes(typeMateSageScanStatusBar)) setForegroundEditorTask();
   if (items.includes(typeMateProblemFragmentStatusBar)) {
     renderedReview = undefined;
   }
@@ -274,6 +334,7 @@ function problemStatusBarItems() {
     typeMateProblemPrevStatusBar,
     typeMateProblemCountStatusBar,
     typeMateProblemMenuStatusBar,
+    typeMateOtherProblemsStatusBar,
     typeMateProblemSkipStatusBar,
     ...problemReviewItems(),
   ];
@@ -333,13 +394,21 @@ function updateProblemStatusBars() {
     return;
   }
   renderAutocorrectStatus();
-  typeMateProblemSkipStatusBar.hide();
   showStatusBarItem(typeMateProblemMenuStatusBar, {
-    text: "$(ellipsis)",
-    tooltip: "Действия вычитки",
+    text: "$(checklist) Вычитка",
+    tooltip: "Открыть меню вычитки, вернуть пропуски или проверить текст перед сдачей.",
   });
   const scanUnfinished = progress.active || progress.paused || Boolean(progress.error);
   const navigableProblems = getNavigableDocumentProblems(editor.document, editor, config);
+  const countOther = otherReviewProblems(navigableProblems).length;
+  if (countOther) {
+    const label = otherProblemsLabel(countOther);
+    const tooltip = "Нажмите, чтобы посмотреть результаты проверок без ИИ и варианты исправления.";
+    typeMateOtherProblemsStatusBar.accessibilityInformation = { label: label + ". " + tooltip, role: "button" };
+    showStatusBarItem(typeMateOtherProblemsStatusBar, { text: "$(list-unordered) " + label, tooltip });
+  } else {
+    typeMateOtherProblemsStatusBar.hide();
+  }
   const outcome = getProblemReviewOutcome(editor);
   const undoHint = getProblemSkipUndo(editor.document) ? "Ctrl+Z вернёт пропущенное." : "";
   const undoTooltip = undoHint ? "\n" + undoHint : "";
@@ -359,78 +428,14 @@ function updateProblemStatusBars() {
       color: new vscode.ThemeColor(scanUnfinished ? "statusBar.foreground" : "charts.green"),
     });
     typeMateProblemPrevStatusBar.hide();
+    typeMateProblemSkipStatusBar.hide();
     renderProblemReviewFeedback(outcome?.feedback);
     return;
   }
-  if (isAtProblemReviewEnd(navigableProblems, editor, outcome)) {
-    clearCurrentProblemHighlight();
-    const count = navigableProblems.length;
-    const actionLabel = "Открыть первое оставшееся замечание";
-    const label = `${actionLabel}. Выше ${count} ${pluralRu(count, "замечание", "замечания", "замечаний")}.`;
-    typeMateProblemCountStatusBar.command = {
-      command: "typemate.toggleProblemNav",
-      title: actionLabel,
-      arguments: [problemReviewTarget(editor.document, navigableProblems[0], false)],
-    };
-    typeMateProblemCountStatusBar.accessibilityInformation = {
-      label: undoHint ? `${label} ${undoHint}` : label,
-      role: "button",
-    };
-    showStatusBarItem(typeMateProblemCountStatusBar, {
-      text: `$(arrow-up) ${count} выше`,
-      tooltip: label + " Стрелка влево откроет ближайшее замечание выше." + undoTooltip,
-    });
-    showStatusBarItem(typeMateProblemPrevStatusBar, {
-      text: formatProblemStatusPrevText(),
-      tooltip: formatProblemNavigatePrevTooltip(config),
-    });
-    renderProblemReviewFeedback(outcome?.feedback);
-    return;
-  }
-  const selectedProblem = exactSelectedProblem(editor, navigableProblems);
-  if (selectedProblem) {
-    hideVlcSelectionSeekStatusBar();
-  }
-  const armedProblem = resolveArmedReviewProblem(navigableProblems, editor, selectedProblem);
-  const reviewedProblem = selectedProblem || armedProblem;
-  const displayProblem = reviewedProblem || resolveProblemStatusDisplayProblem(navigableProblems, editor);
-  const displayIndex = navigableProblems.indexOf(displayProblem);
-  const positionLabel = `${displayIndex + 1} из ${navigableProblems.length}`;
-  const actionLabel = armedProblem ? "Следующее замечание" : `Открыть замечание ${positionLabel}`;
-  typeMateProblemCountStatusBar.command = {
-    command: "typemate.toggleProblemNav",
-    title: actionLabel,
-    arguments: [problemReviewTarget(editor.document, displayProblem, false)],
-  };
-  typeMateProblemCountStatusBar.accessibilityInformation = {
-    label: undoHint ? `${actionLabel}. ${undoHint}` : actionLabel,
-    role: "button",
-  };
-  const position = formatProblemStatusBarText(navigableProblems, displayIndex);
-  showStatusBarItem(typeMateProblemCountStatusBar, {
-    text: `${position} $(chevron-right)`,
-    tooltip: actionLabel + "." + undoTooltip,
-    color: new vscode.ThemeColor("charts.red"),
-  });
-  if (armedProblem) {
-    typeMateProblemSkipStatusBar.command = {
-      command: "typemate.toggleProblemNav",
-      title: "Пропустить замечание",
-      arguments: [problemReviewTarget(editor.document, armedProblem, true)],
-    };
-    showStatusBarItem(typeMateProblemSkipStatusBar, {
-      text: "$(debug-step-over)",
-      tooltip: "Скрыть совпадающие замечания в этом файле. Ctrl+Z вернёт пропущенное.",
-    });
-  }
-  if (navigableProblems.length > 1) {
-    showStatusBarItem(typeMateProblemPrevStatusBar, {
-      text: formatProblemStatusPrevText(),
-      tooltip: formatProblemNavigatePrevTooltip(config),
-    });
-  } else {
-    typeMateProblemPrevStatusBar.hide();
-  }
+  const targets = problemNavigationTargets(navigableProblems, editor);
+  if (targets.selected) hideVlcSelectionSeekStatusBar();
+  renderProblemNavigation(editor.document, navigableProblems, targets, config, undoTooltip);
+  const reviewedProblem = targets.selected || targets.armed;
   if (!reviewedProblem) {
     clearCurrentProblemHighlight();
     renderProblemReviewFeedback(outcome?.feedback);
@@ -438,6 +443,71 @@ function updateProblemStatusBars() {
   }
   setCurrentProblemHighlight(editor, reviewedProblem);
   renderProblemReviewActions(editor.document, reviewedProblem);
+}
+
+// Until a remark is explicitly visited, forward opens the displayed one.
+// After a visit it advances. The two arrows wrap without dismissing anything.
+function problemNavigationTargets(problems, editor) {
+  if (!problems.length) return {};
+  const atEnd = isAtProblemReviewEnd(problems, editor);
+  const selected = atEnd ? null : exactSelectedProblem(editor, problems);
+  const armed = atEnd ? null : resolveArmedReviewProblem(problems, editor, selected);
+  const displayed = atEnd ? problems[0] : selected || armed || resolveProblemStatusDisplayProblem(problems, editor);
+  const index = problems.indexOf(displayed);
+  const nextIndex = armed ? (index + 1) % problems.length : index;
+  const prevIndex = index > 0 ? index - 1 : problems.length - 1;
+  return { atEnd, selected, armed, displayed, index, nextIndex, prevIndex };
+}
+
+function renderProblemNavigation(document, problems, targets, config, undoTooltip) {
+  const { atEnd, armed, displayed, index, nextIndex, prevIndex } = targets;
+  const total = problems.length;
+  const keys = getProblemNavigationKeybindings(config);
+  const showActions = total === 1 && Boolean(armed);
+  const forward = !armed ? "Открыть замечание" : nextIndex === 0 ? "К первому замечанию" : "Следующее замечание";
+  const title = showActions ? "Показать варианты исправления" :
+    `${forward} · ${nextIndex + 1} из ${total} (${formatKeybindingLabel(keys.next)})`;
+  const hint = atEnd ? "\nВсе оставшиеся замечания выше курсора." : "";
+  // A queued arrow click steps from the latest selection, even when the
+  // renderer hasn't received the new ordinal yet. Actions stay tied to a key.
+  const target = showActions
+    ? { ...problemReviewTarget(document, displayed, false), actions: true }
+    : { documentId: documentProblemDocumentId(document), version: document.version, step: true };
+  typeMateProblemCountStatusBar.command = { command: "typemate.toggleProblemNav", title, arguments: [target] };
+  typeMateProblemCountStatusBar.accessibilityInformation = {
+    label: showActions ? "Единственное замечание. " + title : title + hint,
+    role: "button",
+  };
+  // Reserve the digit width of the total so 9/12 → 10/12 keeps Back still.
+  const position = formatProblemStatusBarText(problems, index).padStart(String(total).length * 2 + 1, "\u2007");
+  let icon = formatProblemStatusNextText();
+  if (total === 1) icon = showActions ? "$(lightbulb)" : atEnd ? "$(arrow-up)" : "$(arrow-down)";
+  showStatusBarItem(typeMateProblemCountStatusBar, {
+    text: `${position} ${icon}`,
+    tooltip: title + hint + undoTooltip,
+    color: atEnd ? undefined : new vscode.ThemeColor("charts.red"),
+  });
+  if (total > 1) {
+    const back = index === 0 ? "К последнему замечанию" : "Предыдущее замечание";
+    const tooltip = `${back} · ${prevIndex + 1} из ${total} (${formatKeybindingLabel(keys.prev)})`;
+    typeMateProblemPrevStatusBar.accessibilityInformation = { label: tooltip, role: "button" };
+    showStatusBarItem(typeMateProblemPrevStatusBar, { text: formatProblemStatusPrevText(), tooltip });
+  } else {
+    typeMateProblemPrevStatusBar.hide();
+  }
+  if (armed) {
+    typeMateProblemSkipStatusBar.command = {
+      command: "typemate.toggleProblemNav",
+      title: "Пропустить замечание",
+      arguments: [problemReviewTarget(document, armed, true)],
+    };
+    showStatusBarItem(typeMateProblemSkipStatusBar, {
+      text: formatProblemStatusSkipText(),
+      tooltip: `Скрыть совпадающие замечания в этом файле (${formatKeybindingLabel(keys.dismiss)}). Ctrl+Z вернёт пропущенное.`,
+    });
+  } else {
+    typeMateProblemSkipStatusBar.hide();
+  }
 }
 
 function problemReviewTarget(document, problem, skip) {
@@ -450,8 +520,7 @@ function problemReviewTarget(document, problem, skip) {
 }
 
 function compactReviewText(value, limit = 29) {
-  const text = String(value ?? "").replace(/\s+/gu, " ").trim();
-  return text.length > limit ? text.slice(0, limit - 1) + "…" : text;
+  return truncateStatusBarText(sanitizeStatusBarText(value).replace(/\s+/gu, " "), limit);
 }
 
 function renderProblemReviewFeedback(feedback) {
@@ -461,17 +530,26 @@ function renderProblemReviewFeedback(feedback) {
     typeMateProblemFragmentStatusBar.hide();
     return;
   }
-  typeMateProblemFragmentStatusBar.command = undefined;
   if (typeof feedback !== "string") {
-    typeMateProblemFixStatusBar.command = undefined;
     showCorrectionReplacement(typeMateProblemFragmentStatusBar, typeMateProblemFixStatusBar, feedback);
     return;
   }
+  typeMateProblemFragmentStatusBar.command = undefined;
   showStatusBarItem(typeMateProblemFragmentStatusBar, {
     text: "$(check) " + compactReviewText(feedback, 40),
     tooltip: feedback,
     color: /^(?:Исправлено|Фрагмент удалён)/u.test(feedback) ? correctionAccentColor() : new vscode.ThemeColor("charts.green"),
   });
+}
+
+function directFixPresentation(fragment, { id, label, replacement }) {
+  if (id === "append-period") return { text: "Поставить точку", tooltip: label };
+  if (id === "remove-duplicate") return { text: "Убрать повтор", tooltip: label };
+  if (id === "remove-terminal-separator" || id === "remove-trailing-separator") {
+    return { text: "Убрать лишний знак", tooltip: label };
+  }
+  if (!replacement) return { text: "Удалить", tooltip: "Удалить отмеченный фрагмент" };
+  return { text: "→ " + replacement, tooltip: `Заменить «${fragment}» на «${replacement}»` };
 }
 
 function renderProblemReviewActions(document, problem) {
@@ -484,19 +562,17 @@ function renderProblemReviewActions(document, problem) {
   const fragment = formatProblemStatusBarFragment(problem) || problem.title;
   const suggestions = buildProblemSuggestions(document, problem);
   const spelling = problem.source === RUSSIAN_SPELLING_SOURCE;
-  const suggestion = spelling
-    ? suggestions.find((item) => item.isPreferred) || suggestions[0]
-    : suggestions.length === 1 ? suggestions[0] : null;
-  const directFix = suggestion && (!suggestion.replacement || compactReviewText(suggestion.replacement) === suggestion.replacement);
+  // Match keyboard review. Uncertain spelling and competing fixes require a choice.
+  const suggestion = suggestions.length === 1 ? suggestions[0] : null;
+  const directFix = suggestion && !suggestion.requiresSelection && (!suggestion.replacement || compactReviewText(suggestion.replacement) === suggestion.replacement);
   if (directFix) {
-    const replacement = suggestion.replacement || "удалить";
-    const title = suggestion.replacement ? `Заменить «${fragment}» на «${suggestion.replacement}»` : "Удалить отмеченный фрагмент";
+    const presentation = directFixPresentation(fragment, suggestion);
     typeMateProblemFragmentStatusBar.command = {
-      command: "typemate.fixProblem", title, arguments: [documentProblemDocumentId(document), problem.key, suggestion.id, document.version],
+      command: "typemate.fixProblem", title: presentation.tooltip,
+      arguments: [documentProblemDocumentId(document), problem.key, suggestion.id, document.version],
     };
     showStatusBarItem(typeMateProblemFragmentStatusBar, {
-      text: "→ " + replacement,
-      tooltip: title,
+      ...presentation,
       color: new vscode.ThemeColor("charts.green"),
     });
   } else {
@@ -518,7 +594,7 @@ function renderProblemReviewActions(document, problem) {
   } else {
     typeMateProblemExceptionStatusBar.hide();
   }
-  if (directFix && (spelling || suggestions.length > 1)) {
+  if (directFix && spelling) {
     typeMateProblemFixStatusBar.command = "typemate.showCurrentProblemActions";
     showStatusBarItem(typeMateProblemFixStatusBar, {
       text: "Варианты $(chevron-down)",
@@ -537,14 +613,22 @@ function updateSageScanStatusBar(editor, config, progress = getSageScanProgress(
     hideStatusBarItems(sageStatusBarItems());
     return;
   }
-  const stateText = formatSageScanStatusText(progress);
+  setForegroundEditorTask(editor.document);
+  if (progress.completed && progress.problemCount > 0) {
+    const settings = config || vscode.workspace.getConfiguration("typemate");
+    progress = { ...progress, problemCount: getSageReviewProblems(editor.document, settings).length };
+  }
+  typeMateSageScanStatusBar.command = progress.completed && !progress.error && progress.problemCount > 0
+    ? "typemate.reviewSageCorrections" : "typemate.rescanCurrentDocument";
   const tooltip = formatSageScanTooltip(progress);
+  typeMateSageScanStatusBar.accessibilityInformation = { label: tooltip.replaceAll("\n", " "), role: "button" };
   showStatusBarItem(typeMateSageScanStatusBar, {
-    text: stateText,
+    text: formatSageScanStatusText(progress),
     tooltip,
     color: new vscode.ThemeColor(progress.active ? "charts.yellow" : "statusBar.foreground"),
   });
-  if (typeMateSageRestartStatusBar && progress.started) {
+  const showActions = progress.started && !progress.active && (progress.total > 0 || progress.problemCount > 0);
+  if (typeMateSageRestartStatusBar && showActions) {
     showStatusBarItem(typeMateSageRestartStatusBar, {
       text: "$(debug-restart)",
       tooltip: formatSageRestartTooltip(progress),
@@ -553,10 +637,10 @@ function updateSageScanStatusBar(editor, config, progress = getSageScanProgress(
   } else if (typeMateSageRestartStatusBar) {
     typeMateSageRestartStatusBar.hide();
   }
-  if (typeMateSageClearStatusBar && (progress.started || (progress.problemCount || 0) > 0)) {
+  if (typeMateSageClearStatusBar && showActions) {
     showStatusBarItem(typeMateSageClearStatusBar, {
       text: "$(clear-all)",
-      tooltip: "Очистить замечания ИИ-проверки в текущем файле.",
+      tooltip: "Сбросить прогресс и убрать отметки ИИ-проверки в текущем файле.",
       color: new vscode.ThemeColor("statusBar.foreground"),
     });
   } else if (typeMateSageClearStatusBar) {
@@ -565,85 +649,56 @@ function updateSageScanStatusBar(editor, config, progress = getSageScanProgress(
 }
 
 function formatSageScanStatusText(progress) {
+  const { scanned, total, problemCount = 0 } = progress;
   if (progress.active) {
-    const total = Math.max(0, Number(progress.total) || 0);
-    const scanned = Math.max(0, Number(progress.scanned) || 0);
-    const processingIndex = Number(progress.processingIndex);
-    if (progress.stallHint) {
-      return total > 0
-        ? `$(sync~spin) Перезапуск… ${Math.min(total, (Number.isFinite(processingIndex) && processingIndex >= 0 ? processingIndex : scanned) + 1)}/${total}`
-        : "$(sync~spin) Перезапуск…";
+    if (progress.stallHint) return "$(sync~spin) ИИ: ожидание…";
+    if (progress.processingIndex < 0 && progress.waitingSince) {
+      return progress.error
+        ? "$(sync~spin) ИИ: восстановление…"
+        : "$(sync~spin) ИИ: подготовка…";
     }
-    if (total > 0 && scanned === 0 && !(Number.isFinite(processingIndex) && processingIndex >= 0)) {
-      return "$(sync~spin) ИИ-проверка: подготовка…";
-    }
-    if (total > 0) {
-      const current =
-        Number.isFinite(processingIndex) && processingIndex >= 0
-          ? processingIndex + 1
-          : Math.min(total, scanned || 1);
-      return `$(sync~spin) ИИ-проверка: ${current}/${total}`;
-    }
-    return "$(sync~spin) ИИ-проверка…";
+    return `$(sync~spin) ИИ ${scanned}/${total}`;
   }
   if (progress.paused) {
-    const total = Math.max(0, Number(progress.total) || 0);
-    const scanned = Math.max(0, Number(progress.scanned) || 0);
-    if (total > 0) {
-      return `$(debug-pause) ИИ-проверка на паузе: ${Math.min(total, scanned)}/${total}`;
-    }
-    return "$(debug-pause) ИИ-проверка на паузе";
+    return `$(debug-pause) ИИ ${scanned}/${total}`;
+  }
+  if (progress.error) {
+    return scanned > 0 ? `$(error) ИИ ${scanned}/${total}` : "$(error) Сбой ИИ";
   }
   if (progress.completed) {
-    if (progress.error) {
-      return "$(circle-slash) Сбой ИИ-проверки";
-    }
-    const found = Math.max(0, Number(progress.problemCount) || 0);
-    return found > 0 ? `$(check) ИИ-проверка · ${found}` : "$(check) ИИ-проверка готова";
+    if (!total && !problemCount) return "$(info) ИИ: нет текста";
+    return problemCount > 0 ? `$(sparkle) ИИ-замечаний: ${problemCount}` : "$(check) ИИ: готово";
   }
   return "$(sparkle) ИИ-проверка";
 }
 
 function formatSageScanTooltip(progress) {
+  const checked = `Проверено фрагментов: ${progress.scanned}/${progress.total}.`;
   if (progress.active) {
-    const total = Math.max(0, Number(progress.total) || 0);
-    const scanned = Math.max(0, Number(progress.scanned) || 0);
-    const processingIndex = Number(progress.processingIndex);
-    const lines = ["Идёт проверка документа по абзацам."];
-    if (total > 0) {
-      const current =
-        Number.isFinite(processingIndex) && processingIndex >= 0
-          ? processingIndex + 1
-          : Math.min(total, Math.max(scanned, 1));
-      lines.push(`Абзац: ${current}/${total} (готово: ${scanned}).`);
-    }
+    let detail = progress.scope === "sentence" ? "Идёт ИИ-проверка по предложениям." : "Идёт ИИ-проверка по абзацам.";
     if (progress.stallHint) {
-      lines.push("Ответ слишком долгий — сервис перезапустится и перейдёт к следующему абзацу.");
-    } else if (scanned === 0 && !(Number.isFinite(processingIndex) && processingIndex >= 0)) {
-      lines.push("Запускаем сервис и загружаем модель.");
-      lines.push("Первый запуск обычно занимает 1–2 минуты.");
+      detail = "ИИ-проверка ждёт ответа сервиса. Это занимает больше времени, чем обычно.";
+    } else if (progress.processingIndex < 0 && progress.waitingSince) {
+      detail = progress.error ? "Восстанавливаем ИИ-проверку после сбоя." : "Готовим локальную модель к ИИ-проверке.";
     }
-    lines.push("Нажмите, чтобы приостановить проверку.");
-    return lines.join("\n");
+    return [detail, checked, "Нажмите, чтобы приостановить проверку. На паузе доступны перезапуск и сброс."].join("\n");
   }
   if (progress.paused) {
-    return [
-      "Проверка на паузе.",
-      `Проверено: ${progress.scanned}/${progress.total}.`,
-      "Нажмите, чтобы продолжить с места остановки.",
-    ].join("\n");
+    return ["ИИ-проверка на паузе.", checked, "Нажмите, чтобы продолжить с места остановки."].join("\n");
   }
   if (progress.completed) {
-    if (progress.error) {
-      return [
-        `Проверка завершилась со сбоем. ${progress.error}`,
-        "Нажмите, чтобы снова проверить пропущенные и изменённые абзацы.",
-        "Команда «Запустить ИИ-проверку заново» проверит документ с начала.",
-      ].join("\n");
+    if (!progress.error && !progress.total && !progress.problemCount) {
+      return "Нет подходящих фрагментов для ИИ-проверки. Добавьте текст и нажмите, чтобы проверить его.";
     }
+    const result = progress.scanned ? "ИИ-проверка завершена частично." : "Сбой ИИ-проверки.";
     return [
-      `Проверка завершена. Замечаний: ${progress.problemCount || 0}.`,
-      "Нажмите, чтобы проверить добавленные или изменённые абзацы.",
+      progress.error ? result + " " + progress.error : "ИИ-проверка завершена.",
+      `${checked} Замечаний: ${progress.problemCount || 0}.`,
+      progress.error
+        ? "Нажмите, чтобы снова проверить пропущенные и изменённые абзацы."
+        : progress.problemCount
+          ? "Нажмите, чтобы посмотреть правки, выбрать нужные и применить их."
+          : "Нажмите, чтобы проверить добавленные или изменённые абзацы.",
       "Команда «Запустить ИИ-проверку заново» проверит документ с начала.",
     ].join("\n");
   }
@@ -684,6 +739,7 @@ function hideAuxiliaryStatusBars() {
 }
 
 function disposeProblemStatusBars() {
+  setForegroundEditorTask();
   reviewActions = undefined;
   renderedReview = undefined;
   typeMateAutocorrectStatusBar = null;
@@ -694,6 +750,7 @@ function disposeProblemStatusBars() {
   typeMateProblemPrevStatusBar = null;
   typeMateProblemSkipStatusBar = null;
   typeMateProblemMenuStatusBar = null;
+  typeMateOtherProblemsStatusBar = null;
   typeMateSageScanStatusBar = null;
   typeMateSageRestartStatusBar = null;
   typeMateSageClearStatusBar = null;
@@ -712,6 +769,7 @@ module.exports = {
   formatSageRestartTooltip,
   resolveProblemStatusDisplayProblem,
   resolveArmedReviewProblem,
+  problemNavigationTargets,
   problemStatusDisplayModeLabel,
   getProblemStatusDisplayMode,
   isProblemStatusDisplayModeLast,

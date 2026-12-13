@@ -47,7 +47,7 @@ def request_once(endpoint: dict[str, Any], payload: dict[str, Any], timeout: flo
     raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
     if not raw:
         raise RuntimeError("Sage service returned an empty response.")
-    return json.loads(raw.splitlines()[0])
+    return json.loads(raw.partition("\n")[0])
 
 
 def main() -> int:
@@ -70,11 +70,9 @@ def main() -> int:
         sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
         return 0 if response.get("ok") and response.get("ready") else 1
 
-    texts: list[str] = []
-    if args.input:
-        texts = Path(args.input).read_text(encoding="utf-8").splitlines()
-    else:
-        texts = sys.stdin.read().splitlines()
+    source = Path(args.input).read_text(encoding="utf-8") if args.input else sys.stdin.read()
+    # A Unicode line separator inside a cue must not shift the remaining results.
+    texts = source.removesuffix("\n").split("\n") if source else []
 
     response = request_once(
         endpoint,
@@ -86,8 +84,11 @@ def main() -> int:
         return 1
 
     results = response.get("results")
-    if not isinstance(results, list):
-        print("Sage response did not include batch results.", file=sys.stderr)
+    if not isinstance(results, list) or len(results) != len(texts) or any(
+        not isinstance(item, dict) or not item.get("ok") or item.get("original") != text
+        for item, text in zip(results, texts)
+    ):
+        print("Sage returned failed, missing or mismatched batch results.", file=sys.stderr)
         return 1
 
     lines = [json.dumps(item, ensure_ascii=False) for item in results]

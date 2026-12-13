@@ -1,22 +1,23 @@
 const net = require("net");
+const os = require("os");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const {
   getTypeMateDataDir,
   getTypeMateRuntimeDir,
+  getSagePythonCommand,
   readSageServerEndpoint,
 } = require("./typemate-paths");
 
 const DEFAULT_MODEL_ID = "ai-forever/sage-fredt5-distilled-95m";
 const SAGE_REQUEST_PRIORITY_BACKGROUND = 10;
 const DEFAULT_SAGE_REQUEST_TIMEOUT_MS = 45000;
-const DEFAULT_SAGE_BATCH_SIZE = 1;
+const DEFAULT_SAGE_BATCH_SIZE = 4;
 const MIN_SAGE_BATCH_SIZE = 1;
 const MAX_SAGE_BATCH_SIZE = 32;
 const DEFAULT_SAGE_THREADS = "auto";
 const DEFAULT_SAGE_PROCESS_PRIORITY = "normal";
-const SAGE_TIER_ACCURATE = "accurate";
 const SAGE_STARTUP_WAIT_MS = 300000;
 const SAGE_COLD_START_WAIT_MS = 180000;
 
@@ -30,7 +31,6 @@ let serviceState = {
   processPriority: DEFAULT_SAGE_PROCESS_PRIORITY,
   pythonCommand: "",
   scriptPath: "",
-  onReadyListeners: new Set(),
   useTcp: false,
   tcpEndpoint: null,
   child: null,
@@ -109,28 +109,12 @@ function configureSageCorrectionService(config = {}) {
   if (config.scriptPath) {
     serviceState.scriptPath = config.scriptPath;
   }
-  if (typeof config.onServiceReady === "function") {
-    serviceState.onReadyListeners.add(config.onServiceReady);
-  }
-}
-
-function notifySageServiceReady() {
-  for (const listener of serviceState.onReadyListeners) {
-    try {
-      listener();
-    } catch (error) {
-      console.warn("TypeMate Sage: onServiceReady listener failed", error);
-    }
-  }
 }
 
 function resolvePythonCommand(configured) {
-  if (configured) {
-    return configured;
-  }
-  if (process.env.TYPEMATE_PYTHON) {
-    return process.env.TYPEMATE_PYTHON;
-  }
+  if (configured) return configured;
+  const command = getSagePythonCommand();
+  if (command && (!path.isAbsolute(command) || fs.existsSync(command))) return command;
   return process.platform === "win32" ? "pyw -3" : "python3";
 }
 
@@ -302,14 +286,10 @@ function applyWindowsSageProcessPriorityToPid(pid, priority = DEFAULT_SAGE_PROCE
     return;
   }
   const normalized = normalizeSageProcessPriority(priority);
-  const priorityClass = normalized === "idle" ? "Idle" : normalized === "belowNormal" ? "BelowNormal" : "Normal";
-  const command = `$p = Get-Process -Id ${numericPid} -ErrorAction SilentlyContinue; if ($p) { $p.PriorityClass = '${priorityClass}' }`;
+  const { PRIORITY_LOW, PRIORITY_BELOW_NORMAL, PRIORITY_NORMAL } = os.constants.priority;
+  const value = normalized === "idle" ? PRIORITY_LOW : normalized === "belowNormal" ? PRIORITY_BELOW_NORMAL : PRIORITY_NORMAL;
   try {
-    const prioritySetter = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], {
-      windowsHide: true,
-      stdio: "ignore",
-    });
-    prioritySetter.unref();
+    os.setPriority(numericPid, value);
   } catch {
     // Process priority is a best-effort responsiveness guard.
   }
@@ -356,84 +336,29 @@ function bounceSharedSageServerAfterStuckRequest() {
   invalidateTcpEndpoint();
 }
 
-function listSageServerPids() {
-  if (process.platform !== "win32") {
-    const child = serviceState.child;
-    return child && child.pid ? [child.pid] : [];
-  }
-  try {
-    const { execFileSync } = require("child_process");
-    const output = execFileSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'sage-correction-server' } | Select-Object -ExpandProperty ProcessId",
-      ],
-      { encoding: "utf8", windowsHide: true, timeout: 4000 },
-    );
-    return String(output || "")
-      .split(/\r?\n/u)
-      .map((line) => Number(line.trim()) || 0)
-      .filter((pid) => pid > 0);
-  } catch {
-    return [];
-  }
-}
-
 function findLiveForeignSageServerPid() {
-  const ownPid = serviceState.child && serviceState.child.pid ? Number(serviceState.child.pid) : 0;
-  for (const pid of listSageServerPids()) {
-    if (pid && pid !== ownPid && isProcessAlive(pid)) {
-      return pid;
-    }
-  }
-  return 0;
+  // Only the owner of this profile's endpoint or startup lock is a peer.
+  const pid = readSageStartingLock()?.pid || readSageServerEndpoint()?.pid;
+  return pid && pid !== serviceState.child?.pid && isProcessAlive(pid) ? pid : 0;
 }
 
-async function startSharedSageServer(stopGeneration = serviceState.stopGeneration) {
+async function startSharedSageServer(stopGeneration) {
+  if (serviceState.child || findLiveForeignSageServerPid()) {
+    return waitForSharedServer(SAGE_STARTUP_WAIT_MS, 250, stopGeneration);
+  }
   const scriptPath = resolveServerScript(serviceState.scriptPath);
   if (!scriptPath || !fs.existsSync(scriptPath)) {
     return false;
   }
-
-  // Another TypeMate process (AHK or a prior editor host) may already be loading.
-  // Wait for that instance instead of spawning a second 1–3GB model copy.
-  const existingStarter = readSageStartingLock();
-  if (existingStarter) {
-    return waitForSharedServer(SAGE_STARTUP_WAIT_MS, 500, stopGeneration);
-  }
-  if (await tryAttachSharedServer(stopGeneration)) {
-    return true;
-  }
-  const foreignPid = findLiveForeignSageServerPid();
-  if (foreignPid) {
-    return waitForSharedServer(SAGE_STARTUP_WAIT_MS, 500, stopGeneration);
-  }
-
   try {
-    const endpointPath = resolveSageEndpointFilePath();
-    const endpoint = readSageServerEndpoint();
-    if (endpoint && endpoint.pid && isProcessAlive(endpoint.pid)) {
-      return waitForSharedServer(SAGE_STARTUP_WAIT_MS, 500, stopGeneration);
-    }
-    // Never delete a live peer's starting lock — that used to unlock a second
-    // 1–3GB model load racing the first.
-    if (readSageStartingLock() || findLiveForeignSageServerPid()) {
-      return waitForSharedServer(SAGE_STARTUP_WAIT_MS, 500, stopGeneration);
-    }
-    try {
-      fs.unlinkSync(endpointPath);
-    } catch {
-      // Ignore missing or locked stale endpoint files.
-    }
-    spawnSharedSageServerProcess(scriptPath, endpointPath);
+    // Python claims an exclusive startup lock before importing torch. Even
+    // if AHK starts at the same time, only the lock owner loads the model.
+    spawnSharedSageServerProcess(scriptPath);
   } catch (error) {
     console.warn("TypeMate Sage: failed to start shared server", error);
     return false;
   }
-
-  return waitForSharedServer(SAGE_COLD_START_WAIT_MS, 500, stopGeneration);
+  return waitForSharedServer(SAGE_COLD_START_WAIT_MS, 250, stopGeneration);
 }
 
 function spawnSharedSageServerProcess(scriptPath, endpointFilePath = resolveSageEndpointFilePath()) {
@@ -463,11 +388,12 @@ function spawnSharedSageServerProcess(scriptPath, endpointFilePath = resolveSage
     "--threads",
     threads,
   ];
-  const parts = resolvePythonSpawnParts(serviceState.pythonCommand || process.env.TYPEMATE_PYTHON || "");
+  const parts = resolvePythonSpawnParts(serviceState.pythonCommand);
   const child = spawn(parts[0], [...parts.slice(1), ...args], options);
   serviceState.child = child;
   applyWindowsSageProcessPriority(child, serviceState.processPriority);
-  child.once("exit", () => {
+  child.once("error", (error) => console.warn("TypeMate Sage: could not launch Python", error));
+  child.once("close", () => {
     if (serviceState.child === child) {
       serviceState.child = null;
     }
@@ -478,6 +404,7 @@ function spawnSharedSageServerProcess(scriptPath, endpointFilePath = resolveSage
 
 function readTcpLine(socket, timeoutMs) {
   return new Promise((resolve, reject) => {
+    socket.setEncoding("utf8");
     let buffer = "";
     const timer = setTimeout(() => {
       socket.destroy();
@@ -489,7 +416,7 @@ function readTcpLine(socket, timeoutMs) {
         return;
       }
       clearTimeout(timer);
-      socket.off("error", onError);
+      socket.off("data", onData);
       try {
         resolve(JSON.parse(buffer.split("\n")[0]));
       } catch (error) {
@@ -500,6 +427,7 @@ function readTcpLine(socket, timeoutMs) {
       clearTimeout(timer);
       reject(error);
     };
+    socket.once("end", () => onError(new Error("Sage connection closed.")));
     socket.on("data", onData);
     socket.on("error", onError);
   });
@@ -637,22 +565,17 @@ async function waitForSharedServer(maxWaitMs = 60000, intervalMs = 500, stopGene
     if (await tryAttachSharedServer(stopGeneration)) {
       return true;
     }
+    if (!serviceState.child && !findLiveForeignSageServerPid()) {
+      return false;
+    }
     await new Promise((resolve) => setTimeout(resolve, Math.max(100, Number(intervalMs) || 500)));
   }
   return false;
 }
 
-function scheduleBackgroundSharedServerAttach(maxWaitMs = 120000, stopGeneration = serviceState.stopGeneration) {
-  void waitForSharedServer(maxWaitMs, 500, stopGeneration).then((attached) => {
-    if (attached && serviceState.stopGeneration === stopGeneration) {
-      notifySageServiceReady();
-    }
-  });
-}
-
 async function tryAttachSharedServer(stopGeneration = serviceState.stopGeneration) {
   const endpoint = readSageServerEndpoint();
-  if (!endpoint || !endpoint.port) {
+  if (!endpoint?.port || (endpoint.pid && !isProcessAlive(endpoint.pid))) {
     return false;
   }
   const alive = await pingTcpEndpoint(endpoint);
@@ -662,20 +585,12 @@ async function tryAttachSharedServer(stopGeneration = serviceState.stopGeneratio
   if (!alive) {
     return false;
   }
-  const wasReady = serviceState.ready;
-  const endpointChanged =
-    !serviceState.tcpEndpoint ||
-    serviceState.tcpEndpoint.port !== endpoint.port ||
-    serviceState.tcpEndpoint.token !== endpoint.token;
   serviceState.useTcp = true;
   serviceState.tcpEndpoint = endpoint;
   serviceState.ready = true;
   serviceState.lastReadyAt = Date.now();
   if (endpoint.pid) {
     applyWindowsSageProcessPriorityToPid(endpoint.pid, serviceState.processPriority);
-  }
-  if (!wasReady || endpointChanged) {
-    notifySageServiceReady();
   }
   return true;
 }
@@ -709,51 +624,16 @@ function ensureSageCorrectionService() {
     return serviceState.starting;
   }
 
-  serviceState.starting = (async () => {
-    const stopGeneration = serviceState.stopGeneration;
-    if (await tryAttachSharedServer(stopGeneration)) {
-      serviceState.starting = null;
-      return true;
-    }
-
-    const starter = readSageStartingLock();
-    if (starter) {
-      const attached = await waitForSharedServer(SAGE_STARTUP_WAIT_MS, 500, stopGeneration);
-      serviceState.starting = null;
-      return attached;
-    }
-    if (findLiveForeignSageServerPid()) {
-      const attached = await waitForSharedServer(SAGE_STARTUP_WAIT_MS, 500, stopGeneration);
-      serviceState.starting = null;
-      return attached;
-    }
-
-    for (let attempt = 0; attempt < 16 && serviceState.stopGeneration === stopGeneration; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      if (await tryAttachSharedServer(stopGeneration)) {
-        serviceState.starting = null;
-        return true;
-      }
-      if (readSageStartingLock() || findLiveForeignSageServerPid()) {
-        const attached = await waitForSharedServer(SAGE_STARTUP_WAIT_MS, 500, stopGeneration);
-        serviceState.starting = null;
-        return attached;
-      }
-    }
-    if (serviceState.stopGeneration !== stopGeneration) {
-      serviceState.starting = null;
-      return false;
-    }
-    if (await startSharedSageServer(stopGeneration)) {
-      serviceState.starting = null;
-      return true;
-    }
-    scheduleBackgroundSharedServerAttach(SAGE_STARTUP_WAIT_MS, stopGeneration);
-    serviceState.starting = null;
-    return false;
-  })();
-
-  return serviceState.starting;
+  const stopGeneration = serviceState.stopGeneration;
+  const starting = (async () => {
+    if (await tryAttachSharedServer(stopGeneration)) return true;
+    if (stopGeneration !== serviceState.stopGeneration) return false;
+    return startSharedSageServer(stopGeneration);
+  })().finally(() => {
+    if (serviceState.starting === starting) serviceState.starting = null;
+  });
+  serviceState.starting = starting;
+  return starting;
 }
 
 function getSageRequestTimeoutMs(config) {
@@ -779,7 +659,7 @@ function requestSageCorrections(texts, timeoutMs = DEFAULT_SAGE_REQUEST_TIMEOUT_
   return enqueueSageRequest(async () => {
     if (items.length === 1) {
       return requestSageCorrection(
-        { action: "correct", text: items[0], tier: SAGE_TIER_ACCURATE },
+        { action: "correct", text: items[0] },
         timeoutMs,
         true,
         false,
@@ -791,7 +671,7 @@ function requestSageCorrections(texts, timeoutMs = DEFAULT_SAGE_REQUEST_TIMEOUT_
     for (let index = 0; index < items.length; index += chunkSize) {
       const chunk = items.slice(index, index + chunkSize);
       const batch = await requestSageCorrection(
-        { action: "correct_batch", texts: chunk, tier: SAGE_TIER_ACCURATE },
+        { action: "correct_batch", texts: chunk },
         timeoutMs,
         true,
         false,
@@ -800,10 +680,16 @@ function requestSageCorrections(texts, timeoutMs = DEFAULT_SAGE_REQUEST_TIMEOUT_
         results.push(...batch.results);
         continue;
       }
+      // A timed-out worker has already been disconnected. Let the scan
+      // recover once, without starting a new worker per item under its deadline.
+      if (!serviceState.ready) {
+        const error = batch?.error || "Sage service is not ready.";
+        return results.concat(items.slice(index).map(() => ({ ok: false, error })));
+      }
       for (const text of chunk) {
         results.push(
           await requestSageCorrection(
-            { action: "correct", text, tier: SAGE_TIER_ACCURATE },
+            { action: "correct", text },
             timeoutMs,
             true,
             false,
@@ -822,7 +708,6 @@ function requestSageCorrection(
   useQueue = true,
   priority = SAGE_REQUEST_PRIORITY_BACKGROUND,
 ) {
-  const effectivePayload = payload && payload.tier ? payload : { ...payload, tier: SAGE_TIER_ACCURATE };
   const run = () =>
     ensureSageCorrectionService().then(async (ready) => {
       if (!ready) {
@@ -831,7 +716,7 @@ function requestSageCorrection(
 
       if (serviceState.useTcp && serviceState.tcpEndpoint) {
         const id = `req-${serviceState.nextRequestId++}`;
-        const response = await requestSageViaTcp(serviceState.tcpEndpoint, { ...effectivePayload, id }, timeoutMs);
+        const response = await requestSageViaTcp(serviceState.tcpEndpoint, { ...payload, id }, timeoutMs);
         if (response && response.ok) {
           serviceState.lastReadyAt = Date.now();
         }
@@ -842,7 +727,7 @@ function requestSageCorrection(
             const retryId = `req-${serviceState.nextRequestId++}`;
             const retryResponse = await requestSageViaTcp(
               serviceState.tcpEndpoint,
-              { ...effectivePayload, id: retryId },
+              { ...payload, id: retryId },
               timeoutMs,
             );
             if (retryResponse && retryResponse.ok) {

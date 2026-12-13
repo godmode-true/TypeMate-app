@@ -6,6 +6,7 @@ const { normalizeRussianQuotesInText } = require("./russian-quotes");
 const { normalizeSentenceInitialCapitalizationInText } = require("./capitalization-word-rules");
 const { buildEllipsisNormalizationTextEdits } = require("./ellipsis-correction");
 const { persistProblemReviewProgress } = require("./problem-review-state");
+const { shouldScanDocument } = require("./problem-shared");
 const { isSingleTypingChange } = require("./text-char-utils");
 const { getTypeMateDataDir } = require("./typemate-paths");
 const { interruptTypingSpaceSequence } = require("./typing-corrections");
@@ -17,7 +18,7 @@ const editedSaveLines = new WeakMap();
 const editsAwaitingDirtyState = new WeakMap();
 const saveNormalizationPlans = new WeakMap();
 const recentSaveNormalization = new WeakMap();
-const editorSelectionVersions = new WeakMap();
+const editorSelections = new WeakMap();
 
 let handlersConfig = {
   updateActiveLineStartContext: () => {},
@@ -160,17 +161,14 @@ function revealCaretInEditor(editor, document, caret, enteredNewLine) {
   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
 }
 
-function completesRussianWord(event) {
+function shouldRefreshDecorationsImmediately(event) {
   const { document, contentChanges } = event;
-  if (contentChanges.length !== 1 || !isTranscriptDocument(document) ||
-      vscode.window.activeTextEditor?.document !== document) {
-    return false;
-  }
-  const { text, range: { start } } = contentChanges[0];
-  const boundary = text === "\r\n" || (text.length === 1 && /[\s.,!?…:;]/u.test(text));
-  return boundary && start.character > 0 &&
-    /[а-яё]/iu.test(document.lineAt(start.line).text[start.character - 1]) &&
-    vscode.workspace.getConfiguration("typemate").get("russianSpellingEnabled", true);
+  if (vscode.window.activeTextEditor?.document !== document || !shouldScanDocument(document)) return false;
+  // Coalesce letters of a word in progress. Speaker expansion, deletion,
+  // replacement, undo and word boundaries should paint on the next turn.
+  if (event.reason !== undefined || contentChanges.length !== 1) return true;
+  const { text, rangeLength } = contentChanges[0];
+  return rangeLength > 0 || !/^[\p{L}\p{M}\p{N}]$/u.test(text);
 }
 
 function rememberSaveNormalization(document, edits) {
@@ -264,7 +262,7 @@ function handleDocumentChange(event) {
     handlersConfig.clearSubtitleCorrectionOffer(event.document);
     return;
   }
-  const immediateDecorations = completesRussianWord(event);
+  const immediateDecorations = shouldRefreshDecorationsImmediately(event);
   runDocumentChangeTask("schedule document decorations update", () => {
     handlersConfig.scheduleDocumentDecorationsUpdate(document, { immediate: immediateDecorations });
   });
@@ -387,6 +385,8 @@ function handleConfigurationChange(event) {
   }
   if (
     event.affectsConfiguration("typemate.repeatedWordHighlightEnabled") ||
+    event.affectsConfiguration("typemate.speakerNameCheckEnabled") ||
+    event.affectsConfiguration("typemate.singleLetterWordCheckEnabled") ||
     event.affectsConfiguration("typemate.repeatedWordIgnorePairs") ||
     event.affectsConfiguration("typemate.duplicateSpeakerHighlightEnabled") ||
     event.affectsConfiguration("typemate.paragraphPunctuationCheckEnabled") ||
@@ -448,12 +448,19 @@ function handleWindowStateChange(event) {
 }
 
 function registerEditorEventHandlers(context) {
+  function rememberSelection(editor, selections = editor.selections) {
+    editorSelections.set(editor, {
+      version: editor.document.version,
+      selection: selections?.length === 1 ? selections[0] : undefined,
+    });
+  }
+
   const activeEditor = vscode.window.activeTextEditor;
-  if (activeEditor) editorSelectionVersions.set(activeEditor, activeEditor.document.version);
+  if (activeEditor) rememberSelection(activeEditor);
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       interruptTypingSpaceSequence();
-      if (editor) editorSelectionVersions.set(editor, editor.document.version);
+      if (editor) rememberSelection(editor);
       handlersConfig.clearVisibleInlineCompletion();
       handlersConfig.clearInlineSubtitleContext();
       handlersConfig.updateActiveLineStartContext();
@@ -462,7 +469,7 @@ function registerEditorEventHandlers(context) {
       handlersConfig.updateHotstringHintUi();
       handlersConfig.updateProblemStatusBars();
       handlersConfig.scheduleVlcSelectionSeekStatusBarUpdate(editor);
-      handlersConfig.scheduleDocumentDecorationsUpdate();
+      handlersConfig.scheduleDocumentDecorationsUpdate(undefined, { immediate: true });
       handlersConfig.updateInlineCompletionPrefetch({ forceRefresh: true });
     }),
     vscode.window.onDidChangeVisibleTextEditors(() => {
@@ -471,8 +478,9 @@ function registerEditorEventHandlers(context) {
     }),
     vscode.window.onDidChangeTextEditorSelection((event) => {
       const { textEditor } = event;
-      const previousVersion = editorSelectionVersions.get(textEditor);
-      editorSelectionVersions.set(textEditor, textEditor.document.version);
+      const previous = editorSelections.get(textEditor);
+      const previousVersion = previous?.version;
+      rememberSelection(textEditor, event.selections);
       handlersConfig.reconcileSubtitleCorrectionSelection(event);
       // Preserve the exact rendered candidate while normal typing advances its
       // prefix; cursor motion, multi-cursor selection, and unrelated edits still
@@ -504,7 +512,10 @@ function registerEditorEventHandlers(context) {
       handlersConfig.updateTypeMateGhostSuggestion();
       handlersConfig.updateHotstringHintUi();
       handlersConfig.updateProblemStatusBars();
-      handlersConfig.scheduleDocumentDecorationsUpdate();
+      handlersConfig.scheduleDocumentDecorationsUpdate(textEditor.document, {
+        immediate: event.selections.length === 1 && event.selections[0].isEmpty &&
+          previous?.selection?.active.line !== event.selections[0].active.line,
+      });
       // Ctrl+Right / click jumps must never partially accept a ghost. Retire the
       // old offer, then show a fresh one for the new caret (Tab-only accept).
       runDocumentChangeTask("rearm inline completion on caret move", () => {
@@ -526,7 +537,7 @@ function registerEditorEventHandlers(context) {
       handlersConfig.scheduleDocumentDecorationsUpdate(document);
     }),
     vscode.workspace.onDidChangeConfiguration((event) => handleConfigurationChange(event)),
-    vscode.window.onDidChangeWindowState((event) => handleWindowStateChange(event)),
+    vscode.window.onDidChangeWindowState(handleWindowStateChange),
   );
 }
 

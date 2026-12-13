@@ -51,52 +51,15 @@ class HotstringEditor {
             json .= '"source":"' this.JsonEscape(source) '",'
         json .= '"ok":' (ok ? "true" : "false") ","
         json .= '"message":"' this.JsonEscape(message) '",'
-        json .= '"featureEnabled":' (HotstringSettings.IsFeatureEnabled() ? "true" : "false") ","
         json .= '"query":"' this.JsonEscape(query) '",'
         json .= '"categories":' this.CategoriesJson() ","
         json .= '"archivedCategories":' this.ArchivedCategoriesJson() ","
         json .= '"results":[],'
         json .= '"searchEntries":' this.DashboardEntriesJson(searchEntries) ","
+        if (entries.Length != searchEntries.Length)
+            json .= '"categoryEntries":' this.DashboardEntriesJson(entries) ","
         json .= '"conflictTotal":' conflicts.total ","
         json .= '"conflictGroups":' this.ConflictGroupsJson(conflicts.groups)
-        json .= "}"
-        return json
-    }
-
-    static DashboardEntryAddedJson(categoryId, entry, entryCount, encodedQuery := "", ok := true, message := "") {
-        query := this.UrlDecode(encodedQuery)
-        category := this.CategoryInfo(categoryId)
-
-        json := "{"
-        json .= '"type":"hotstringDashboardEntryAdded",'
-        json .= '"ok":' (ok ? "true" : "false") ","
-        json .= '"message":"' this.JsonEscape(message) '",'
-        json .= '"query":"' this.JsonEscape(query) '",'
-        json .= '"category":' this.CategorySummaryJson(category, false, entryCount) ","
-        if IsObject(entry)
-            json .= '"entry":' this.DashboardEntryJson(entry)
-        else
-            json .= '"entry":null'
-        json .= "}"
-        return json
-    }
-
-    static DashboardEntriesAddedJson(categoryId, entries, entryCount, encodedQuery := "", ok := true, message := "") {
-        query := this.UrlDecode(encodedQuery)
-        category := this.CategoryInfo(categoryId)
-        primaryEntry := entries.Length > 0 ? entries[1] : ""
-
-        json := "{"
-        json .= '"type":"hotstringDashboardEntryAdded",'
-        json .= '"ok":' (ok ? "true" : "false") ","
-        json .= '"message":"' this.JsonEscape(message) '",'
-        json .= '"query":"' this.JsonEscape(query) '",'
-        json .= '"category":' this.CategorySummaryJson(category, false, entryCount) ","
-        if IsObject(primaryEntry)
-            json .= '"entry":' this.DashboardEntryJson(primaryEntry) ","
-        else
-            json .= '"entry":null,'
-        json .= '"entries":' this.DashboardEntriesJson(entries)
         json .= "}"
         return json
     }
@@ -108,7 +71,6 @@ class HotstringEditor {
         json .= '"type":"hotstringDashboard",'
         json .= '"ok":true,'
         json .= '"message":"",'
-        json .= '"featureEnabled":' (HotstringSettings.IsFeatureEnabled() ? "true" : "false") ","
         json .= '"query":"",'
         json .= '"categories":' this.CategoriesJson() ","
         json .= '"archivedCategories":' this.ArchivedCategoriesJson() ","
@@ -165,7 +127,6 @@ class HotstringEditor {
 
         filePath := ""
         addedEntry := ""
-        entryCount := 0
         added := this.AddEntryToCategoryFile(
             categoryId,
             abbr,
@@ -173,19 +134,19 @@ class HotstringEditor {
             options,
             &filePath,
             &addedEntry,
-            &entryCount,
             "Такое сокращение уже есть в этой категории: "
         )
         if !added.ok
             return this.DashboardJson(encodedQuery, false, added.message)
 
-        this.AfterEntryAdded(categoryId, filePath, addedEntry)
-        this.HydrateDashboardEntry(addedEntry, categoryId)
-        return this.DashboardEntryAddedJson(categoryId, addedEntry, entryCount, encodedQuery, true, successMessage)
+        this.RememberAddedEntries([addedEntry])
+        this.AfterEntryAdded(categoryId, filePath)
+        ; Sorting changes the line ids of existing entries as well.
+        return this.DashboardJson(encodedQuery, true, successMessage)
     }
 
     static AddDashboardEntries(categoryId, encodedAbbrs, encodedReplacement, encodedOptions, encodedQuery := "",
-        successMessage := "Сокращения добавлены.") {
+        successMessage := "Сокращения добавлены.", previous := unset) {
         if (categoryId = "")
             categoryId := HotstringSettings.DefaultCategoryId()
         abbrs := this.DecodeDelimitedList(encodedAbbrs)
@@ -201,7 +162,6 @@ class HotstringEditor {
 
         filePath := ""
         addedEntries := []
-        entryCount := 0
         added := this.AddEntriesToCategoryFile(
             categoryId,
             prepared.abbrs,
@@ -209,20 +169,18 @@ class HotstringEditor {
             options,
             &filePath,
             &addedEntries,
-            &entryCount,
             "Такое сокращение уже есть в этой категории: "
         )
         if !added.ok
             return this.DashboardJson(encodedQuery, false, added.message)
 
-        for entry in addedEntries
-            this.HydrateDashboardEntry(entry, categoryId)
+        this.RememberAddedEntries(addedEntries, previous?)
         if (addedEntries.Length > 0)
-            this.AfterEntryAdded(categoryId, filePath, addedEntries[1])
-        return this.DashboardEntriesAddedJson(categoryId, addedEntries, entryCount, encodedQuery, true, successMessage)
+            this.AfterEntryAdded(categoryId, filePath)
+        return this.DashboardJson(encodedQuery, true, successMessage)
     }
 
-    static AddEntryToCategoryFile(categoryId, abbr, replacement, options, &filePath, &addedEntry, &entryCount,
+    static AddEntryToCategoryFile(categoryId, abbr, replacement, options, &filePath, &addedEntry,
         duplicatePrefix) {
         filePath := this.CategoryFile(categoryId)
         lines := this.ReadLines(filePath)
@@ -237,7 +195,6 @@ class HotstringEditor {
         this.SortHotstringFile(filePath, categoryId)
 
         entries := this.ParseFile(filePath, categoryId)
-        entryCount := entries.Length
         addedEntry := this.FindAddedEntry(entries, abbr, replacement, options)
         if !IsObject(addedEntry)
             return { ok: false, message: "Сокращение записано, но не удалось прочитать его из файла." }
@@ -304,14 +261,13 @@ class HotstringEditor {
         }
 
         addedEntries := this.ParseFile(filePath, category.id)
-        for entry in addedEntries
-            this.HydrateDashboardEntry(entry, category.id)
+        this.RememberAddedEntries(addedEntries)
         if (addedEntries.Length > 0)
-            this.AfterEntryAdded(category.id, filePath, addedEntries[1])
+            this.AfterEntryAdded(category.id, filePath)
         message := preparedAbbrs.abbrs.Length = 1
             ? "Категория создана, сокращение добавлено."
             : "Категория создана, сокращения добавлены."
-        return this.DashboardEntriesAddedJson(category.id, addedEntries, addedEntries.Length, encodedQuery, true, message)
+        return this.DashboardJson(encodedQuery, true, message)
     }
 
     static AddEntry(categoryId, encodedAbbr, encodedReplacement, encodedOptions) {
@@ -332,7 +288,6 @@ class HotstringEditor {
 
         filePath := ""
         addedEntry := ""
-        entryCount := 0
         added := this.AddEntryToCategoryFile(
             categoryId,
             abbr,
@@ -340,13 +295,13 @@ class HotstringEditor {
             options,
             &filePath,
             &addedEntry,
-            &entryCount,
             "Такое сокращение уже есть в этой теме: "
         )
         if !added.ok
             return this.CategoryJson(categoryId, false, added.message)
 
-        rebuildStarted := this.AfterEntryAdded(categoryId, filePath, addedEntry)
+        this.RememberAddedEntries([addedEntry])
+        rebuildStarted := this.AfterEntryAdded(categoryId, filePath)
         return this.CategoryJson(categoryId, true, "Сокращение добавлено.", rebuildStarted)
     }
 
@@ -364,7 +319,6 @@ class HotstringEditor {
 
         filePath := ""
         addedEntries := []
-        entryCount := 0
         added := this.AddEntriesToCategoryFile(
             categoryId,
             prepared.abbrs,
@@ -372,15 +326,15 @@ class HotstringEditor {
             options,
             &filePath,
             &addedEntries,
-            &entryCount,
             "Такое сокращение уже есть в этой теме: "
         )
         if !added.ok
             return this.CategoryJson(categoryId, false, added.message)
 
+        this.RememberAddedEntries(addedEntries)
         rebuildStarted := false
         if (addedEntries.Length > 0)
-            rebuildStarted := this.AfterEntryAdded(categoryId, filePath, addedEntries[1])
+            rebuildStarted := this.AfterEntryAdded(categoryId, filePath)
         return this.CategoryJson(categoryId, true, "Сокращения добавлены.", rebuildStarted)
     }
 
@@ -438,7 +392,7 @@ class HotstringEditor {
             return this.DashboardJson(encodedQuery, false, removed.message)
 
         return this.AddDashboardEntries(targetCategoryId, encodedAbbrs, encodedReplacement, encodedOptions, encodedQuery,
-            "Сокращения перенесены.")
+            "Сокращения перенесены.", removed.entries)
     }
 
     static MoveDashboardEntry(sourceCategoryId, entryId, targetCategoryId, encodedAbbr, encodedReplacement,
@@ -484,6 +438,7 @@ class HotstringEditor {
         this.WriteLines(targetFilePath, targetLines)
         this.SortHotstringFile(sourceFilePath, sourceCategoryId)
         this.SortHotstringFile(targetFilePath, targetCategoryId)
+        this.RememberAddedEntries([{categoryId: targetCategoryId, abbr: abbr}], [sourceEntry])
         this.AfterSourceChanged(sourceCategoryId, sourceFilePath)
         this.AfterSourceChanged(targetCategoryId, targetFilePath)
         return this.DashboardJson(encodedQuery, true, "Сокращение перенесено.")
@@ -517,6 +472,7 @@ class HotstringEditor {
         lines[entry.line] := this.HotstringLine(options, abbr, replacement)
         this.WriteLines(filePath, lines)
         this.SortHotstringFile(filePath, categoryId)
+        this.RememberAddedEntries([{categoryId: categoryId, abbr: abbr}], [entry])
         rebuildStarted := this.AfterSourceChanged(categoryId, filePath)
         return this.EntryActionJson(categoryId, asDashboard, encodedQuery, true, "Изменения сохранены.", rebuildStarted
         )
@@ -548,6 +504,7 @@ class HotstringEditor {
         lines.RemoveAt(entry.line)
         this.WriteLines(filePath, lines)
         this.SortHotstringFile(filePath, categoryId)
+        this.RememberAddedEntries([], [entry])
         rebuildStarted := this.AfterSourceChanged(categoryId, filePath)
         return this.EntryActionJson(categoryId, asDashboard, encodedQuery, true, "Сокращение удалено.", rebuildStarted)
     }
@@ -588,7 +545,6 @@ class HotstringEditor {
             return { ok: false, message: added.message }
 
         HotstringRuntime.ApplyCategoryOverride(category.id, filePath)
-        HotstringGuard.LoadAbbreviations()
         return { ok: true, message: "Тема создана.", category: category }
     }
 
@@ -600,8 +556,6 @@ class HotstringEditor {
         if !archived.ok
             return this.DashboardJson(encodedQuery, false, archived.message)
 
-        HotstringRuntime.DisableAppliedCategory(categoryId)
-        HotstringGuard.LoadAbbreviations()
         return this.DashboardJson(encodedQuery, true, archived.message)
     }
 
@@ -616,7 +570,6 @@ class HotstringEditor {
         filePath := HotstringRuntime.EnsureUserCategoryFile(categoryId)
         if (filePath != "" && FileExist(filePath))
             HotstringRuntime.ApplyCategoryOverride(categoryId, filePath)
-        HotstringGuard.LoadAbbreviations()
         return this.DashboardJson(encodedQuery, true, restored.message)
     }
 
@@ -628,7 +581,6 @@ class HotstringEditor {
         if !deleted.ok
             return this.DashboardJson(encodedQuery, false, deleted.message)
 
-        HotstringGuard.LoadAbbreviations()
         return this.DashboardJson(encodedQuery, true, deleted.message)
     }
 
@@ -1115,7 +1067,7 @@ class HotstringEditor {
         return ""
     }
 
-    static AddEntriesToCategoryFile(categoryId, abbrs, replacement, options, &filePath, &addedEntries, &entryCount,
+    static AddEntriesToCategoryFile(categoryId, abbrs, replacement, options, &filePath, &addedEntries,
         duplicatePrefix) {
         filePath := this.CategoryFile(categoryId)
         lines := this.ReadLines(filePath)
@@ -1136,7 +1088,6 @@ class HotstringEditor {
         this.SortHotstringFile(filePath, categoryId)
 
         entries := this.ParseFile(filePath, categoryId)
-        entryCount := entries.Length
         addedEntries := []
         for abbr in abbrs {
             addedEntry := this.FindAddedEntry(entries, abbr, replacement, options)
@@ -1156,9 +1107,12 @@ class HotstringEditor {
         entries := this.ParseLines(lines, categoryId, filePath)
         excludedIds := this.EntryIdSet(entryIds)
         linesToRemove := []
+        removedEntries := []
         for entry in entries {
-            if (entry.editable && excludedIds.Has(entry.id))
+            if (entry.editable && excludedIds.Has(entry.id)) {
                 linesToRemove.Push(entry.line)
+                removedEntries.Push(entry)
+            }
         }
         if (linesToRemove.Length = 0)
             return { ok: false, message: "Эти строки нельзя удалить." }
@@ -1170,7 +1124,7 @@ class HotstringEditor {
         this.WriteLines(filePath, lines)
         this.SortHotstringFile(filePath, categoryId)
         rebuildStarted := notify ? this.AfterSourceChanged(categoryId, filePath) : false
-        return { ok: true, message: "Сокращения удалены.", rebuildStarted: rebuildStarted }
+        return { ok: true, entries: removedEntries, message: "Сокращения удалены.", rebuildStarted: rebuildStarted }
     }
 
     static SyncGroupResult(categoryId, encodedEntryIds, encodedAbbrs, encodedReplacement, encodedOptions,
@@ -1213,7 +1167,6 @@ class HotstringEditor {
             return this.EntryActionJson(categoryId, asDashboard, encodedQuery, false, removed.message)
 
         addedEntries := []
-        entryCount := 0
         added := this.AddEntriesToCategoryFile(
             categoryId,
             prepared.abbrs,
@@ -1221,12 +1174,12 @@ class HotstringEditor {
             options,
             &filePath,
             &addedEntries,
-            &entryCount,
             "Такое сокращение уже есть в этой теме: "
         )
         if !added.ok
             return this.EntryActionJson(categoryId, asDashboard, encodedQuery, false, added.message)
 
+        this.RememberAddedEntries(addedEntries, removed.entries)
         rebuildStarted := this.AfterSourceChanged(categoryId, filePath)
         return this.EntryActionJson(categoryId, asDashboard, encodedQuery, true, "Изменения сохранены.", rebuildStarted)
     }
@@ -1240,6 +1193,7 @@ class HotstringEditor {
         if !removed.ok
             return this.EntryActionJson(categoryId, asDashboard, encodedQuery, false, removed.message)
 
+        this.RememberAddedEntries([], removed.entries)
         return this.EntryActionJson(categoryId, asDashboard, encodedQuery, true, removed.message, removed.rebuildStarted)
     }
 
@@ -1512,21 +1466,16 @@ class HotstringEditor {
 
     static AfterSourceChanged(categoryId, filePath) {
         this.RegenerateHotstringsIndex()
-        overridePath := HotstringRuntime.PersistCategoryOverride(categoryId, filePath)
-        if (overridePath != "")
-            HotstringRuntime.ApplyCategoryOverride(categoryId, overridePath)
-        else
-            HotstringRuntime.ApplyCategoryOverride(categoryId, filePath)
-        HotstringGuard.LoadAbbreviations()
+        HotstringRuntime.ApplyCategoryOverride(categoryId, filePath)
         return false
     }
 
-    static AfterEntryAdded(categoryId, filePath, entry) {
+    static AfterEntryAdded(categoryId, filePath) {
         overridePath := HotstringRuntime.PersistCategoryOverride(categoryId, filePath)
         if (overridePath != "")
             this.InvalidateParseCache(overridePath)
 
-        HotstringRuntime.ApplyAddedEntry(categoryId, entry)
+        HotstringRuntime.MarkStyleDataChanged()
         return false
     }
 
@@ -1682,31 +1631,75 @@ class HotstringEditor {
         return json . "]"
     }
 
-    static DashboardEntriesJson(entries) {
+    static DashboardEntriesJson(entries, hintsOnly := false) {
+        dates := Map()
+        if !hintsOnly {
+            try dates := this.AdditionDates()
+            catch as err
+                AppErrorHandler.Report("HotstringEditor.AdditionDates", err)
+        }
         json := "["
         for index, entry in entries {
             if (index > 1)
                 json .= ","
-            json .= this.DashboardEntryJson(entry)
+            if hintsOnly
+                json .= '{"abbr":"' this.JsonEscape(entry.abbr) '","replacement":"' this.JsonEscape(entry.replacement) '"}'
+            else
+                json .= this.DashboardEntryJson(entry, dates.Get(this.AdditionKey(entry), ""))
         }
         return json . "]"
     }
 
-    static HydrateDashboardEntry(entry, categoryId := "") {
-        if !IsObject(entry)
-            return entry
-
-        if (categoryId = "")
-            categoryId := entry.categoryId
-
-        category := this.CategoryInfo(categoryId)
-        entry.categoryName := category.name
-        entry.categoryDescription := category.description
-        entry.categoryEnabled := HotstringSettings.IsEnabled(categoryId)
-        return entry
+    static AdditionKey(entry) {
+        return entry.categoryId "|" this.AbbrRuntimeKey(entry.abbr)
     }
 
-    static DashboardEntryJson(entry) {
+    static AdditionDates() {
+        stamps := Map()
+        path := AppPaths.UserDataFile("hotstring-added.tsv")
+        if FileExist(path) {
+            for line in StrSplit(FileRead(path, "UTF-8"), "`n", "`r") {
+                if RegExMatch(line, "^(\d{17})\t([^\r\n\t]+)$", &match)
+                    stamps[match[2]] := match[1]
+            }
+        }
+        return stamps
+    }
+
+    ; Dates are optional local metadata. Never date existing files by modification time.
+    static RememberAddedEntries(entries, previous := unset) {
+        try {
+            dates := this.AdditionDates()
+            retained := Map()
+            if IsSet(previous) {
+                for old in previous {
+                    key := this.AdditionKey(old)
+                    retained[this.AbbrRuntimeKey(old.abbr)] := dates.Has(key) ? dates.Delete(key) : ""
+                }
+            }
+            now := A_NowUTC Format("{:03}", A_MSec)
+            for entry in entries {
+                abbr := this.AbbrRuntimeKey(entry.abbr)
+                if retained.Has(abbr)
+                    stamp := retained[abbr]
+                else if (entries.Length = 1 && retained.Count = 1)
+                    stamp := retained[this.AbbrRuntimeKey(previous[1].abbr)]
+                else
+                    stamp := now
+                if (stamp != "")
+                    dates[this.AdditionKey(entry)] := stamp
+            }
+            text := ""
+            for key, stamp in dates
+                text .= stamp "`t" key "`n"
+            if !AppUtil.WriteTextAtomic(AppPaths.UserDataFile("hotstring-added.tsv"), text)
+                throw Error("Не удалось сохранить даты добавления сокращений.")
+        } catch as err {
+            AppErrorHandler.Report("HotstringEditor.RememberAddedEntries", err)
+        }
+    }
+
+    static DashboardEntryJson(entry, addedAt := "") {
         json := "{"
         json .= '"id":"' this.JsonEscape(entry.id) '",'
         json .= '"categoryId":"' this.JsonEscape(entry.categoryId) '",'
@@ -1714,6 +1707,8 @@ class HotstringEditor {
         json .= '"categoryDescription":"' this.JsonEscape(entry.HasOwnProp("categoryDescription") ? entry.categoryDescription :
             "") '",'
         json .= '"categoryEnabled":' (entry.categoryEnabled ? "true" : "false") ","
+        if (addedAt != "")
+            json .= '"addedAt":"' addedAt '",'
         json .= '"abbr":"' this.JsonEscape(entry.abbr) '",'
         json .= '"replacement":"' this.JsonEscape(entry.replacement) '",'
         json .= '"options":"' this.JsonEscape(entry.options) '",'
@@ -1767,9 +1762,8 @@ class HotstringEditor {
         return json . "]"
     }
 
-    static CategorySummaryJson(category, archived := false, entryCount := "__auto__") {
-        if (entryCount = "__auto__")
-            entryCount := this.CategoryEntryCount(category.id)
+    static CategorySummaryJson(category, archived := false) {
+        entryCount := this.CategoryEntryCount(category.id)
 
         json := "{"
         json .= '"id":"' this.JsonEscape(category.id) '",'

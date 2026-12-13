@@ -328,6 +328,7 @@ class DashboardScriptUi {
                     }
 
                     var target = node.closest('[data-tooltip], [title]');
+                    if (target && target.closest('.job-card-more[open]')) return null;
                     return target && normalizeDashboardTooltipTarget(target) ? target : null;
                 }
 
@@ -591,8 +592,8 @@ class DashboardScriptUi {
                         cancelDashboardTooltipHide();
                         if (!target) {
                             if (dashboardTooltipTarget) {
-                                var activeGroup = dashboardTooltipHoverGroup(dashboardTooltipTarget);
-                                if (!activeGroup || !activeGroup.contains(event.target)) {
+                                var previousGroup = dashboardTooltipHoverGroup(dashboardTooltipTarget);
+                                if (!previousGroup || !previousGroup.contains(event.target)) {
                                     hideDashboardTooltip(true);
                                 }
                             }

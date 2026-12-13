@@ -41,7 +41,7 @@ const {
   problemCorrectionCategory,
 } = require("./problems");
 
-const REPEATED_WORD_DECORATION_UPDATE_DELAY_MS = 350;
+const REPEATED_WORD_DECORATION_UPDATE_DELAY_MS = 90;
 
 function resolveDecoratedEditors(document) {
   const visible = (vscode.window.visibleTextEditors || []).filter(
@@ -331,10 +331,16 @@ function updateDocumentDecorations(document) {
   if (!sageCorrectionEnabled) {
     clearSageCorrectionDecorations(editors, spellingEnabled);
   }
-  const repeatedWordDecoration =
-    repeatedWordEnabled || speakerNameCheckEnabled || singleLetterWordCheckEnabled
-      ? ensureRepeatedWordDecorationType()
-      : null;
+  const localChecks = repeatedWordEnabled || speakerNameCheckEnabled || singleLetterWordCheckEnabled;
+  if (!localChecks) clearRepeatedWordDecorations(editors);
+  if (!duplicateSpeakerEnabled) resetDuplicateSpeakerDecorationType();
+  if (!paragraphPunctuationEnabled && paragraphPunctuationDecorationType) {
+    paragraphPunctuationDecorationType.dispose();
+    paragraphPunctuationDecorationType = null;
+  }
+  if (!timecodeHighlightEnabled) resetTimecodeDecorationTypes();
+  if (!speakerLabelHighlightEnabled) resetSpeakerLabelDecorationTypes();
+  const repeatedWordDecoration = localChecks ? ensureRepeatedWordDecorationType() : null;
   const duplicateSpeakerDecoration = duplicateSpeakerEnabled
     ? ensureDuplicateSpeakerDecorationType(getDuplicateSpeakerParagraphFillColor(config))
     : null;
@@ -515,7 +521,10 @@ function applyProblemDecorationsForEditor(
   },
 ) {
   try {
-    const problems = decorationConfig.getDocumentProblems(editor.document, config);
+    if (!problemsByDocument.has(key)) {
+      problemsByDocument.set(key, decorationConfig.getDocumentProblems(editor.document, config));
+    }
+    const problems = problemsByDocument.get(key);
     // Squiggles are drawn without overview-ruler marks; those are collected into
     // rulerGroups and rendered by applyOverviewRulerMarks so nearby differently
     // coloured errors spread across Left/Center/Right lanes instead of stacking
@@ -731,6 +740,11 @@ function ensureParagraphPunctuationDecorationType() {
 }
 
 function resetLabelAndTimecodeDecorationTypes() {
+  resetTimecodeDecorationTypes();
+  resetSpeakerLabelDecorationTypes();
+}
+
+function resetTimecodeDecorationTypes() {
   if (timecodeSingleDecorationType) {
     timecodeSingleDecorationType.dispose();
     timecodeSingleDecorationType = null;
@@ -739,6 +753,10 @@ function resetLabelAndTimecodeDecorationTypes() {
     timecodeIntervalDecorationType.dispose();
     timecodeIntervalDecorationType = null;
   }
+  cachedTimecodeHighlightColor = "";
+}
+
+function resetSpeakerLabelDecorationTypes() {
   if (staffSpeakerLabelDecorationType) {
     staffSpeakerLabelDecorationType.dispose();
     staffSpeakerLabelDecorationType = null;
@@ -749,7 +767,6 @@ function resetLabelAndTimecodeDecorationTypes() {
   }
   cachedStaffSpeakerLabelColor = "";
   cachedRespondentSpeakerLabelColor = "";
-  cachedTimecodeHighlightColor = "";
 }
 
 function ensureTimecodeSingleDecorationType(color) {
@@ -826,33 +843,12 @@ function ensureRespondentSpeakerLabelDecorationType(color) {
 
 function clearDocumentDecorations(editors = vscode.window.visibleTextEditors || []) {
   clearRepeatedWordDecorations(editors);
-  clearDecorationType(editors, duplicateSpeakerDecorationType, () => {
-    resetDuplicateSpeakerDecorationType();
-  });
+  resetDuplicateSpeakerDecorationType();
   clearDecorationType(editors, paragraphPunctuationDecorationType, () => {
     paragraphPunctuationDecorationType = null;
   });
-  clearDecorationType(editors, spellingCorrectionDecorationType, () => {
-    spellingCorrectionDecorationType = null;
-  });
-  clearDecorationType(editors, sagePunctuationCorrectionDecorationType, () => {
-    sagePunctuationCorrectionDecorationType = null;
-  });
-  clearDecorationType(editors, agreementCorrectionDecorationType, () => {
-    agreementCorrectionDecorationType = null;
-  });
-  clearDecorationType(editors, timecodeSingleDecorationType, () => {
-    timecodeSingleDecorationType = null;
-  });
-  clearDecorationType(editors, timecodeIntervalDecorationType, () => {
-    timecodeIntervalDecorationType = null;
-  });
-  clearDecorationType(editors, staffSpeakerLabelDecorationType, () => {
-    staffSpeakerLabelDecorationType = null;
-  });
-  clearDecorationType(editors, respondentSpeakerLabelDecorationType, () => {
-    respondentSpeakerLabelDecorationType = null;
-  });
+  clearSageCorrectionDecorations(editors);
+  resetLabelAndTimecodeDecorationTypes();
   disposeOverviewRulerDecorationTypes(editors);
 }
 

@@ -143,9 +143,6 @@ function readArchivedHotstringCategories(sections) {
 function createEnabledHotstringCategoriesFromSettings(content) {
   const sections = parseIniSections(content);
   const hotstrings = sections.get("Hotstrings") || new Map();
-  if (hotstrings.get("__enabled") === "0") {
-    return new Set();
-  }
   const archivedCategories = readArchivedHotstringCategories(sections);
   const enabled = new Set();
   for (const categoryId of BUILTIN_HOTSTRING_CATEGORY_IDS) {
@@ -163,7 +160,6 @@ function createEnabledHotstringCategoriesFromSettings(content) {
   }
   for (const [categoryId, value] of hotstrings.entries()) {
     if (
-      categoryId === "__enabled" ||
       value !== "1" ||
       archivedCategories.has(categoryId) ||
       !isValidHotstringCategoryId(categoryId)
@@ -178,13 +174,6 @@ function createEnabledHotstringCategoriesFromSettings(content) {
 function readEnabledHotstringCategories() {
   const content = readTextFileIfExists(path.join(catalogConfig.getDataDir(), "settings.ini"));
   return createEnabledHotstringCategoriesFromSettings(content);
-}
-
-function areHotstringsFeatureEnabled() {
-  const content = readTextFileIfExists(path.join(catalogConfig.getDataDir(), "settings.ini"));
-  const sections = parseIniSections(content);
-  const hotstrings = sections.get("Hotstrings") || new Map();
-  return hotstrings.get("__enabled") !== "0";
 }
 
 function readUserHotstringFiles(dirPath) {
@@ -389,7 +378,6 @@ module.exports = {
   readArchivedHotstringCategories,
   createEnabledHotstringCategoriesFromSettings,
   readEnabledHotstringCategories,
-  areHotstringsFeatureEnabled,
   readEnabledHotstringSuggestions,
   readEnabledHotstringAbbreviations,
   readEnabledHotstringTitleWords,

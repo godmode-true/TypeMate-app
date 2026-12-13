@@ -1,3 +1,16 @@
+# Start-Process from PowerShell 7 can pass only its own module paths to
+# Windows PowerShell. Use the running edition's hashing and archive modules.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, "Modules") + [IO.Path]::PathSeparator + $env:PSModulePath
+
+function Get-TypeMateReportDeployment([string] $Id) {
+    $file = Join-Path $env:LOCALAPPDATA "TypeMateRelease\setup-reports.id"
+    if (-not $Id -and [IO.File]::Exists($file)) { $Id = [IO.File]::ReadAllText($file).Trim() }
+    if ($Id -and $Id -cnotmatch '\A[A-Za-z0-9_-]{32,160}\z') {
+        throw "Invalid Apps Script deployment ID. Use the deployment ID only."
+    }
+    return $Id
+}
+
 function Get-TypeMateBuildRuntime([string] $RepoRoot) {
     # Keep the shipped base identical to the runtime used by the Windows tests in CI.
     $version = "2.0.33"

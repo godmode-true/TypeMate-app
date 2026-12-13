@@ -44,19 +44,7 @@ class DashboardScriptHotstrings {
                 }
 
                 function setArchiveMessage(text, isError, temporary) {
-                    setDashboardMessage(archiveMessage, text, isError);
-                }
-
-                function isHotstringsFeatureEnabled() {
-                    return !!hotstringsFeatureEnabled;
-                }
-
-                function hotstringsDisabledMessage() {
-                    return 'Раздел «Сокращения» выключен.';
-                }
-
-                function hotstringsFeatureAnnounceMessage(enabled) {
-                    return enabled ? 'Сокращения включены.' : hotstringsDisabledMessage();
+                    setDashboardMessage(archiveMessage, text, isError, { temporary: temporary });
                 }
 
                 function parseHotstringOptions(options) {
@@ -188,14 +176,6 @@ class DashboardScriptHotstrings {
                         return document.getElementById(inputId);
                     }
                     return panel.querySelector('input[name=options]');
-                }
-
-                function hotstringOptionsPanelForInput(input) {
-                    if (!input || !input.id) {
-                        return null;
-                    }
-                    return document.querySelector('.hotstring-options-panel[data-hotstring-options-input="' + input.id + '"]')
-                        || (input.closest ? input.closest('.hotstring-options-panel') : null);
                 }
 
                 function setHotstringOptionsPanel(panel, options, disabled) {
@@ -642,26 +622,6 @@ class DashboardScriptHotstrings {
                     return html;
                 }
 
-                function hotstringDemoLineHtml(prefixBefore, abbrTyped, triggerChar, cursorVisible, outcomeText, phase) {
-                    var html = '<span class="hotstring-demo-line-inner">';
-                    if (prefixBefore) {
-                        html += '<span class="hotstring-demo-prefix">' + escapeHtml(prefixBefore) + '</span>';
-                    }
-                    if (outcomeText != null) {
-                        html += '<span class="hotstring-demo-outcome">' + escapeHtml(outcomeText) + '</span>';
-                    } else {
-                        html += '<span class="hotstring-demo-abbr">' + escapeHtml(abbrTyped) + '</span>';
-                        if (triggerChar) {
-                            html += '<span class="hotstring-demo-trigger">' + escapeHtml(triggerChar) + '</span>';
-                        }
-                        if (cursorVisible) {
-                            html += '<span class="hotstring-demo-cursor" aria-hidden="true"></span>';
-                        }
-                    }
-                    html += '</span>';
-                    return html;
-                }
-
                 function runHotstringPreviewAnimation(demoEl, noteEl, options, abbr, replacement, generation) {
                     var state = ensureHotstringDemoState(demoEl);
                     var abbrs = hotstringDemoAbbrList(abbr);
@@ -960,153 +920,6 @@ class DashboardScriptHotstrings {
                     updateHotstringDuplicateWarning();
                 }
 
-                function setFeatureSwitchLabel(input, enabled) {
-                    var control = input && input.closest ? input.closest('.feature-control') : null;
-                    if (!control) {
-                        return;
-                    }
-
-                    delete control.dataset.tooltip;
-                }
-
-                function syncHotstringsPanelInteractivity(enabled) {
-                    if (!hotstringsPanel) {
-                        return;
-                    }
-
-                    var disabled = !enabled;
-                    Array.prototype.slice.call(hotstringsPanel.querySelectorAll('button, input, select, textarea, fieldset')).forEach(function (element) {
-                        if (element.closest('.feature-control') || element.classList.contains('feature-toggle')
-                            || element.hasAttribute('data-user-config')) {
-                            return;
-                        }
-                        element.disabled = disabled;
-                        if (disabled) {
-                            element.setAttribute('aria-disabled', 'true');
-                        } else {
-                            element.removeAttribute('aria-disabled');
-                        }
-                    });
-
-                    topicRows = Array.isArray(topicRows) ? topicRows : [];
-                    topicRows.forEach(function (row) {
-                        row.tabIndex = disabled ? -1 : 0;
-                        if (disabled) {
-                            row.setAttribute('aria-disabled', 'true');
-                        } else {
-                            row.removeAttribute('aria-disabled');
-                        }
-                    });
-                }
-
-                function syncHotstringsFeatureState(enabled, announce, refresh) {
-                    enabled = !!enabled;
-                    var wasEnabled = hotstringsFeatureEnabled;
-                    hotstringsFeatureEnabled = enabled;
-
-                    featureToggles.forEach(function (input) {
-                        if (input.dataset.feature !== 'hotstrings') {
-                            return;
-                        }
-                        input.checked = enabled;
-                        setFeatureSwitchLabel(input, enabled);
-                    });
-
-                    featureStateLabels.forEach(function (label) {
-                        if (label.dataset.featureState !== 'hotstrings') {
-                            return;
-                        }
-                        label.textContent = enabled ? 'Включено' : 'Выключено';
-                        label.classList.toggle('is-on', enabled);
-                    });
-
-                    featureStatusDots.forEach(function (indicator) {
-                        if (indicator.dataset.featureIndicator !== 'hotstrings') {
-                            return;
-                        }
-                        indicator.classList.toggle('is-off', !enabled);
-                        delete indicator.dataset.tooltip;
-                    });
-
-                    tabs.forEach(function (tab) {
-                        if (tab.dataset.panel === 'hotstringsPanel') {
-                            tab.classList.toggle('is-feature-disabled', !enabled);
-                        }
-                    });
-
-                    if (hotstringsPanel) {
-                        hotstringsPanel.classList.toggle('is-feature-disabled', !enabled);
-                        hotstringsPanel.dataset.featureEnabled = enabled ? 'true' : 'false';
-                    }
-
-                    syncHotstringsPanelInteractivity(enabled);
-
-                    if (!enabled && wasEnabled) {
-                        if (hotstringGlobalSearch) {
-                            hotstringGlobalSearch.value = '';
-                            var searchShell = hotstringGlobalSearch.closest('.search-input-shell');
-                            if (searchShell) {
-                                syncDashboardSearchInputState(searchShell);
-                            }
-                            hotstringGlobalSearch.dispatchEvent(new Event('input', { bubbles: true }));
-                        }
-                        closeDashboardSelect();
-                        closeHotstringModal();
-                        closeCategoryModal();
-                        closeHotstringGlobalModal();
-                        renderHotstringDuplicateWarning([]);
-                        renderHotstringSearchResults([], '');
-                        if (hotstringConflictPanel) {
-                            hotstringConflictPanel.innerHTML = '';
-                        }
-                    } else if (enabled && refresh) {
-                        requestHotstringDashboard(true);
-                    }
-
-                    if (announce) {
-                        setHotstringGlobalMessage(hotstringsFeatureAnnounceMessage(enabled), !enabled, true);
-                    }
-
-                    scheduleQuickActionsRefresh();
-                }
-
-                function onFeatureToggleChange(event) {
-                    var input = event.currentTarget;
-                    var feature = input.dataset.feature || '';
-                    if (feature === 'hotstrings') {
-                        var enabled = !!input.checked;
-                        syncHotstringsFeatureState(enabled, true, false);
-                        chrome.webview.postMessage('feature|hotstrings|' + (enabled ? '1' : '0'));
-                        return;
-                    }
-                    if (feature === 'names') {
-                        var namesEnabled = !!input.checked;
-                        syncNamesFeatureState(namesEnabled, true);
-                        chrome.webview.postMessage('feature|names|' + (namesEnabled ? '1' : '0'));
-                    }
-                }
-
-                function bindFeatureToggles() {
-                    featureToggles.forEach(function (input) {
-                        setFeatureSwitchLabel(input, input.checked);
-                        var control = input.closest ? input.closest('.feature-control') : null;
-                        if (control) {
-                            control.addEventListener('click', function (event) {
-                                event.stopPropagation();
-                            });
-                        }
-                        input.addEventListener('click', function (event) {
-                            event.stopPropagation();
-                        });
-                        input.addEventListener('change', onFeatureToggleChange);
-                    });
-
-                    syncHotstringsFeatureState(hotstringsFeatureEnabled, false, false);
-                    if (typeof syncNamesFeatureState === 'function') {
-                        syncNamesFeatureState(namesFeatureEnabled, false);
-                    }
-                }
-
                 function pluralRu(count, one, few, many) {
                     var mod100 = Math.abs(count) % 100;
                     var mod10 = Math.abs(count) % 10;
@@ -1125,23 +938,6 @@ class DashboardScriptHotstrings {
                 function entryCountText(count) {
                     count = Number(count || 0);
                     return count + ' ' + pluralRu(count, 'сокращение', 'сокращения', 'сокращений');
-                }
-
-                function hotstringCategoriesTotalCount(categories) {
-                    return (Array.isArray(categories) ? categories : []).reduce(function (total, category) {
-                        return total + Number(category && category.entryCount || 0);
-                    }, 0);
-                }
-
-                function hotstringSearchPlaceholder() {
-                    return 'Поиск по сокращениям, заменам или категориям';
-                }
-
-                function updateHotstringGlobalSearchPlaceholder(categories) {
-                    currentHotstringTotalCount = hotstringCategoriesTotalCount(categories);
-                    if (hotstringGlobalSearch) {
-                        hotstringGlobalSearch.placeholder = hotstringSearchPlaceholder();
-                    }
                 }
 
                 function entryCountSearchScopeText(count) {
@@ -1220,10 +1016,6 @@ class DashboardScriptHotstrings {
                     refreshDashboardSearchPanel('archivePanel');
                     Array.prototype.slice.call(archiveList.querySelectorAll('.archive-restore')).forEach(function (button) {
                         button.addEventListener('click', function () {
-                            if (!isHotstringsFeatureEnabled()) {
-                                setArchiveMessage(hotstringsDisabledMessage(), true, true);
-                                return;
-                            }
                             var name = button.dataset.name || 'эту категорию';
                             openConfirmModal({
                                 title: 'Восстановление категории',
@@ -1240,10 +1032,6 @@ class DashboardScriptHotstrings {
                     });
                     Array.prototype.slice.call(archiveList.querySelectorAll('.archive-delete')).forEach(function (button) {
                         button.addEventListener('click', function () {
-                            if (!isHotstringsFeatureEnabled()) {
-                                setArchiveMessage(hotstringsDisabledMessage(), true, true);
-                                return;
-                            }
                             var name = button.dataset.name || 'эту категорию';
                             openConfirmModal({
                                 title: 'Удаление категории',
@@ -1262,61 +1050,11 @@ class DashboardScriptHotstrings {
                     return true;
                 }
 
-                function requestHotstringDashboard(immediate) {
+                function requestHotstringDashboard() {
                     if (!hotstringGlobalSearch) {
                         return;
                     }
-                    if (!isHotstringsFeatureEnabled()) {
-                        return;
-                    }
-
-                    clearTimeout(hotstringDashboardSearchTimer);
                     chrome.webview.postMessage('hotstring|dashboard|' + encodeURIComponent(hotstringGlobalSearch.value.trim()));
-                }
-
-                function measureSelectWidthFromOptions(select, labels) {
-                    if (!select || !select.options) {
-                        return 0;
-                    }
-
-                    var context = measureSelectWidthFromOptions.context;
-                    if (!context) {
-                        context = document.createElement('canvas').getContext('2d');
-                        measureSelectWidthFromOptions.context = context;
-                    }
-                    var customButton = dashboardSelectButton(select);
-                    var styles = window.getComputedStyle(customButton || select);
-                    context.font = [
-                        styles.fontStyle,
-                        styles.fontVariant,
-                        styles.fontWeight,
-                        styles.fontSize,
-                        styles.fontFamily
-                    ].join(' ');
-                    var texts = labels
-                        ? Object.keys(labels).map(function (key) {
-                            return labels[key];
-                        })
-                        : Array.prototype.slice.call(select.options).map(function (option) {
-                            return option.textContent;
-                        });
-                    var longest = texts.reduce(function (max, text) {
-                        text = String(text || '').trim();
-                        return Math.max(max, context.measureText(text).width);
-                    }, 0);
-                    var horizontalPadding = parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
-                    var border = parseFloat(styles.borderLeftWidth) + parseFloat(styles.borderRightWidth);
-                    var arrowSpace = customButton ? 30 : 0;
-                    return Math.ceil(longest + horizontalPadding + border + arrowSpace + 4);
-                }
-
-                function setSelectWidthFromOptions(select) {
-                    var width = measureSelectWidthFromOptions(select);
-                    if (!width) {
-                        return 0;
-                    }
-                    select.style.width = width + 'px';
-                    return width;
                 }
 
                 function syncHotstringGlobalSelectWidths() {
@@ -1337,7 +1075,6 @@ class DashboardScriptHotstrings {
                     }
 
                     currentHotstringCategories = categories.slice();
-                    updateHotstringGlobalSearchPlaceholder(currentHotstringCategories);
                     var selected = hotstringGlobalCategory.value;
                     var html = categories.map(function (category) {
                         return '<option value="' + escapeHtml(category.id) + '">' + escapeHtml(category.name || category.id) + '</option>';
@@ -1403,8 +1140,7 @@ class DashboardScriptHotstrings {
                         return;
                     }
 
-                    if (!isHotstringsFeatureEnabled()
-                        || !hotstringGlobalForm
+                    if (!hotstringGlobalForm
                         || hotstringGlobalForm.classList.contains('is-hidden')) {
                         hotstringGlobalSave.disabled = true;
                         return;
@@ -1416,10 +1152,6 @@ class DashboardScriptHotstrings {
 
                 function toggleHotstringGlobalForm(show) {
                     if (!hotstringGlobalForm) {
-                        return;
-                    }
-                    if (show && !isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
                         return;
                     }
                     cancelHotstringDuplicateWarningUpdate();
@@ -1450,20 +1182,6 @@ class DashboardScriptHotstrings {
                     scheduleQuickActionsRefresh();
                 }
 
-                function openHotstringGlobalNewCategoryForm() {
-                    toggleHotstringGlobalForm(true);
-                    if (hotstringGlobalCategory) {
-                        hotstringGlobalCategory.value = '__new__';
-                        syncHotstringGlobalCategoryMode();
-                        syncDashboardSelect(hotstringGlobalCategory);
-                    }
-                    setTimeout(function () {
-                        if (hotstringGlobalNewCategory) {
-                            hotstringGlobalNewCategory.focus();
-                        }
-                    }, 0);
-                }
-
                 function closeHotstringGlobalModal() {
                     clearHotstringGlobalForm();
                     clearDashboardMessage(hotstringGlobalModalMessage);
@@ -1485,10 +1203,6 @@ class DashboardScriptHotstrings {
                 }
 
                 function startHotstringGlobalEdit(entry) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     entry = findHotstringExpansionGroup(currentHotstringSearchEntries, normalizeHotstringCategoryEntry(entry));
                     if (!entry.categoryId || !entry.id || !entry.editable) {
                         setHotstringGlobalMessage('Эту запись нельзя изменить здесь.', true);
@@ -1545,10 +1259,6 @@ class DashboardScriptHotstrings {
                     if (!categoryModal) {
                         return;
                     }
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     if (categoryName) {
                         categoryName.value = '';
                     }
@@ -1574,10 +1284,6 @@ class DashboardScriptHotstrings {
 
                 function submitCategoryForm(event) {
                     event.preventDefault();
-                    if (!isHotstringsFeatureEnabled()) {
-                        setCategoryMessage(hotstringsDisabledMessage(), true);
-                        return;
-                    }
                     if (!categoryName) {
                         return;
                     }
@@ -1625,10 +1331,6 @@ class DashboardScriptHotstrings {
 
                 function submitHotstringGlobalForm(event) {
                     event.preventDefault();
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     if (!hotstringGlobalCategory || !hotstringGlobalAbbr || !hotstringGlobalReplacement || !hotstringGlobalOptions) {
                         return;
                     }
@@ -1690,10 +1392,6 @@ class DashboardScriptHotstrings {
                     chrome.webview.postMessage('hotstring|addDashboard|' + categoryId + '|' + encodedAbbrs + '|' + encodeURIComponent(replacement) + '|' + encodeURIComponent(options) + '|' + encodeURIComponent(query));
                 }
 
-                function hotstringOptionsCanonical(options) {
-                    return buildHotstringOptions(parseHotstringOptions(options));
-                }
-
                 function hotstringAbbrConflict(abbrA, optionsA, abbrB, optionsB) {
                     abbrA = String(abbrA || '');
                     abbrB = String(abbrB || '');
@@ -1704,7 +1402,7 @@ class DashboardScriptHotstrings {
                 }
 
                 function normalizeHotstringSearchValue(value) {
-                    return String(value == null ? '' : value).toLowerCase();
+                    return String(value == null ? '' : value).normalize('NFC').toLowerCase().replace(/ё/g, 'е').trim();
                 }
 
                 function normalizeHotstringAbbrKey(value) {
@@ -1784,7 +1482,7 @@ class DashboardScriptHotstrings {
                             return;
                         }
                         if (!entry.editable || entry.block) {
-                            var singleKey = 'single:' + entry.id;
+                            var singleKey = 'single:' + entry.categoryId + ':' + entry.id;
                             grouped[singleKey] = normalizeHotstringGroupedEntry(entry);
                             order.push(singleKey);
                             return;
@@ -1924,11 +1622,6 @@ class DashboardScriptHotstrings {
                     });
                 }
 
-                function hotstringPrimaryAbbrForPreview(text) {
-                    var abbrs = parseHotstringAbbrList(text);
-                    return abbrs.length ? abbrs[0] : String(text || '').trim();
-                }
-
                 function hotstringAbbrListHasInternalDuplicates(abbrs) {
                     var seen = {};
                     for (var i = 0; i < abbrs.length; i++) {
@@ -1985,6 +1678,7 @@ class DashboardScriptHotstrings {
                         line: Number(entry.line || 0),
                         categoryId: String(entry.categoryId || ''),
                         categoryName: String(entry.categoryName || ''),
+                        categoryEnabled: entry.categoryEnabled !== false,
                         abbr: String(entry.abbr || formatHotstringAbbrDisplay(abbrs)),
                         abbrs: abbrs,
                         entryIds: entryIds,
@@ -1998,140 +1692,9 @@ class DashboardScriptHotstrings {
                     };
                 }
 
-                function normalizeHotstringCategorySummary(category) {
-                    category = category || {};
-                    return {
-                        id: String(category.id || ''),
-                        name: String(category.name || category.id || ''),
-                        description: String(category.description || ''),
-                        enabled: category.enabled !== false,
-                        user: !!category.user,
-                        archived: !!category.archived,
-                        entryCount: Number(category.entryCount || 0)
-                    };
-                }
-
-                function compareHotstringCategorySummaries(left, right) {
-                    var leftName = normalizeHotstringSearchValue((left && left.name) || (left && left.id));
-                    var rightName = normalizeHotstringSearchValue((right && right.name) || (right && right.id));
-                    if (leftName !== rightName) {
-                        return leftName < rightName ? -1 : 1;
-                    }
-                    var leftId = normalizeHotstringSearchValue(left && left.id);
-                    var rightId = normalizeHotstringSearchValue(right && right.id);
-                    if (leftId !== rightId) {
-                        return leftId < rightId ? -1 : 1;
-                    }
-                    return 0;
-                }
-
-                function upsertHotstringCategorySummary(category) {
-                    var normalized = normalizeHotstringCategorySummary(category);
-                    if (!normalized.id) {
-                        return null;
-                    }
-
-                    var replaced = false;
-                    currentHotstringCategories = currentHotstringCategories.map(function (item) {
-                        if (item && String(item.id || '') === normalized.id) {
-                            replaced = true;
-                            return Object.assign({}, item, normalized);
-                        }
-                        return item;
-                    });
-                    if (!replaced) {
-                        currentHotstringCategories.push(normalized);
-                    }
-                    currentHotstringCategories.sort(compareHotstringCategorySummaries);
-                    return normalized;
-                }
-
-                function upsertHotstringSearchEntry(entry) {
-                    var normalized = normalizeHotstringCategoryEntry(entry);
-                    if (!normalized.categoryId || !normalized.id || !normalized.abbr) {
-                        return null;
-                    }
-
-                    var replaced = false;
-                    currentHotstringSearchEntries = currentHotstringSearchEntries.map(function (item) {
-                        if (String(item.categoryId || '') === normalized.categoryId
-                            && String(item.id || '') === normalized.id) {
-                            replaced = true;
-                            return normalized;
-                        }
-                        return item;
-                    });
-                    if (!replaced) {
-                        currentHotstringSearchEntries.push(normalized);
-                    }
-                    indexHotstringSearchEntries(currentHotstringSearchEntries);
-                    return normalized;
-                }
-
-                function upsertHotstringCategoryCacheEntry(entry, category) {
-                    var normalized = normalizeHotstringCategoryEntry(entry);
-                    if (!normalized.categoryId || !normalized.id) {
-                        return;
-                    }
-
-                    category = category || hotstringCategorySummary(normalized.categoryId);
-                    if (category) {
-                        normalized.categoryName = normalized.categoryName || String(category.name || normalized.categoryId);
-                        normalized.categoryDescription = normalized.categoryDescription || String(category.description || '');
-                    }
-
-                    var categoryId = normalized.categoryId;
-                    var totalCount = category && typeof category.entryCount === 'number' ? category.entryCount : null;
-                    var cache = hotstringCategoryCache[categoryId];
-                    var canCreateFullCache = totalCount === 1;
-                    if (!cache && !canCreateFullCache) {
-                        return;
-                    }
-
-                    if (!cache) {
-                        cache = {
-                            categoryId: categoryId,
-                            name: category ? String(category.name || categoryId) : categoryId,
-                            description: category ? String(category.description || '') : '',
-                            editable: true,
-                            totalCount: totalCount,
-                            entries: [],
-                            fetchedAt: Date.now()
-                        };
-                    }
-
-                    var replaced = false;
-                    cache.entries = (Array.isArray(cache.entries) ? cache.entries : []).map(function (item) {
-                        if (String(item.categoryId || '') === categoryId && String(item.id || '') === normalized.id) {
-                            replaced = true;
-                            return normalized;
-                        }
-                        return item;
-                    });
-                    if (!replaced) {
-                        cache.entries.push(normalized);
-                    }
-                    cache.entries.sort(function (left, right) {
-                        var leftLine = Number(left.line || 0);
-                        var rightLine = Number(right.line || 0);
-                        if (leftLine !== rightLine) {
-                            return leftLine - rightLine;
-                        }
-                        return String(left.abbr || '').localeCompare(String(right.abbr || ''));
-                    });
-                    cache.totalCount = totalCount == null ? Math.max(Number(cache.totalCount || 0), cache.entries.length) : totalCount;
-                    cache.fetchedAt = Date.now();
-                    hotstringCategoryCache[categoryId] = cache;
-
-                    if (currentHotstringCategory && String(currentHotstringCategory) === categoryId) {
-                        currentHotstringEntries = cache.entries.slice();
-                        updateHotstringModalMeta(cache.totalCount);
-                        renderHotstringEntries();
-                    }
-                }
-
                 function cacheHotstringCategoryEntries(entries) {
-                    var grouped = {};
+                    hotstringCategoryCache = {};
+                    var grouped = Object.create(null);
                     var now = Date.now();
 
                     if (!Array.isArray(entries)) {
@@ -2234,13 +1797,9 @@ class DashboardScriptHotstrings {
                 }
 
                 function compareHotstringSearchRecords(left, right) {
-                    if (left.abbr !== right.abbr) {
-                        return left.abbr < right.abbr ? -1 : 1;
-                    }
-                    if (left.categoryName !== right.categoryName) {
-                        return left.categoryName < right.categoryName ? -1 : 1;
-                    }
-                    return 0;
+                    return hotstringCollator.compare(left.abbr, right.abbr)
+                        || hotstringCollator.compare(left.categoryName, right.categoryName)
+                        || String(left.entry.categoryId).localeCompare(String(right.entry.categoryId));
                 }
 
                 function indexHotstringSearchEntries(entries) {
@@ -2288,11 +1847,11 @@ class DashboardScriptHotstrings {
 
                 function searchHotstringEntries(query, limit) {
                     var normalizedQuery = normalizeHotstringSearchValue(String(query || '').trim());
-                    var maxResults = limit || 160;
+                    var maxResults = limit || currentHotstringSearchIndex.length;
                     var buckets = [[], [], [], [], [], [], []];
 
                     if (!normalizedQuery) {
-                        return [];
+                        return currentHotstringSearchIndex.slice(0, maxResults).map(function (record) { return record.entry; });
                     }
 
                     currentHotstringSearchIndex.forEach(function (record) {
@@ -2302,17 +1861,27 @@ class DashboardScriptHotstrings {
                         }
                     });
 
-                    return groupHotstringEntries(buckets.reduce(function (results, bucket) {
+                    return buckets.reduce(function (results, bucket) {
                         if (results.length >= maxResults) {
                             return results;
                         }
                         return results.concat(bucket.slice(0, maxResults - results.length));
-                    }, []));
+                    }, []);
                 }
 
-                function updateHotstringSearchResults() {
+                function updateHotstringSearchResults(resetScroll) {
                     var query = hotstringGlobalSearch ? hotstringGlobalSearch.value.trim() : '';
-                    renderHotstringSearchResults(searchHotstringEntries(query), query);
+                    var results = searchHotstringEntries(query);
+                    if (hotstringSort && hotstringSort.value === 'recent') {
+                        // Stable sort keeps undated entries and simultaneous additions in their original order.
+                        results.sort(function (left, right) {
+                            return String(right.addedAt || '').localeCompare(String(left.addedAt || ''));
+                        });
+                    }
+                    renderHotstringSearchResults(results, query);
+                    if (resetScroll && hotstringGlobalResults) {
+                        hotstringGlobalResults.scrollTop = 0;
+                    }
                 }
 
                 function hotstringGlobalTargetCategoryId() {
@@ -2507,13 +2076,13 @@ class DashboardScriptHotstrings {
                         + visible.map(function (match) {
                             var entry = match.entry || {};
                             var category = entry.categoryName || entry.categoryId || '';
-                            var modeLabel = entry.optionsLabel || entry.options || 'Стандартный';
+                            var modeLabel = entry.optionsLabel === 'Стандартный' ? '' : (entry.optionsLabel || entry.options || '');
                             var editable = entry.editable !== false;
                             var body = '<span class="hotstring-duplicate-pair">'
                                 + '<span class="hotstring-duplicate-abbr">' + escapeHtml(entry.abbr || '') + '</span>'
                                 + '<span class="hotstring-duplicate-arrow" aria-hidden="true">→</span>'
                                 + '<span class="hotstring-duplicate-replacement">' + escapeHtml(entry.replacement || '') + '</span>'
-                                + '<span class="hotstring-duplicate-meta"> · ' + escapeHtml(category) + ' · ' + escapeHtml(modeLabel) + '</span>'
+                                + '<span class="hotstring-duplicate-meta"> · ' + escapeHtml(category) + (modeLabel ? ' · ' + escapeHtml(modeLabel) : '') + '</span>'
                                 + '</span>';
                             var dataAttrs = ' data-category-id="' + escapeHtml(entry.categoryId || '') + '"'
                                 + ' data-entry-id="' + escapeHtml(entry.id || '') + '"'
@@ -2526,7 +2095,7 @@ class DashboardScriptHotstrings {
                                 + '<div class="hotstring-duplicate-body">' + body + '</div>'
                                 + '<div class="hotstring-duplicate-actions">'
                                 + '<button class="hotstring-action hotstring-duplicate-edit" type="button"' + (editable ? '' : ' disabled') + '>Изменить</button>'
-                                + '<button class="secondary-button danger-button hotstring-duplicate-delete" type="button" aria-label="Удалить сокращение"' + (editable ? '' : ' disabled') + '><svg class="hotstring-delete-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M6 6l1 15h10l1-15"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg></button>'
+                                + '<button class="secondary-button danger-button hotstring-duplicate-delete" type="button" aria-label="Удалить сокращение"' + (editable ? '' : ' disabled') + '>' + hotstringDeleteIcon() + '</button>'
                                 + '</div>'
                                 + '</div>';
                         }).join('')
@@ -2570,10 +2139,6 @@ class DashboardScriptHotstrings {
                         return;
                     }
 
-                    if (typeof data.featureEnabled === 'boolean') {
-                        syncHotstringsFeatureState(data.featureEnabled, false, false);
-                    }
-
                     renderHotstringCategorySelect(data.categories || []);
                     renderArchiveCategories(data.archivedCategories || []);
                     cacheHotstringCategoryEntries(data.categoryEntries || data.searchEntries || []);
@@ -2591,13 +2156,26 @@ class DashboardScriptHotstrings {
 
                     syncHotstringGlobalSaveState();
 
+                    if (data.source === 'categoryState') {
+                        var categories = new Map(data.categories.map(function (item) { return [item.id, item]; }));
+                        topicRows.forEach(function (row) {
+                            var item = categories.get(row.dataset.id);
+                            if (item) syncTopicRow(row, item.enabled);
+                        });
+                        setHotstringGlobalMessage(data.message, !data.ok, true);
+                        return;
+                    }
+
                     if (data.source === 'userConfig') {
                         renderCategories(data.categories || []);
                         return;
                     }
 
-                    if (pendingHotstringGlobalAction) {
-                        pendingHotstringGlobalAction = null;
+                    if (pendingHotstringDeleteRow) {
+                        pendingHotstringDeleteRow.querySelectorAll('button').forEach(function (item) {
+                            item.disabled = false;
+                        });
+                        pendingHotstringDeleteRow = null;
                         if (data.ok) {
                             renderCategories(data.categories || []);
                             setHotstringGlobalMessage(data.message || 'Готово.', false, true);
@@ -2641,43 +2219,6 @@ class DashboardScriptHotstrings {
                             setHotstringGlobalMessage(data.message || 'Не удалось обновить сокращения.', true);
                         }
                     }
-                }
-
-                function handleHotstringDashboardEntryAdded(data) {
-                    if (!data || data.type !== 'hotstringDashboardEntryAdded') {
-                        return;
-                    }
-
-                    if (!data.ok) {
-                        syncHotstringGlobalSaveState();
-                        setHotstringGlobalMessage(data.message || 'Не удалось добавить сокращение.', true);
-                        return;
-                    }
-
-                    var category = upsertHotstringCategorySummary(data.category || {});
-                    if (category) {
-                        renderHotstringCategorySelect(currentHotstringCategories);
-                        renderCategories(currentHotstringCategories);
-                    }
-
-                    var addedEntries = Array.isArray(data.entries) && data.entries.length
-                        ? data.entries
-                        : (data.entry ? [data.entry] : []);
-                    addedEntries.forEach(function (addedEntry) {
-                        var entry = upsertHotstringSearchEntry(addedEntry || {});
-                        if (entry) {
-                            upsertHotstringCategoryCacheEntry(entry, category);
-                        }
-                    });
-                    if (addedEntries.length) {
-                        updateHotstringSearchResults();
-                        cancelHotstringDuplicateWarningUpdate();
-                        updateHotstringDuplicateWarning();
-                    }
-
-                    clearHotstringGlobalForm();
-                    toggleHotstringGlobalForm(false);
-                    setHotstringGlobalMessage(data.message || 'Сокращение добавлено.', false, true);
                 }
 
                 function handleHotstringCategoryCreated(data) {
@@ -2828,10 +2369,6 @@ class DashboardScriptHotstrings {
                 }
 
                 function saveHotstringConflictEntry(button) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     var row = button && button.closest ? button.closest('.hotstring-conflict-entry') : null;
                     if (!row || row.classList.contains('is-readonly')) {
                         return;
@@ -2867,11 +2404,19 @@ class DashboardScriptHotstrings {
                     chrome.webview.postMessage('hotstring|updateDashboard|' + categoryId + '|' + entryId + '|' + encodeURIComponent(abbr) + '|' + encodeURIComponent(replacement) + '|' + encodeURIComponent(options) + '|' + encodeURIComponent(query));
                 }
 
+                function hotstringDeleteOptions(entry) {
+                    const multiple = entry.entryIds && entry.entryIds.length > 1;
+                    const replacement = entry.replacement ? ' → ' + entry.replacement : '';
+                    return {
+                        title: multiple ? 'Удалить сокращения?' : 'Удалить сокращение?',
+                        subtitle: entry.categoryName || '',
+                        message: entry.abbr + replacement,
+                        acceptText: 'Удалить',
+                        danger: true
+                    };
+                }
+
                 function deleteHotstringConflictEntry(button) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     var row = button && button.closest ? button.closest('.hotstring-conflict-entry') : null;
                     if (!row || row.classList.contains('is-readonly')) {
                         return;
@@ -2883,7 +2428,7 @@ class DashboardScriptHotstrings {
                     var replacement = replacementInput ? replacementInput.value.trim() : '';
                     var categoryId = row.dataset.categoryId || '';
                     var entryId = row.dataset.entryId || '';
-                    var categoryName = row.dataset.categoryName || 'категории';
+                    var categoryName = row.dataset.categoryName || '';
                     var query = hotstringGlobalSearch ? hotstringGlobalSearch.value.trim() : '';
 
                     if (!categoryId || !entryId) {
@@ -2891,104 +2436,47 @@ class DashboardScriptHotstrings {
                         return;
                     }
 
-                    openConfirmModal({
-                        title: 'Удаление сокращения',
-                        subtitle: 'Удаление найденной записи из выбранной категории сокращений.',
-                        message: 'Сокращение «' + abbr + '» -> «' + replacement + '» из «' + categoryName + '» будет удалено.',
-                        acceptText: 'Удалить',
-                        danger: true
-                    }, function () {
+                    openConfirmModal(hotstringDeleteOptions({ abbr, replacement, categoryName }), function () {
                         setHotstringConflictEntryBusy(row, true);
                         setHotstringGlobalMessage('Удаляю...', false);
                         chrome.webview.postMessage('hotstring|deleteDashboard|' + categoryId + '|' + entryId + '|' + encodeURIComponent(query));
                     });
                 }
 
-                function hotstringDuplicateEntryFromButton(button) {
-                    var row = button && button.closest ? button.closest('.hotstring-duplicate-row') : null;
-                    if (!row) {
-                        return null;
-                    }
-
-                    return normalizeHotstringCategoryEntry({
-                        id: row.dataset.entryId || '',
-                        entryIds: splitHotstringDataIdList(row.dataset.entryIds || row.dataset.entryId || ''),
-                        categoryId: row.dataset.categoryId || '',
-                        categoryName: row.dataset.categoryName || '',
-                        abbr: row.dataset.abbr || '',
-                        abbrs: parseHotstringAbbrList(row.dataset.abbrs || row.dataset.abbr || ''),
-                        replacement: row.dataset.replacement || '',
-                        options: row.dataset.options || '',
-                        editable: row.dataset.editable !== 'false',
-                        row: row
-                    });
+                function hotstringListHeaderHtml(globalList = false) {
+                    return '<div class="hotstring-global-results-header hotstring-entry-grid'
+                        + (globalList ? ' with-category' : ' hotstring-category-results-header') + '" aria-hidden="true">'
+                        + '<div>Сокращение</div><div>Текст замены</div>'
+                        + (globalList ? '<div>Категория</div>' : '')
+                        + '<div class="hotstring-actions-title">Действия</div></div>';
                 }
 
-                function editHotstringDuplicateEntry(button) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
-                    var entry = hotstringDuplicateEntryFromButton(button);
-                    if (!entry || !entry.editable) {
-                        setHotstringGlobalMessage('Эту запись нельзя изменить здесь.', true);
-                        return;
-                    }
-                    startHotstringGlobalEdit(entry);
+                function hotstringDeleteIcon() {
+                    return '<svg class="hotstring-delete-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M6 6l1 15h10l1-15"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>';
                 }
 
-                function deleteHotstringDuplicateEntry(button) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
-                    var entry = hotstringDuplicateEntryFromButton(button);
-                    if (!entry || !entry.editable) {
-                        setHotstringGlobalMessage('Эту запись нельзя удалить здесь.', true);
-                        return;
-                    }
-
-                    if (!entry.categoryId || !entry.id) {
-                        setHotstringGlobalMessage('Не удалось определить строку для удаления.', true);
-                        return;
-                    }
-
-                    openConfirmModal({
-                        title: 'Удаление сокращения',
-                        subtitle: 'Удаление найденной записи без перехода в категорию.',
-                        message: 'Сокращение «' + entry.abbr + '» -> «' + entry.replacement + '» из «' + (entry.categoryName || 'категории') + '» будет удалено.',
-                        acceptText: 'Удалить',
-                        danger: true
-                    }, function () {
-                        pendingHotstringGlobalAction = { type: 'duplicateDelete' };
-                        if (entry.row) {
-                            Array.prototype.slice.call(entry.row.querySelectorAll('button')).forEach(function (item) {
-                                item.disabled = true;
-                            });
-                        }
-                        setHotstringGlobalMessage('Удаляю...', false);
-                        chrome.webview.postMessage('hotstring|deleteDashboardGroup|' + entry.categoryId + '|' + encodeHotstringEntryIdList(entry.entryIds || [entry.id]) + '|' + encodeURIComponent(hotstringGlobalSearch ? hotstringGlobalSearch.value.trim() : ''));
-                    });
-                }
-
-                function hotstringGlobalResultsHeaderHtml() {
-                    return ''
-                        + '<div class="hotstring-global-results-header" aria-hidden="true">'
-                        + '<div>Сокращения</div>'
-                        + '<div>Текст замены</div>'
-                        + '<div class="hotstring-result-trailing">'
-                        + '<div>Режим срабатывания</div>'
-                        + '<div>Категория</div>'
-                        + '<div>Действия</div>'
-                        + '</div>'
-                        + '</div>';
+                function hotstringResultCells(entry, readonly, globalList = false) {
+                    const prefix = globalList ? 'hotstring-global-' : 'hotstring-';
+                    const abbr = escapeHtml(entry.abbr);
+                    const disabled = readonly ? ' disabled' : '';
+                    const mode = entry.optionsLabel && entry.optionsLabel !== 'Стандартный' ? entry.optionsLabel : '';
+                    const status = [entry.categoryEnabled === false ? 'Отключено' : '', mode, readonly ? 'Только чтение' : '']
+                        .filter(Boolean).join(' · ');
+                    return '<div class="hotstring-result-abbr">' + abbr + '</div>'
+                        + '<div class="hotstring-result-replacement">' + escapeHtml(entry.replacement)
+                        + (status ? '<small class="hotstring-result-mode">' + escapeHtml(status) + '</small>' : '') + '</div>'
+                        + (globalList ? '<div class="hotstring-result-category">' + escapeHtml(entry.categoryName || entry.categoryId) + '</div>' : '')
+                        + '<div class="hotstring-result-actions">'
+                        + '<button class="hotstring-action ' + prefix + 'edit" type="button" aria-label="Изменить сокращение «' + abbr + '»"' + disabled + '>Изменить</button>'
+                        + '<button class="secondary-button hotstring-remove ' + prefix + 'delete" type="button" data-tooltip="Удалить сокращение" aria-label="Удалить сокращение «' + abbr + '»"' + disabled + '>'
+                        + hotstringDeleteIcon() + '</button></div>';
                 }
 
                 function hotstringGlobalResultRowHtml(entry) {
                     entry = normalizeHotstringCategoryEntry(entry);
                     var readonly = !entry.editable;
                     return ''
-                        + '<article class="hotstring-result-row ui-card' + (readonly ? ' is-readonly' : '') + '"'
+                        + '<article class="hotstring-result-row hotstring-entry-grid with-category ui-card' + (readonly ? ' is-readonly' : '') + '"'
                         + ' data-entry-id="' + escapeHtml(entry.id) + '"'
                         + ' data-entry-ids="' + escapeHtml(joinHotstringDataIdList(entry.entryIds || [entry.id])) + '"'
                         + ' data-category-id="' + escapeHtml(entry.categoryId) + '"'
@@ -2998,21 +2486,12 @@ class DashboardScriptHotstrings {
                         + ' data-replacement="' + escapeHtml(entry.replacement) + '"'
                         + ' data-options="' + escapeHtml(entry.options) + '"'
                         + ' data-editable="' + (entry.editable ? 'true' : 'false') + '">'
-                        + '<div class="hotstring-result-abbr">' + escapeHtml(entry.abbr) + '</div>'
-                        + '<div class="hotstring-result-replacement">' + escapeHtml(entry.replacement) + '</div>'
-                        + '<div class="hotstring-result-trailing">'
-                        + '<div class="hotstring-result-mode">' + escapeHtml(entry.optionsLabel || 'Стандартный') + '</div>'
-                        + '<div class="hotstring-result-category">' + escapeHtml(entry.categoryName || entry.categoryId || '') + '</div>'
-                        + '<div class="hotstring-result-actions">'
-                        + '<button class="hotstring-action hotstring-global-edit" type="button"' + (readonly ? ' disabled' : '') + '>Изменить</button>'
-                        + '<button class="hotstring-action danger-button hotstring-global-delete" type="button"' + (readonly ? ' disabled' : '') + '>Удалить</button>'
-                        + '</div>'
-                        + '</div>'
-                        + '</article>';
+                        + hotstringResultCells(entry, readonly, true)
+                    + '</article>';
                 }
 
                 function hotstringGlobalResultEntryFromButton(button) {
-                    var row = button && button.closest ? button.closest('.hotstring-result-row') : null;
+                    var row = button && button.closest ? button.closest('.hotstring-result-row, .hotstring-duplicate-row') : null;
                     if (!row) {
                         return null;
                     }
@@ -3033,10 +2512,6 @@ class DashboardScriptHotstrings {
                 }
 
                 function editHotstringGlobalResultEntry(button) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     var entry = hotstringGlobalResultEntryFromButton(button);
                     if (!entry || !entry.editable) {
                         setHotstringGlobalMessage('Эту запись нельзя изменить здесь.', true);
@@ -3046,10 +2521,7 @@ class DashboardScriptHotstrings {
                 }
 
                 function deleteHotstringGlobalResultEntry(button) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
+                    if (pendingHotstringDeleteRow) return;
                     var entry = hotstringGlobalResultEntryFromButton(button);
                     if (!entry || !entry.editable) {
                         setHotstringGlobalMessage('Эту запись нельзя удалить здесь.', true);
@@ -3060,19 +2532,11 @@ class DashboardScriptHotstrings {
                         return;
                     }
 
-                    openConfirmModal({
-                        title: 'Удаление сокращения',
-                        subtitle: 'Удаление найденной записи прямо из результатов поиска.',
-                        message: 'Сокращение «' + entry.abbr + '» -> «' + entry.replacement + '» из «' + (entry.categoryName || 'категории') + '» будет удалено.',
-                        acceptText: 'Удалить',
-                        danger: true
-                    }, function () {
-                        pendingHotstringGlobalAction = { type: 'resultDelete' };
-                        if (entry.row) {
-                            Array.prototype.slice.call(entry.row.querySelectorAll('button')).forEach(function (item) {
-                                item.disabled = true;
-                            });
-                        }
+                    openConfirmModal(hotstringDeleteOptions(entry), function () {
+                        pendingHotstringDeleteRow = entry.row;
+                        entry.row.querySelectorAll('button').forEach(function (item) {
+                            item.disabled = true;
+                        });
                         setHotstringGlobalMessage('Удаляю...', false);
                         chrome.webview.postMessage('hotstring|deleteDashboardGroup|' + entry.categoryId + '|' + encodeHotstringEntryIdList(entry.entryIds || [entry.id]) + '|' + encodeURIComponent(hotstringGlobalSearch ? hotstringGlobalSearch.value.trim() : ''));
                     });
@@ -3083,27 +2547,18 @@ class DashboardScriptHotstrings {
                         return;
                     }
 
-                    if (!query) {
-                        hotstringGlobalResults.innerHTML = '';
-                        return;
-                    }
-
                     if (!Array.isArray(results) || !results.length) {
-                        hotstringGlobalResults.innerHTML = '<div class="hotstring-empty">Ничего не найдено.</div>';
+                        hotstringGlobalResults.innerHTML = '<div class="hotstring-empty">' + (query ? 'Ничего не найдено.' : 'Сокращений пока нет.') + '</div>';
                         return;
                     }
 
-                    hotstringGlobalResults.innerHTML = '<div class="hotstring-results-title">Найдено: ' + results.length + '</div>'
-                        + hotstringGlobalResultsHeaderHtml()
+                    hotstringGlobalResults.innerHTML = (query ? '<div class="hotstring-results-title">Найдено: ' + results.length + '</div>' : '')
+                        + hotstringListHeaderHtml(true)
                         + results.map(hotstringGlobalResultRowHtml).join('');
                     scheduleQuickActionsRefresh();
                 }
 
                 function onHotstringDashboardClick(event) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     var toggleButton = event.target.closest ? event.target.closest('.hotstring-conflict-toggle') : null;
                     if (toggleButton) {
                         var group = toggleButton.closest('.hotstring-conflict-group');
@@ -3127,25 +2582,13 @@ class DashboardScriptHotstrings {
                         return;
                     }
 
-                    var duplicateEditButton = event.target.closest ? event.target.closest('.hotstring-duplicate-edit') : null;
-                    if (duplicateEditButton) {
-                        editHotstringDuplicateEntry(duplicateEditButton);
-                        return;
-                    }
-
-                    var duplicateDeleteButton = event.target.closest ? event.target.closest('.hotstring-duplicate-delete') : null;
-                    if (duplicateDeleteButton) {
-                        deleteHotstringDuplicateEntry(duplicateDeleteButton);
-                        return;
-                    }
-
-                    var globalEditButton = event.target.closest ? event.target.closest('.hotstring-global-edit') : null;
+                    var globalEditButton = event.target.closest ? event.target.closest('.hotstring-global-edit, .hotstring-duplicate-edit') : null;
                     if (globalEditButton) {
                         editHotstringGlobalResultEntry(globalEditButton);
                         return;
                     }
 
-                    var globalDeleteButton = event.target.closest ? event.target.closest('.hotstring-global-delete') : null;
+                    var globalDeleteButton = event.target.closest ? event.target.closest('.hotstring-global-delete, .hotstring-duplicate-delete') : null;
                     if (globalDeleteButton) {
                         deleteHotstringGlobalResultEntry(globalDeleteButton);
                         return;
@@ -3161,15 +2604,15 @@ class DashboardScriptHotstrings {
                     var entryCount = Number(category && category.entryCount || 0);
                     var canArchive = !hotstringGlobalCategory || id !== hotstringGlobalCategory.dataset.defaultCategory;
                     return ''
-                        + '<article class="topic-row ui-card ui-card--raised' + (enabled ? ' is-active' : '') + (user ? ' is-user-category' : '') + '" role="button" tabindex="0" aria-pressed="' + (enabled ? 'true' : 'false') + '" data-id="' + escapeHtml(id) + '" data-enabled="' + (enabled ? 'true' : 'false') + '">'
-                        + '<div class="topic-toggle">'
+                        + '<article class="topic-row ui-card ui-card--raised' + (enabled ? ' is-active' : '') + (user ? ' is-user-category' : '') + '" data-id="' + escapeHtml(id) + '" data-enabled="' + (enabled ? 'true' : 'false') + '">'
+                        + '<button class="topic-toggle" type="button" aria-pressed="' + (enabled ? 'true' : 'false') + '">'
                         + '<span class="topic-body">'
                         + '<span class="topic-title-line"><span class="topic-title">' + escapeHtml(name) + '</span></span>'
                         + '<span class="topic-meta-line"><span class="topic-count">' + escapeHtml(entryCountText(entryCount)) + '</span><span class="topic-state-badge">Категория неактивна</span></span>'
                         + '<span class="topic-description">' + escapeHtml(description) + '</span>'
                         + (user ? '<span class="topic-meta">Пользовательская</span>' : '')
                         + '</span>'
-                        + '</div>'
+                        + '</button>'
                         + '<div class="topic-actions">'
                         + '<button class="topic-action topic-manage" type="button" data-id="' + escapeHtml(id) + '" data-name="' + escapeHtml(name) + '" data-entry-count="' + entryCount + '">Открыть список</button>'
                         + (canArchive ? '<button class="topic-action topic-archive secondary-button" type="button" data-id="' + escapeHtml(id) + '" data-name="' + escapeHtml(name) + '" aria-label="Отправить категорию в архив" title="В архив"></button>' : '')
@@ -3185,18 +2628,7 @@ class DashboardScriptHotstrings {
                     topicRows.forEach(function (row) {
                         syncTopicRow(row);
                         row.addEventListener('click', function (event) {
-                            var interactive = event.target.closest ? event.target.closest('button, a, input, select, textarea, [role="button"]:not(.topic-row)') : null;
-                            if (interactive) {
-                                return;
-                            }
-                            toggleTopicRow(row);
-                        });
-                        row.addEventListener('keydown', function (event) {
-                            if (event.key !== 'Enter' && event.key !== ' ') {
-                                return;
-                            }
-                            event.preventDefault();
-                            toggleTopicRow(row);
+                            if (!event.target.closest('.topic-actions')) toggleTopicRow(row);
                         });
                     });
 
@@ -3204,10 +2636,6 @@ class DashboardScriptHotstrings {
                         button.addEventListener('click', function (event) {
                             event.preventDefault();
                             event.stopPropagation();
-                            if (!isHotstringsFeatureEnabled()) {
-                                setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                                return;
-                            }
                             openHotstringModal(button.dataset.id, button.dataset.name, '', button.dataset.entryCount);
                         });
                     });
@@ -3216,14 +2644,10 @@ class DashboardScriptHotstrings {
                         button.addEventListener('click', function (event) {
                             event.preventDefault();
                             event.stopPropagation();
-                            if (!isHotstringsFeatureEnabled()) {
-                                setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                                return;
-                            }
                             var name = button.dataset.name || 'эту категорию';
                             openConfirmModal({
                                 title: 'Архивирование категории',
-                                subtitle: 'Перенос пользовательской категории из активного списка в архив.',
+                                subtitle: 'Сокращения перестанут срабатывать. Категорию можно восстановить из архива.',
                                 message: 'Категория «' + name + '» будет перемещена в архив.',
                                 acceptText: 'Архивировать',
                                 danger: true
@@ -3247,7 +2671,6 @@ class DashboardScriptHotstrings {
                     });
                     categoryGrid.innerHTML = activeCategories.map(categoryRowHtml).join('');
                     bindTopicControls();
-                    syncHotstringsPanelInteractivity(isHotstringsFeatureEnabled());
                     scheduleQuickActionsRefresh();
                     return true;
                 }
@@ -3283,10 +2706,6 @@ class DashboardScriptHotstrings {
                 }
 
                 function openHotstringModal(categoryId, name, filterAbbr, entryCount) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringGlobalMessage(hotstringsDisabledMessage(), true, true);
-                        return;
-                    }
                     currentHotstringCategory = categoryId;
                     currentHotstringCategoryName = String(name || '').trim();
                     hotstringModalTitle.textContent = hotstringCategoryModalTitle(currentHotstringCategoryName);
@@ -4036,10 +3455,6 @@ class DashboardScriptHotstrings {
                 }
 
                 function showHotstringForm(entry) {
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringMessage(hotstringsDisabledMessage(), true);
-                        return;
-                    }
                     if (!currentHotstringEditable) {
                         return;
                     }
@@ -4106,33 +3521,13 @@ class DashboardScriptHotstrings {
                     var readonly = !currentHotstringEditable || !entry.editable;
                     var searchText = (entry.abbrs || [entry.abbr]).join(' ') + ' ' + entry.replacement + ' ' + entry.optionsLabel;
                     return ''
-                        + '<article class="hotstring-result-row hotstring-category-result-row ui-card' + (readonly ? ' is-readonly' : '') + '"'
+                        + '<article class="hotstring-result-row hotstring-entry-grid hotstring-category-result-row ui-card' + (readonly ? ' is-readonly' : '') + '"'
                         + ' data-id="' + escapeHtml(entry.id) + '"'
                         + ' data-entry-ids="' + escapeHtml(joinHotstringDataIdList(entry.entryIds || [entry.id])) + '"'
                         + ' data-abbrs="' + escapeHtml(formatHotstringAbbrList(entry.abbrs || [entry.abbr])) + '"'
-                        + ' data-search="' + escapeHtml(searchText.toLowerCase()) + '">'
-                        + '<div class="hotstring-result-abbr">' + escapeHtml(entry.abbr) + '</div>'
-                        + '<div class="hotstring-result-replacement">' + escapeHtml(entry.replacement) + '</div>'
-                        + '<div class="hotstring-result-trailing">'
-                        + '<div class="hotstring-result-mode">' + escapeHtml(entry.optionsLabel || 'Стандартный') + '</div>'
-                        + '<div class="hotstring-result-actions">'
-                        + '<button class="hotstring-action hotstring-edit" type="button"' + (readonly ? ' disabled' : '') + '>Изменить</button>'
-                        + '<button class="hotstring-action danger-button hotstring-delete" type="button"' + (readonly ? ' disabled' : '') + '>Удалить</button>'
-                        + '</div>'
-                        + '</div>'
-                        + '</article>';
-                }
-
-                function hotstringListHeaderHtml() {
-                    return ''
-                        + '<div class="hotstring-global-results-header hotstring-category-results-header" aria-hidden="true">'
-                        + '<div>Сокращения</div>'
-                        + '<div>Текст замены</div>'
-                        + '<div class="hotstring-result-trailing">'
-                        + '<div>Режим срабатывания</div>'
-                        + '<div>Действия</div>'
-                        + '</div>'
-                        + '</div>';
+                        + ' data-search="' + escapeHtml(normalizeHotstringSearchValue(searchText)) + '">'
+                        + hotstringResultCells(entry, readonly)
+                    + '</article>';
                 }
 
                 function renderHotstringEntries() {
@@ -4244,17 +3639,7 @@ class DashboardScriptHotstrings {
 
                         if (deleteButton && entry) {
                             deleteButton.addEventListener('click', function () {
-                                if (!isHotstringsFeatureEnabled()) {
-                                    setHotstringMessage(hotstringsDisabledMessage(), true);
-                                    return;
-                                }
-                                openConfirmModal({
-                                    title: 'Удаление сокращения',
-                                    subtitle: 'Удаление записи из списка сокращений выбранной категории.',
-                                    message: 'Сокращения «' + entry.abbr + '» будут удалены.',
-                                    acceptText: 'Удалить',
-                                    danger: true
-                                }, function () {
+                                openConfirmModal(hotstringDeleteOptions(entry), function () {
                                     pendingHotstringAction = { type: 'delete', abbr: entry.abbr };
                                     setHotstringMessage('Удаляю...', false);
                                     chrome.webview.postMessage('hotstring|deleteGroup|' + currentHotstringCategory + '|' + encodeHotstringEntryIdList(entry.entryIds || [entry.id]));
@@ -4265,7 +3650,7 @@ class DashboardScriptHotstrings {
                 }
 
                 function filterHotstrings() {
-                    var query = hotstringSearch.value.trim().toLowerCase();
+                    var query = normalizeHotstringSearchValue(hotstringSearch.value);
                     var rows = Array.prototype.slice.call(hotstringList.querySelectorAll('.hotstring-category-result-row'));
                     var visibleCount = 0;
                     rows.forEach(function (row) {
@@ -4327,7 +3712,7 @@ class DashboardScriptHotstrings {
                     if (data.ok && pendingHotstringAction) {
                         setHotstringMessage(successTextForHotstringAction(pendingHotstringAction), false);
                         pendingHotstringAction = null;
-                        requestHotstringDashboard(true);
+                        requestHotstringDashboard();
                         return;
                     }
 
@@ -4342,10 +3727,6 @@ class DashboardScriptHotstrings {
 
                 function submitHotstringForm(event) {
                     event.preventDefault();
-                    if (!isHotstringsFeatureEnabled()) {
-                        setHotstringMessage(hotstringsDisabledMessage(), true);
-                        return;
-                    }
                     if (!currentHotstringEditable) {
                         return;
                     }

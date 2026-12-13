@@ -6,8 +6,6 @@ const {
 } = require("./sage-correction-categories");
 
 const SPEAKER_SPEECH_PATTERN = /^(\s*(?:\([^)]+\)\s*)?[А-Яа-яЁё][А-Яа-яЁё-]{0,40}):\s+/u;
-const DEFAULT_SAGE_SPEAKER_LABEL = "Спикер";
-const SAGE_INFERENCE_PREFIX_PATTERN = /^[А-Яа-яЁё][А-Яа-яЁё-]{0,40}:\s+/u;
 const WORD_PATTERN = /[А-Яа-яЁё][А-Яа-яЁё-]*/gu;
 const SENTENCE_SPLIT_PATTERN = /[^.!?…]+(?:[.!?…]+|$)/gu;
 const MIN_SENTENCE_CHARS = 10;
@@ -151,31 +149,6 @@ const VERBISH_LEFT_BEFORE_SUBORDINATE_ENDINGS = [
   "ет",
   "ит",
 ];
-
-function buildSageInferencePayload(lineText, speechText) {
-  return {
-    requestText: String(speechText || ""),
-    prefixLength: 0,
-  };
-}
-
-function stripSageInferencePrefix(correctedText, prefixLength) {
-  const corrected = String(correctedText || "");
-  if (!(prefixLength > 0)) {
-    return corrected;
-  }
-  if (corrected.length >= prefixLength) {
-    const maybePrefix = corrected.slice(0, prefixLength);
-    if (SAGE_INFERENCE_PREFIX_PATTERN.test(maybePrefix)) {
-      return corrected.slice(prefixLength);
-    }
-  }
-  const match = corrected.match(SAGE_INFERENCE_PREFIX_PATTERN);
-  if (match) {
-    return corrected.slice(match[0].length);
-  }
-  return corrected;
-}
 
 function extractSpeakerSpeech(lineText) {
   const line = String(lineText || "");
@@ -825,10 +798,7 @@ function refineSageSpan(lineText, start, end, fragment, replacement) {
 
   module.exports = {
   MIN_SENTENCE_CHARS,
-  DEFAULT_SAGE_SPEAKER_LABEL,
   extractSpeakerSpeech,
-  buildSageInferencePayload,
-  stripSageInferencePrefix,
   splitCheckSentences,
   expandSpanToWord,
   expandSpanToOverlappingWord,

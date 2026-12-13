@@ -6,20 +6,11 @@ const {
   assert,
   childProcess,
   config,
-  duplicates,
-  escapeRegExp,
   fs,
-  hyphenPlan,
-  hyphenSuffixRules,
   os,
-  parseJsonc,
   path,
-  repeatedWords,
-  sourceHasStatusBarCommand,
   textDocument,
   insertionChange,
-  capitalizationPlan,
-  assertCapPlan,
 } = require("./helpers");
 const { readAppControllerSource } = require("./lib/app-controller-source");
 const { withMockVscode } = require("./mock-vscode");
@@ -29,11 +20,11 @@ const participantNamesActionsPath = path.resolve(
   "../vscode-extension/typemate-vscode/lib/participant-names-actions.js",
 );
 
-function loadParticipantNamesActions(namesPath) {
+function loadParticipantNamesActions(namesPath, window) {
   const actions = withMockVscode(() => {
     delete require.cache[require.resolve(participantNamesActionsPath)];
     return require(participantNamesActionsPath);
-  });
+  }, { window });
   actions.configureParticipantNamesActions({
     getDefaultNamesPath: () => namesPath,
     expandPath: (value) => value,
@@ -57,20 +48,102 @@ function withNamesFixture(run) {
   }
 }
 
-test("the assigned names export keeps shortcut positions and excludes the dictionary", () => {
-  withNamesFixture(({ namesPath, actions }) => {
-    const { DEFAULT_NAMES, normalizeParticipantNamesText } =
-      require("../vscode-extension/typemate-vscode/lib/participant-names");
-    const names = DEFAULT_NAMES.slice();
-    names[0] = "Алина";
-    names[3] = "Денис";
-    names.push("Имя из прежней сессии");
-    writeNamesFixture(namesPath, names);
-    const exported = actions.formatAssignedParticipantNames(actions.readParticipantNames());
-    assert.deepEqual(exported.split(os.EOL), ["Алина", "", "", "Денис"]);
-    assert.deepEqual(normalizeParticipantNamesText(exported).split(os.EOL), names.slice(0, DEFAULT_NAMES.length));
-    assert.equal(actions.formatAssignedParticipantNames(DEFAULT_NAMES), "");
-  });
+function transferFixture(t, names) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-participant-transfer-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const namesPath = path.join(directory, "names.txt");
+  const transferPath = path.join(directory, "participants.txt");
+  writeNamesFixture(namesPath, names);
+  const messages = [];
+  const window = {
+    showOpenDialog: async () => [{ fsPath: transferPath }],
+    showSaveDialog: async () => ({ fsPath: transferPath }),
+    showWarningMessage: async (text, options, accept) => {
+      messages.push(options?.detail || text);
+      return accept;
+    },
+    showInformationMessage: (text) => messages.push(text),
+    setStatusBarMessage: (text) => messages.push(text),
+  };
+  return { namesPath, transferPath, actions: loadParticipantNamesActions(namesPath, window), window, messages };
+}
+
+test("the participant menu transfers only assigned names and preserves blank shortcuts", async (t) => {
+  const names = [...api.DEFAULT_NAMES, "Личное имя"];
+  names[1] = "Алина";
+  names[11] = "Денис";
+  const { actions, namesPath, transferPath, window, messages } = transferFixture(t, names);
+  window.showQuickPick = async (items) => items.find((item) => item.label.includes("Экспорт"));
+  await actions.handleParticipantNamesActions();
+  const content = fs.readFileSync(transferPath, "utf8");
+  assert.deepEqual(content.trimEnd().split(/\r?\n/u), ["", "Алина", ...Array(9).fill(""), "Денис"]);
+  assert.equal(fs.existsSync(namesPath + ".history"), false);
+  const current = [...api.DEFAULT_NAMES, "Своё имя"];
+  current[0] = "Старый участник";
+  writeNamesFixture(namesPath, current);
+  // An older TypeMate backup included the whole personal dictionary below slot 12.
+  fs.writeFileSync(transferPath, "\uFEFF" + content + "Чужое имя\nЕщё одно\n");
+  window.showQuickPick = async (items) => items.find((item) => item.label.includes("Импорт"));
+  await actions.handleParticipantNamesActions();
+  assert.ok(messages.some((line) => line.includes("2: Алина") && line.includes("=: Денис") && !line.includes("Чужое")));
+  const saved = actions.readParticipantNamesStorageFromDisk(namesPath);
+  assert.deepEqual(saved.slice(0, api.DEFAULT_NAMES.length), names.slice(0, api.DEFAULT_NAMES.length));
+  assert.deepEqual(new Set(saved.slice(api.DEFAULT_NAMES.length)), new Set(["Своё имя", "Старый участник", "Алина", "Денис"]));
+  const history = fs.readdirSync(namesPath + ".history");
+  assert.equal(history.length, 1);
+  assert.equal(fs.readFileSync(path.join(namesPath + ".history", history[0]), "utf8").split(/\r?\n/u)[0], "Старый участник");
+});
+
+test("participant import cannot silently reset, read a transcript or overwrite a concurrent change", async (t) => {
+  const current = [...api.DEFAULT_NAMES, "Своё имя"];
+  current[0] = "Лейла";
+  const { actions, transferPath, namesPath, window } = transferFixture(t, current);
+  let confirmations = 0;
+  window.showWarningMessage = async (_text, options, accept) => {
+    if (options?.modal) confirmations += 1;
+    return accept;
+  };
+  for (const content of [
+    "\uFEFF \n",
+    api.DEFAULT_NAMES.join("\n") + "\nТолько словарь",
+    api.DEFAULT_NAMES.join("\r\n").toUpperCase(),
+    "Модератор: Добрый день.\nАнна: Здравствуйте.",
+  ]) {
+    fs.writeFileSync(transferPath, content);
+    await actions.importParticipantNames();
+    assert.equal(fs.readFileSync(namesPath, "utf8"), current.join(os.EOL));
+  }
+  assert.equal(confirmations, 0);
+  fs.writeFileSync(transferPath, "Жанна\n");
+  window.showWarningMessage = async () => undefined;
+  await actions.importParticipantNames();
+  assert.equal(fs.readFileSync(namesPath, "utf8"), current.join(os.EOL));
+  window.showWarningMessage = async (_text, options, accept) => {
+    if (options?.modal) {
+      current[1] = "Вера";
+      writeNamesFixture(namesPath, current);
+    }
+    return accept;
+  };
+  await actions.importParticipantNames();
+  assert.equal(fs.readFileSync(namesPath, "utf8"), current.join(os.EOL));
+  assert.equal(fs.existsSync(namesPath + ".history"), false);
+});
+
+test("export without assignments or into TypeMate's own storage never overwrites a file", async (t) => {
+  const names = [...api.DEFAULT_NAMES, "Личное имя"];
+  const { actions, transferPath, namesPath, window } = transferFixture(t, names);
+  await actions.exportParticipantNames();
+  assert.equal(fs.existsSync(transferPath), false);
+  names[3] = "Анна";
+  writeNamesFixture(namesPath, names);
+  for (const target of [namesPath, namesPath + ".bak", namesPath + ".context", path.join(namesPath + ".history", "1234567890123-1-2.txt")]) {
+    if (target !== namesPath) writeNamesFixture(target, ["Защищённый файл"]);
+    const before = fs.readFileSync(target, "utf8");
+    window.showSaveDialog = async () => ({ fsPath: target });
+    await actions.exportParticipantNames();
+    assert.equal(fs.readFileSync(target, "utf8"), before);
+  }
 });
 
 test("participant name completion uses only one uppercase letter", () => {
@@ -292,7 +365,7 @@ test("participant keybindings reach the live caret after a text edit in a transc
   }
 });
 
-test("participant status bar text is one uniform centered block", () => {
+test("participant label formatter preserves numbered names and separators", () => {
   assert.equal(
     api.formatParticipantNamesStatusText([
       { key: "1", name: "Карлыгаш" },
@@ -329,7 +402,8 @@ test("names save confirm uses the webview participant dialog shell", () => {
   const namesScriptSource = fs.readFileSync(path.resolve(__dirname, "../includes/dashboard_script_names.ahk"), "utf8");
 
   assert.match(confirmSource, /ThemedDialog\.WebViewDesignTokensCss\(\)/u);
-  assert.match(confirmSource, /\+AlwaysOnTop/u);
+  assert.match(confirmSource, /NameInputDialog\.ReuseDialog\(/u);
+  assert.match(nameInputSource, /static ReuseDialog\([\s\S]*?\+AlwaysOnTop/u);
   assert.match(confirmSource, /Имена участников/u);
   assert.match(confirmSource, /Сохранить изменения\?/u);
   assert.match(confirmSource, /ContentHeight/u);
@@ -425,7 +499,8 @@ test("TypeMate dialogs and notifications stay always-on-top", () => {
     if (!filePath.endsWith(".ahk") || !expectedTopmost.has(filePath)) continue;
 
     const source = fs.readFileSync(path.join(includesDir, filePath), "utf8");
-    if (!/AlwaysOnTop|WinSetAlwaysOnTop|HWND_TOPMOST|AlwaysOnTopTracker|active_window_topmost/u.test(source))
+    const sharedModal = /NameInputDialog\.ReuseDialog\(/u.test(source) && /NameInputDialog\.ShowPrepared\(/u.test(source);
+    if (!sharedModal && !/AlwaysOnTop|WinSetAlwaysOnTop|HWND_TOPMOST|AlwaysOnTopTracker|active_window_topmost/u.test(source))
       offenders.push(filePath);
   }
 
@@ -458,17 +533,28 @@ test(
 #Include ${includes}\ui_native.ahk
 #Include ${includes}\notification_center.ahk
 
+class TestSounds extends TaskNotificationSound {
+    static played := []
+    static Play(path, restart := false) {
+        Check(restart = (path = "speaker-blocked"), "Only a rejected key should retrigger immediately")
+        this.played.Push(path)
+        return true
+    }
+}
+
 class TestNotification extends NotificationCenter {
     static clock := 10000
     static dpi := 96
+    static bottom := 720
     static Now() => this.clock
     static TargetMonitor() => 1
     static ClientAnimationEnabled() => false
     static MonitorDpi(monitor) => this.dpi
-    static SafeArea(monitor) => { left: -900, top: 25, right: 0, bottom: 720 }
+    static SafeArea(monitor) => { left: -900, top: 25, right: 0, bottom: this.bottom }
 }
 
 class AppPaths {
+    static TaskSoundPath(kind) => kind
     static TranscriptRewardEmojiPath() => "${path.resolve(__dirname, "../resources/transcript-reward-emoji.png")}"
 }
 
@@ -480,9 +566,57 @@ Check(condition, message) {
 }
 
 NotificationSettings.initialized := true
+Check(NotificationSettings.NormalizeDuration("invalid", 5) = 5, "Invalid duration did not fall back")
+Check(NotificationSettings.NormalizeDuration("55", 5) = 30, "Duration exceeds the settings range")
+Check(TestNotification.ReadingTime("success", 16) < TestNotification.ReadingTime("info", 16)
+    && TestNotification.ReadingTime("error", 160) > TestNotification.ReadingTime("info", 16),
+    "Reading time does not distinguish quick confirmations and long errors")
+NotificationSettings.taskSoundsValue := false
+Check(!TestSounds.TryPlayManualFix(10000, 10030), "muted edit made a sound")
+NotificationSettings.taskSoundsValue := true
+Check(!TestSounds.TryPlayManualFix(10000, 10800), "played a late confirmation")
+Check(TestSounds.TryPlayManualFix(10900, 10975), "manual edit sound missing")
+Check(!TestSounds.TryPlayManualFix(11000, 11060), "sounds piled up")
+Check(TestSounds.TryPlayManualFix(11500, 11540), "a later edit remained silent")
+Check(TestSounds.played.Length = 2 && TestSounds.played[1] = "manual-fix" && TestSounds.kind = "", "unexpected task cue or queue")
+Check(!TestSounds.TryPlaySpeakerBlock(11000, 12000), "late blocked input must not play")
+Check(TestSounds.TryPlaySpeakerBlock(12000, 12025) && TestSounds.TryPlaySpeakerBlock(12020, 12037)
+    && TestSounds.played.Length = 4 && TestSounds.played[4] = "speaker-blocked", "blocked keys were throttled")
+NotificationSettings.taskSoundsValue := false
+Check(!TestSounds.TryPlaySpeakerBlock(12040, 12050), "muted blocked input made a sound")
+NotificationSettings.taskSoundsValue := true
 sampleTitle := "Имя сохранено"
 sampleBody := "Участник 1 без изменений."
-for dpi in [96, 144, 192] {
+; Size a test sentence so only the last word would normally wrap. The card
+; should share the words between two lines without editing the clipboard text.
+phrase := "Один два три четыре пять шесть семь восемь девять десять."
+for withAction in [false, true] {
+    item := {title: sampleTitle, message: phrase, kind: "success"}
+    if withAction
+        item.action := {label: "Обновить", callback: (*) => 0}
+    card := NotificationToast(item)
+    card.Layout(700, 220, 1)
+    card.messageControl.GetPos(&bodyX, , &bodyWidth)
+    width := card.width - bodyWidth + UiNative.SingleLineWidth(card.messageControl) - 12
+    card.Layout(width, 220, 1)
+    card.Layout(width, 220, 1)
+    split := card.SendControlMessage(card.messageControl.Hwnd, 0xBB, 1)
+    Check(card.messageControl.Value = phrase && card.SendControlMessage(card.messageControl.Hwnd, 0xBA) = 2
+        && split > 0 && InStr(Trim(SubStr(phrase, split + 1)), " "), "Short last line was not balanced")
+    card.messageControl.GetPos(, &y, , &h)
+    Check(h = 2 * card.messageLineHeight && y + h <= card.height, "Balanced text was clipped")
+    if withAction {
+        card.actionControl.GetPos(&actionX, &actionY, , &actionH)
+        Check(actionX = bodyX && actionY > y + h && actionY + actionH <= card.height,
+            "Action overlaps the message or is misaligned")
+    }
+    card.item.message := sampleBody
+    card.Layout(width, 220, 1)
+    Check(card.SendControlMessage(card.messageControl.Hwnd, 0xBA) = 1, "A later short message kept old wrapping")
+    card.Destroy()
+}
+
+for dpi in [96, 120, 144, 192] {
     card := NotificationToast({ title: sampleTitle, message: sampleBody, kind: "info" })
     scale := dpi / 96
     card.Layout(Round(354 * scale), Round(200 * scale), scale)
@@ -492,6 +626,14 @@ for dpi in [96, 144, 192] {
     card.closeControl.GetPos(&closeX, &closeY, &closeW, &closeH)
     card.iconControl.GetPos(&iconX, &iconY, &iconW, &iconH)
     Check(closeY = iconY && closeW = iconW && closeH = iconH, "Close button and icon are misaligned")
+    card.titleControl.GetPos(&titleX, , &titleWidth)
+    Check(closeX - titleX - titleWidth < iconW, "A missing counter left an empty column")
+    card.item.count := 23
+    card.Layout(Round(354 * scale), Round(200 * scale), scale, 12)
+    card.titleControl.GetPos(, , &titleWidth)
+    card.queueBadgeControl.GetPos(&badgeX, , &badgeWidth)
+    Check(titleX + titleWidth < badgeX && badgeX + badgeWidth < closeX
+        && badgeWidth >= UiNative.SingleLineWidth(card.queueBadgeControl), "The counter overlaps or is clipped")
     card.Destroy()
 }
 
@@ -507,9 +649,25 @@ for scale in [1, 1.5, 2] {
     card.titleControl.GetPos(, , &increaseWidth)
     Check(totalWidth >= UiNative.SingleLineWidth(card.messageControl) && increaseWidth >= UiNative.SingleLineWidth(card.titleControl),
         "The centered reward clipped the amount")
-    for kind in ["hotstring", "correction"] {
-        original := kind = "hotstring" ? "фф →" : "пирвет →"
-        replacement := kind = "hotstring" ? "фастфуд" : "привет"
+    lock := NotificationToast({ title: "Повтор имени · Ввод заблокирован", message: "Ctrl+Backspace — убрать имя",
+        kind: "speaker-block", editorAnchor: anchor })
+    for logicalWidth in [680, 1440] {
+        anchor.width := Round(logicalWidth * scale)
+        TestNotification.LayoutEditorCard(lock)
+        lockBounds := TestNotification.EditorCardBounds(lock, anchor)
+        lock.titleControl.GetPos(, , &titleWidth)
+        lock.messageControl.GetPos(, , &keyWidth)
+        Check(Abs(2 * lockBounds.x + lockBounds.w - (2 * anchor.x + anchor.width)) <= 1
+            && lockBounds.h <= anchor.height && lockBounds.y = bounds.y, "speaker lock not centered in the status bar")
+        Check(InStr(lock.titleControl.Text, "Повтор") && InStr(lock.messageControl.Text, "Ctrl+Backspace")
+            && titleWidth >= UiNative.SingleLineWidth(lock.titleControl)
+            && keyWidth >= UiNative.SingleLineWidth(lock.messageControl), "speaker lock clipped the reason or recovery key")
+    }
+    lock.Destroy()
+    anchor.width := 1923
+    for kind in ["hotstring", "correction", "count-copy"] {
+        original := kind = "count-copy" ? "Скопировано количество СБП —" : kind = "hotstring" ? "фф →" : "пирвет →"
+        replacement := kind = "count-copy" ? "11424" : kind = "hotstring" ? "фастфуд" : "привет"
         feedback := NotificationToast({ title: original, message: replacement, kind: kind, editorAnchor: anchor })
         TestNotification.LayoutEditorCard(feedback)
         feedbackBounds := TestNotification.EditorCardBounds(feedback, anchor)
@@ -557,6 +715,11 @@ Check(card.height <= 225, "Long message exceeded the space budget")
 Check(card.SendControlMessage(card.messageControl.Hwnd, 0xBA) > 5, "Long text did not wrap")
 style := DllCall(A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong", "Ptr", card.messageControl.Hwnd, "Int", -16, "Ptr")
 Check((style & 0x00200000) != 0, "Overflow has no vertical scroll bar")
+DllCall("SendMessageW", "Ptr", card.messageControl.Hwnd, "UInt", 0xB6, "Ptr", 0, "Ptr", 3) ; EM_LINESCROLL
+firstLine := card.SendControlMessage(card.messageControl.Hwnd, 0xCE) ; EM_GETFIRSTVISIBLELINE
+card.Layout(390, 225, 1.5)
+Check(firstLine > 0 && card.SendControlMessage(card.messageControl.Hwnd, 0xCE) = firstLine,
+    "Refresh discarded the reader's scroll position")
 card.Destroy()
 
 TrackActivation(wParam, lParam, message, hwnd) {
@@ -609,6 +772,65 @@ TestNotification.Tick()
 Check(TestNotification.visible.Length = 3 && TestNotification.queue.Length = 2, "Closing a card did not advance the queue")
 Check(TestNotification.visible[3].item.kind = "error", "Wrong notification was promoted")
 TestNotification.Shutdown()
+
+TestNotification.clock := 20000
+Loop 3 {
+    Check(TestNotification.Show("Повтор", "Тот же текст", "info", 5000), "Repeat failed")
+    TestNotification.clock += 2200
+}
+Check(TestNotification.visible.Length = 1 && TestNotification.visible[1].item.count = 3, "Burst split after the first repeat")
+calls := []
+for id in [1, 2] {
+    action := {label: "Открыть папку с записью", callback: ObjBindMethod(calls, "Push", id)}
+    Check(TestNotification.Show("Готово", "", "info", 5000, , action), "Action notification failed")
+}
+Check(TestNotification.visible.Length = 3, "Distinct callbacks were merged")
+second := TestNotification.visible[3]
+second.actionControl.GetPos(&x, &y, &w, &h)
+Check(w >= UiNative.SingleLineWidth(second.actionControl) && x + w <= second.width && y + h <= second.height,
+    "Action control clipped its label or left the card")
+second.InvokeAction()
+second.InvokeAction()
+Check(calls.Length = 1 && calls[1] = 2, "Clicked the wrong action or ran it twice")
+TestNotification.Shutdown()
+
+TestNotification.clock := 30000
+TestNotification.Show("Результат", , , 8000)
+TestNotification.Show("Вторая", , , 8000)
+TestNotification.Show("Третья", , , 8000)
+TestNotification.maxQueued := 3
+TestNotification.ShowProgress("Обновление", "Шаг 1", 10)
+Loop 4
+    TestNotification.Show("Ошибка " A_Index, , "error")
+Check(TestNotification.queue.Length = 3 && TestNotification.queue[1] = TestNotification.progressItem, "Lost pending progress")
+TestNotification.FinishProgress()
+Check(TestNotification.queue.Length = 2 && TestNotification.visible[1].queueBadgeControl.Text = "+2",
+    "Ended queued task left a stale count")
+TestNotification.Shutdown()
+
+TestNotification.clock := 40000
+Check(TestNotification.ShowProgress("Обновление", "Шаг 1", 10), "Could not start progress")
+task := TestNotification.visible[1]
+Check(TestNotification.ShowProgress("Обновление", "Шаг 1", 125) && task.progressControl.Value = 100, "Progress did not advance")
+task.titleControl.GetPos(&x, , &w)
+task.messageControl.GetPos(&mx, , &mw)
+Check(x = mx && w = mw && !task.closeControl.Visible, "Progress reserved space for a hidden close button")
+TestNotification.clock += 60000
+TestNotification.Tick()
+Check(TestNotification.visible.Length = 1, "Progress timed out before it completed")
+TestNotification.Show("Уведомление", longText, "error", 30000)
+TestNotification.bottom := 270
+TestNotification.clock += 1200
+TestNotification.Tick()
+Check(TestNotification.visible.Length = 1 && TestNotification.queue.Length = 1, "A long message was squeezed into a partial slot")
+TestNotification.bottom := 720
+TestNotification.clock += 1200
+TestNotification.Tick()
+Check(TestNotification.visible.Length = 2 && !TestNotification.queue.Length, "Did not use the restored work area")
+TestNotification.FinishProgress()
+TestNotification.Tick()
+Check(TestNotification.visible.Length = 1 && TestNotification.visible[1].item.kind = "error", "Completed progress stuck on screen")
+TestNotification.Shutdown()
 Check(!TestNotification.visible.Length && !TestNotification.queue.Length && !IsObject(TestNotification.tickTimer),
     "Shut down left active notifications or a timer")
 ExitApp(0)
@@ -616,6 +838,7 @@ ExitApp(0)
     try {
       fs.writeFileSync(harnessPath, source, "utf8");
       const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        windowsHide: true,
         cwd: directory, encoding: "utf8", timeout: 30_000,
       });
       assert.equal(result.status, 0, result.stderr || result.stdout || "AutoHotkey notification layout harness failed");
@@ -625,12 +848,15 @@ ExitApp(0)
   },
 );
 
-test("notification sounds are removed from runtime assets and build", () => {
+test("legacy notification sound generator is retired while task sounds ship", () => {
   const assetsSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_assets.ahk"), "utf8");
   const buildSource = fs.readFileSync(path.resolve(__dirname, "../scripts/build.ps1"), "utf8");
   const appPathsSource = fs.readFileSync(path.resolve(__dirname, "../includes/app_paths.ahk"), "utf8");
 
-  assert.match(assetsSource, /static EnsureAssetRevision\(source, destination, revision\)/u);
+  for (const taskSound of ["task-ready.wav", "task-attention.wav", "manual-fix.wav", "speaker-blocked.wav", "clipboard-copy.wav"]) {
+    assert.ok(assetsSource.includes('FileInstall "resources\\' + taskSound + '"'));
+    assert.ok(fs.statSync(path.resolve(__dirname, "../resources", taskSound)).size > 0);
+  }
   assert.match(assetsSource, /static RemoveLegacySoundAssets\(\)/u);
   assert.match(assetsSource, /DirDelete\(legacyDir, true\)/u);
   assert.doesNotMatch(assetsSource, /InstallNotificationSounds/u);
@@ -641,7 +867,7 @@ test("notification sounds are removed from runtime assets and build", () => {
   assert.doesNotMatch(appPathsSource, /NotificationSoundPath/u);
 });
 
-test("notification sound files are not present in the project", () => {
+test("the retired sounds directory and generator are absent", () => {
   const soundsDir = path.resolve(__dirname, "../resources/sounds");
   const generator = path.resolve(__dirname, "../scripts/generate-notification-sounds.ps1");
 
@@ -1111,6 +1337,29 @@ test("dashboard resends the authoritative name dictionary after load and every s
   );
 });
 
+test("the bundled name index has no duplicate keys or spellings the name field would corrupt", () => {
+  const names = fs.readFileSync(path.resolve(__dirname, "../vscode-extension/typemate-vscode/dictionaries/given-names.txt"), "utf8");
+  const source = fs.readFileSync(path.resolve(__dirname, "../includes/name_input_dialog.ahk"), "utf8");
+  const inline = fs.readFileSync(path.resolve(__dirname, "../includes/ui_webview.ahk"), "utf8");
+  const code = inline.slice(inline.indexOf("function inlineCompletionKey("), inline.indexOf("function inlineCompletionTail("))
+    + source.slice(source.indexOf("function cleanParticipantNameInput("), source.indexOf(')"', source.indexOf("function participantNameCompletions(")));
+  const { indexReferenceNames, participantNameCompletions, participantNameInputValue } = runInNewContext(
+    code + "\n({ indexReferenceNames, participantNameCompletions, participantNameInputValue })",
+  );
+  const index = indexReferenceNames(names);
+  const seen = new Set();
+  for (const bucket of index.values()) {
+    for (const { name, key } of bucket) {
+      assert.equal(participantNameInputValue(name), name);
+      assert.ok(!seen.has(key), "Duplicate name spelling " + name);
+      seen.add(key);
+    }
+  }
+  assert.deepEqual(Array.from(participantNameCompletions("Арианұ", [], index)), ["Арианұр"]);
+  assert.deepEqual(Array.from(participantNameCompletions("Арианұ", ["Арианұр Жан"], index)), ["Арианұр Жан"]);
+  assert.deepEqual(Array.from(participantNameCompletions("Белек-Айым", [], index)), []);
+});
+
 test("the dashboard dictionary searches personal and bundled names without duplicate rows", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../includes/dashboard_script_names.ahk"), "utf8");
   const start = source.indexOf("                function nameDictionary()");
@@ -1138,6 +1387,39 @@ test("the dashboard dictionary searches personal and bundled names without dupli
   const updated = view.nameDictionary();
   assert.equal(updated.names.length, initial.names.length);
   assert.equal(view.findDictionaryNames(updated.names, "Нилуфар")[0].personal, true);
+});
+
+test("dictionary editing survives a sync and a rejected rename, then shows fresh data on cancel", () => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../includes/dashboard_script_names.ahk"), "utf8");
+  const script = source.slice(source.indexOf("function normalizeNameText"), source.lastIndexOf('        )"'));
+  const row = { dataset: { name: "Алёна" }, parentElement: { querySelectorAll: () => [] } };
+  const renders = [];
+  const messages = [];
+  const view = {
+    window: {},
+    document: { querySelector: () => row },
+    nameCollectionNames: ["Алёна"],
+    nameCollectionModal: null,
+    nameCollectionAddModal: null,
+    invalidateSearchInputSuggestionCache() {},
+    scheduleSearchInputSuggestionsRefresh() {},
+  };
+  runInNewContext(script, view);
+  view.requestNamesHistory = () => {};
+  view.clearNameDuplicateWarning = () => {};
+  view.setNamesMessage = (message, error) => messages.push({ message, error });
+  view.renderNameSearchResults = () => renders.push(Array.from(view.nameCollectionNames));
+
+  view.applyNamesResult({ ok: true, syncOnly: true, collection: ["Алёна", "Лиза"] });
+  assert.deepEqual(renders, []);
+  assert.deepEqual(messages, []);
+  const collection = ["Алёна", "Лиза", "Илья"];
+  const message = "Не удалось сохранить имя.";
+  view.applyNamesResult({ ok: false, preserveDrafts: false, message, collection });
+  assert.deepEqual(renders, []);
+  assert.deepEqual(messages, [{ message, error: true }]);
+  view.cancelNameResultRowEdit(row);
+  assert.deepEqual(renders, [collection]);
 });
 
 test("passive name sync preserves participant drafts while refreshing the dictionary", () => {
@@ -1312,28 +1594,17 @@ test("only clean starter transcripts are eligible for the names reset prompt", (
   assert.equal(starterTranscriptKind(document("", { uri: { scheme: "untitled" } })), "");
 });
 
-test("batch names come from speaker labels and leave assignments and spelling alone", () => {
-  const { collectNewParticipantNames } = require("../vscode-extension/typemate-vscode/lib/local-text-problems");
-  const doc = textDocument([
-    "Модератор: Начнём.",
-    "Респондент 5: Тут.",
-    "Тема записи: обсуждение.",
-    "Спикер 8: реплика.",
-    "00:24:11",
-    "Мырзайым:",
-    "Алимбек: Асему знаю.",
-    "Жибек 1: Да.",
-    "Жибек 2: Понятно.",
-    "Асемa: другой текст.",
-  ]);
+test("bulk collection is absent but individually reviewed names can still be saved", () => {
+  const commands = packageJson.contributes.commands.map((item) => item.command);
+  assert.ok(!commands.includes("typemate.addParticipantNamesFromDocument"));
+  assert.ok(commands.includes("typemate.openParticipantNamesFile"));
+  assert.ok(commands.includes("typemate.reloadParticipantNames"));
   withNamesFixture(({ namesPath, actions }) => {
     const current = [...api.DEFAULT_NAMES, "Алимбек"];
     writeNamesFixture(namesPath, current);
-    const candidates = collectNewParticipantNames(doc, current, new Set(["асемa"]));
-    assert.deepEqual(candidates, ["Мырзайым", "Жибек"]);
-    const { added, names } = actions.addParticipantNames([...candidates, "мырзайым"]);
-    assert.deepEqual(added, candidates);
-    assert.deepEqual(names, [...current, ...candidates]);
+    assert.equal(actions.addParticipantName("Мырзайым").added, true);
+    assert.equal(actions.addParticipantName("мырзайым").added, false);
+    assert.deepEqual(actions.readParticipantNames(), [...current, "Мырзайым"]);
     assert.equal(fs.existsSync(namesPath + ".history"), false);
     assert.equal(fs.existsSync(path.join(path.dirname(namesPath), "accepted-words.txt")), false);
   });
@@ -1390,7 +1661,7 @@ test("a starter offers one choice only when assignments are customized", async (
 
     const named = api.DEFAULT_NAMES.slice();
     named[1] = "Денис";
-    actions.writeParticipantNames(named.join(os.EOL));
+    writeNamesFixture(namesPath, named);
     await open("Новая запись.txt");
     assert.equal(prompts, 1);
     assert.equal(actions.readParticipantNames()[1], "Денис");
@@ -1410,26 +1681,12 @@ test("a starter offers one choice only when assignments are customized", async (
   }
 });
 
-test("VS Code import replaces participant slots and unions both dictionaries", () => {
-  withNamesFixture(({ namesPath, actions }) => {
-    const current = api.DEFAULT_NAMES.slice();
-    current[0] = "Старый участник";
-    current.push("Старое имя");
-    writeNamesFixture(namesPath, current);
-
-    const imported = api.DEFAULT_NAMES.slice();
-    imported[0] = "Новый участник";
-    imported.push("Импортированное имя");
-    actions.writeParticipantNames(imported.join(os.EOL));
-
-    const saved = actions.readParticipantNamesStorageFromDisk(namesPath);
-    assert.equal(saved[0], "Новый участник");
-    assert.deepEqual(saved.slice(api.DEFAULT_NAMES.length), [
-      "Старое имя",
-      "Старый участник",
-      "Импортированное имя",
-      "Новый участник",
-    ]);
+test("export of a short list trims only unused positions at the end", () => {
+  withNamesFixture(({ actions }) => {
+    const names = [...api.DEFAULT_NAMES, "Скрытое имя"];
+    names[3] = "Денис";
+    assert.equal(actions.formatAssignedParticipantNames(names), os.EOL.repeat(3) + "Денис");
+    assert.equal(actions.formatAssignedParticipantNames(api.DEFAULT_NAMES), "");
   });
 });
 
@@ -1608,6 +1865,25 @@ Expect(NamesManager.GetName(2) = "Айсулу", "restoration lost the original 
 Expect(NamesManager.HistoryEntries().Length = history.Length + 1, "restoration did not save the previous version")
 Expect(HasDictionaryName("Гулим"), "restoration lost the live dictionary")
 Expect(!NamesManager.RestoreHistoryVersion("..\names").ok, "history accepted a path instead of a version")
+
+transferPath := A_ScriptDir "\participants.txt"
+Expect(NamesManager.ExportAssignments(transferPath, NamesManager.names).ok, "dashboard could not export assigned participants")
+Expect(Trim(FileRead(transferPath, "UTF-8"), Chr(13) Chr(10)) = "Айсулу"
+    && SubStr(FileRead(transferPath, "UTF-8"), 1, 1) = Chr(10), "dashboard leaked dictionary names or moved slot 2")
+Expect(!NamesManager.ExportAssignments(AppPaths.NamesFile(), NamesManager.names).ok, "export can overwrite working names")
+Expect(!NamesManager.ExportAssignments(AppPaths.NamesFile() ".bak", NamesManager.names).ok, "export can overwrite backup")
+Expect(!NamesManager.ExportAssignments(NamesManager.HistoryVersionPath(versionId), NamesManager.names).ok, "export can overwrite history")
+Expect(!NamesManager.ImportAssignments(NamesManager.NamesContent(defaults) Chr(10) "Только словарь").ok, "dictionary-only import reset assignments")
+Expect(!NamesManager.ImportAssignments("Модератор: Начнём.").ok, "transcript was treated as an assignment")
+Expect(NamesManager.GetName(2) = "Айсулу", "invalid input changed participants")
+older := defaults.Clone()
+older[12] := "Денис"
+older.Push("Чужой словарь")
+Expect(NamesManager.ImportAssignments(Chr(0xFEFF) NamesManager.NamesContent(older)).ok, "legacy assignment import failed")
+Expect(NamesManager.GetName(12) = "Денис" && NamesManager.GetName(2) = defaults[2], "wrong assignments after legacy import")
+Expect(HasDictionaryName("Айсулу") && HasDictionaryName("Денис") && !HasDictionaryName("Чужой словарь"), "dashboard merged an external dictionary")
+Expect(NamesManager.ImportAssignments(FileRead(transferPath, "UTF-8")).ok && NamesManager.GetName(2) = "Айсулу", "sparse TXT did not round-trip")
+Expect(!NamesManager.ExportAssignments(transferPath, defaults).ok, "an empty export overwrote the existing file")
 Expect(!FileExist(AppPaths.NamesFile() ".lock"), "shared names lock leaked")
 ExitApp(0)
 `;
@@ -1615,6 +1891,7 @@ ExitApp(0)
     try {
       fs.writeFileSync(harnessPath, harness, "utf8");
       const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        windowsHide: true,
         cwd: directory,
         encoding: "utf8",
         timeout: 15_000,

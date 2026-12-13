@@ -5,20 +5,12 @@ const {
   assert,
   childProcess,
   config,
-  duplicates,
-  escapeRegExp,
   fs,
-  hyphenPlan,
-  hyphenSuffixRules,
   os,
   parseJsonc,
   path,
-  repeatedWords,
   sourceHasStatusBarCommand,
   textDocument,
-  insertionChange,
-  capitalizationPlan,
-  assertCapPlan,
 } = require("./helpers");
 const { readAppControllerSource } = require("./lib/app-controller-source");
 
@@ -1979,28 +1971,12 @@ test("profile installer supports dashboard-managed VS Code user settings", () =>
     /\$merged\s*\|\s*ConvertTo-Json/u,
   );
   assert.match(profileInstaller, /Get-VSCodeSettingsTargets/u);
-  assert.match(profileInstaller, /New-TypeMateExtensionUserSettingsBlock/u);
-  assert.match(profileInstaller, /Merge-TypeMateExtensionUserSettingsIntoTargets/u);
-  assert.match(profileInstaller, /\$changedTargets\s*=\s*@\(Merge-TypeMateExtensionUserSettingsIntoTargets/u);
-  assert.match(profileInstaller, /typemate\.repeatedWordIgnorePairs/u);
-  assert.match(profileInstaller, /typemate\.sageCorrectionIgnoreWords/u);
-  assert.match(profileInstaller, /typemate\.capitalizationExceptions/u);
-  assert.match(profileInstaller, /typemate\.minAutocompletePrefixLength/u);
-  assert.match(profileInstaller, /typemate\.hotstringHintStatusBarEnabled/u);
-  assert.match(profileInstaller, /typemate\.hotstringHintEditorBadgeEnabled/u);
-  assert.match(
-    profileInstaller,
-    /ConvertTo-Json\s+-InputObject\s+\$entry\.Value\s+-Depth\s+20\s+-Compress/u,
-  );
-  assert.match(profileInstaller, /typemate\.hotstringHintMinPrefixLength/u);
-  assert.match(profileInstaller, /typemate\.hotstringHintBadgeMaxMatches/u);
-  assert.match(profileInstaller, /typemate\.sageModelId/u);
-  assert.match(profileInstaller, /typemate\.sageCheckScope/u);
-  assert.match(profileInstaller, /typemate\.sageBatchSize/u);
-  assert.match(profileInstaller, /typemate\.doubleSpaceCommaEnabled/u);
   assert.match(profileInstaller, /"editor\.inlineSuggest\.enabled"\s*=\s*\$true/u);
   assert.match(profileInstaller, /"editor\.inlineSuggest\.showToolbar"\s*=\s*"never"/u);
-  assert.match(profileInstaller, /"editor\.inlineSuggest\.edits\.enabled"\s*=\s*\$false/u);
+  const { settings } = require("../resources/vscode/transcriber-profile.json");
+  assert.equal(settings["editor.inlineSuggest.edits.enabled"], undefined);
+  assert.equal(settings["inlineChat.lineNaturalLanguageHint"], undefined);
+  assert.equal(settings["chat.disableAIFeatures"], true);
   assert.match(profileInstaller, /"editor\.suggest\.selectionMode"\s*=\s*"never"/u);
   assert.match(profileInstaller, /"editor\.snippetSuggestions"\s*=\s*"none"/u);
   assert.match(profileInstaller, /"accessibility\.signalOptions\.volume"\s*=\s*0/u);
@@ -2009,7 +1985,7 @@ test("profile installer supports dashboard-managed VS Code user settings", () =>
   assert.doesNotMatch(profileInstaller, /"editor\.screenReaderAnnounceInlineSuggestion"\s*=/u);
 });
 
-test("profile installer writes dashboard settings as valid JSONC with empty arrays", () => {
+test("profile sync preserves personal JSONC, applies only supplied dashboard keys and skips unchanged writes", () => {
   const repoRoot = path.resolve(__dirname, "..");
   const tempAppData = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-vscode-settings-"));
   const codeUser = path.join(tempAppData, "Code", "User");
@@ -2033,6 +2009,15 @@ test("profile installer writes dashboard settings as valid JSONC with empty arra
       [
         "{",
         '    "liveWordCount.enabled": true,',
+        '    "editor.accessibilitySupport": "on",',
+        '    "typemate.inlineAutocompleteEnabled": false,',
+        '    "typemate.sageModelId": "custom-model",',
+        '    "inlineChat.lineNaturalLanguageHint": false,',
+        '  "[markdown]": {',
+        '    "editor.wordWrap": "off",',
+        '    "editor.inlineSuggest.edits.enabled": false,',
+        '    "typemate.hotstringHintMinPrefixLength": 7',
+        '  },',
         '    "world-clock.timezones": [',
         '        { "timezone": "America/New_York" }',
         '    ],',
@@ -2040,19 +2025,43 @@ test("profile installer writes dashboard settings as valid JSONC with empty arra
         "    // <TypeMateExtensionUserSettings>",
         "    // Managed by TypeMate dashboard for typemate-vscode.",
         '    "typemate.repeatedWordIgnorePairs": ,',
+        // VS Code inserts new settings before the closing comment of the last block.
+        '    "typemate.typewriterScrollEnabled": true,',
+        '    "typewriterAutoScroll.enable": false,',
         "    // </TypeMateExtensionUserSettings>,",
         "    // <TypeMatePerformanceSettings>",
         "    // Managed by TypeMate for the transcription profile: lower latency while typing.",
         '    "editor.wordWrap": "on",',
         '    "editor.hover.enabled": true,',
+        '    "editor.inlineSuggest.edits.enabled": false,',
         '    "world-clock.position": "right",',
+        '    "typemate.typewriterScrollOffset": -3,',
+        '    "example.extra": { "editor.wordWrap": "off" },',
         "    // </TypeMatePerformanceSettings>",
+        '    "files.autoSave": "off" // personal preference',
         "}",
+        "// trailing comment with }",
       ].join("\r\n"),
       "utf8",
     );
 
-    childProcess.execFileSync(
+    const dashboard = {
+      "typemate.minAutocompletePrefixLength": 1,
+      "typemate.hotstringHintStatusBarEnabled": false,
+      "typemate.hotstringHintEditorBadgeEnabled": true,
+      "typemate.hotstringHintMinPrefixLength": 2,
+      "typemate.hotstringHintBadgeMaxMatches": 3,
+      "typemate.sageCheckScope": "speakerTurn",
+      "typemate.sageBatchSize": 7,
+      "typemate.repeatedWordIgnorePairs": [],
+      "typemate.sageCorrectionIgnoreWords": [],
+      "typemate.capitalizationExceptions": ["iOS"],
+      "typemate.doubleSpaceCommaEnabled": false,
+      "typemate.speakerLabelHighlightEnabled": true,
+      "typemate.staffSpeakerLabelColor": "#AB12EF",
+      "typemate.respondentSpeakerLabelColor": "#ABCDEF",
+    };
+    const sync = (settings) => childProcess.execFileSync(
       "powershell",
       [
         "-NoProfile",
@@ -2066,27 +2075,17 @@ test("profile installer writes dashboard settings as valid JSONC with empty arra
         "typemate.typemate-vscode",
         "-Version",
         "0.0.1",
-        "-OnlyUserSettings",
-        "-UserSettingsJson",
-        JSON.stringify({
-          "typemate.minAutocompletePrefixLength": 1,
-          "typemate.hotstringHintStatusBarEnabled": false,
-          "typemate.hotstringHintEditorBadgeEnabled": true,
-          "typemate.hotstringHintMinPrefixLength": 2,
-          "typemate.sageModelId": "ai-forever/sage-fredt5-distilled-95m",
-          "typemate.sageCheckScope": "speakerTurn",
-          "typemate.sageBatchSize": 2,
-          "typemate.repeatedWordIgnorePairs": [],
-          "typemate.sageCorrectionIgnoreWords": [],
-        }),
+        ...(settings ? ["-OnlyUserSettings", "-UserSettingsJson", JSON.stringify(settings)] : []),
       ],
       {
+        windowsHide: true,
         cwd: repoRoot,
         env: { ...process.env, APPDATA: tempAppData },
         stdio: "pipe",
       },
     );
 
+    sync(dashboard);
     const settings = fs.readFileSync(settingsPath, "utf8");
     const parsed = parseJsonc(settings);
     assert.match(settings, /"typemate\.repeatedWordIgnorePairs":\s*\[\]/u);
@@ -2094,17 +2093,29 @@ test("profile installer writes dashboard settings as valid JSONC with empty arra
     assert.doesNotMatch(settings, /^\s*,\s*$/mu);
     assert.doesNotMatch(settings, /"world-clock\./u);
     assert.equal(parsed["liveWordCount.enabled"], true);
+    assert.equal(parsed["editor.accessibilitySupport"], "on");
+    assert.equal(parsed["editor.inlineSuggest.edits.enabled"], undefined);
+    assert.equal(parsed["inlineChat.lineNaturalLanguageHint"], undefined);
+    assert.deepEqual(parsed["[markdown]"], {
+      "editor.wordWrap": "off", "editor.inlineSuggest.edits.enabled": false, "typemate.hotstringHintMinPrefixLength": 7,
+    });
+    assert.equal(parsed["files.autoSave"], "off");
+    assert.equal(parsed["typewriterAutoScroll.enable"], false);
+    assert.equal(parsed["typemate.typewriterScrollEnabled"], true);
+    assert.equal(parsed["typemate.typewriterScrollOffset"], -3);
+    assert.deepEqual(parsed["example.extra"], { "editor.wordWrap": "off" });
+    assert.ok(settings.trimEnd().endsWith("// trailing comment with }"));
     assert.equal(parsed["editor.wordWrap"], "on");
     assert.equal(parsed["editor.hover.enabled"], undefined);
-    assert.equal(parsed["typemate.minAutocompletePrefixLength"], 1);
-    assert.equal(parsed["typemate.hotstringHintStatusBarEnabled"], false);
-    assert.equal(parsed["typemate.hotstringHintEditorBadgeEnabled"], true);
-    assert.equal(parsed["typemate.hotstringHintMinPrefixLength"], 2);
-    assert.equal(parsed["typemate.sageModelId"], "ai-forever/sage-fredt5-distilled-95m");
-    assert.equal(parsed["typemate.sageCheckScope"], "speakerTurn");
-    assert.equal(parsed["typemate.sageBatchSize"], 2);
-    assert.deepEqual(parsed["typemate.repeatedWordIgnorePairs"], []);
-    assert.deepEqual(parsed["typemate.sageCorrectionIgnoreWords"], []);
+    assert.equal(parsed["typemate.inlineAutocompleteEnabled"], false);
+    assert.equal(parsed["typemate.sageModelId"], "custom-model");
+    for (const [key, value] of Object.entries(dashboard)) assert.deepEqual(parsed[key], value, key);
+    fs.utimesSync(settingsPath, 1_600_000_000, 1_600_000_000);
+    const modified = fs.statSync(settingsPath).mtimeMs;
+    sync(dashboard);
+    sync();
+    assert.equal(fs.readFileSync(settingsPath, "utf8"), settings);
+    assert.equal(fs.statSync(settingsPath).mtimeMs, modified);
     for (const file of untouched) assert.equal(fs.readFileSync(file, "utf8"), personal);
   } finally {
     fs.rmSync(tempAppData, { recursive: true, force: true });
@@ -2114,7 +2125,7 @@ test("profile installer writes dashboard settings as valid JSONC with empty arra
 test("profile installer preserves VS Code profile theme settings", () => {
   const repoRoot = path.resolve(__dirname, "..");
   const tempAppData = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-vscode-theme-"));
-  const profileSettingsPath = path.join(tempAppData, "Code", "User", "profiles", "1273a635", "settings.json");
+  const profileSettingsPath = path.join(tempAppData, "Code", "User", "profiles", "legacy-profile", "settings.json");
   const storagePath = path.join(tempAppData, "Code", "User", "globalStorage", "storage.json");
 
   try {
@@ -2122,7 +2133,7 @@ test("profile installer preserves VS Code profile theme settings", () => {
     fs.mkdirSync(path.dirname(storagePath), { recursive: true });
     fs.writeFileSync(
       storagePath,
-      JSON.stringify({ userDataProfiles: [{ location: "1273a635", name: "TypeMate" }] }),
+      JSON.stringify({ userDataProfiles: [{ location: "legacy-profile", name: "TypeMate" }] }),
       "utf8",
     );
     fs.writeFileSync(
@@ -2158,6 +2169,7 @@ test("profile installer preserves VS Code profile theme settings", () => {
         JSON.stringify({ "typemate.repeatedWordIgnorePairs": [] }),
       ],
       {
+        windowsHide: true,
         cwd: repoRoot,
         env: { ...process.env, APPDATA: tempAppData },
         stdio: "pipe",
@@ -2183,8 +2195,9 @@ test("centered layout startup is contributed and profile-managed", () => {
 
   assert.equal(properties["typemate.centeredLayoutOnStartup"].default, true);
   assert.equal(properties["typemate.doubleSpaceCommaEnabled"].default, true);
-  assert.match(profileInstaller, /"typemate\.centeredLayoutOnStartup"\s*=\s*\$true/u);
-  assert.match(profileInstaller, /"typemate\.doubleSpaceCommaEnabled"\s*=\s*\$true/u);
+  const { settings } = require("../resources/vscode/transcriber-profile.json");
+  assert.equal(settings["typemate.centeredLayoutOnStartup"], true);
+  assert.equal(settings["typemate.doubleSpaceCommaEnabled"], true);
   assert.match(profileInstaller, /"editor\.wordWrap"\s*=\s*"on"/u);
   assert.doesNotMatch(profileInstaller, /"editor\.wordWrapColumn"\s*=\s*72/u);
   assert.match(profileInstaller, /Get-TypeMateLegacyPerformanceSettingKeys[\s\S]*"editor\.wordWrapColumn"/u);

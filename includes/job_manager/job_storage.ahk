@@ -38,11 +38,6 @@
                 if FileExist(posterPath)
                     FileDelete(posterPath)
             }
-            try {
-                skipPath := RTrim(job.dir, "\/") "\poster.skip"
-                if FileExist(skipPath)
-                    FileDelete(skipPath)
-            }
         } else {
             try {
                 if FileExist(posterPath) && FileGetSize(posterPath) > 800
@@ -54,15 +49,25 @@
             return ""
 
         skipPath := RTrim(job.dir, "\/") "\poster.skip"
-        if FileExist(skipPath)
-            return ""
-
         sourcePath := job.mediaPath
         preparedPath := this.PreparedPlaybackPath(job)
         if (preparedPath != "" && this.IsVideoPath(preparedPath) && FileExist(preparedPath))
             sourcePath := preparedPath
 
-        if MediaActions.ExtractVideoPoster(sourcePath, posterPath, 320, 180) {
+        signature := this.FileSignatureForPath(sourcePath)
+        if !IsObject(signature)
+            return ""
+        retryKey := this.JobPosterVersion() "|" sourcePath "|" signature.size "|" signature.modified
+        if FileExist(skipPath) {
+            try {
+                if (FileRead(skipPath, "UTF-8") = retryKey && DateDiff(A_Now, FileGetTime(skipPath), "Seconds") < 600)
+                    return ""
+            }
+        }
+        ffmpegPath := MediaActions.FindFfmpeg()
+        if (ffmpegPath = "")
+            return ""
+        if MediaActions.ExtractVideoPoster(sourcePath, posterPath, 320, 180, 0, ffmpegPath) {
             try {
                 if FileExist(skipPath)
                     FileDelete(skipPath)
@@ -72,7 +77,7 @@
             return posterPath
         }
 
-        try FileAppend("", skipPath)
+        try AppUtil.WriteTextAtomic(skipPath, retryKey, "UTF-8-RAW")
         return ""
     }
 
@@ -99,56 +104,32 @@
         return true
     }
 
-    static FindExistingTranscriptionPids(job) {
+    static IsWorkerCommand(commandLine, scriptPath) {
+        ; Both job workers are launched with -File as the final argument.
+        return RegExMatch(commandLine, 'i)\s-File\s+"([^"]+)"\s*$', &match) && match[1] = scriptPath
+    }
+
+    static FindExistingWorkerPids(scriptPath) {
         pids := []
-        if !IsObject(job) || job.mediaPath = ""
+        if !FileExist(scriptPath)
             return pids
-
-        try {
-            wmi := ComObjGet("winmgmts:\\.\root\cimv2")
-            query :=
-                "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='powershell.exe' OR Name='pwsh.exe' OR Name='sona.exe' OR Name='ffmpeg.exe' OR Name='vibe.exe'"
-            for process in wmi.ExecQuery(query) {
-                commandLine := process.CommandLine
-                if (commandLine != "" && InStr(commandLine, this.MediaPrepareScriptPath(job)))
-                    continue
-                if (commandLine != "" && (InStr(commandLine, job.mediaPath) || InStr(commandLine, job.dir)))
-                    pids.Push(process.ProcessId)
-            }
+        wmi := ComObjGet("winmgmts:\\.\root\cimv2")
+        query := "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='powershell.exe' OR Name='pwsh.exe'"
+        for process in wmi.ExecQuery(query) {
+            ; Windows can omit the command line of another user's process.
+            commandLine := process.CommandLine
+            if (Type(commandLine) = "String" && this.IsWorkerCommand(commandLine, scriptPath))
+                pids.Push(process.ProcessId)
         }
-
         return pids
     }
 
-    static FindExistingTranscriptionPid(job) {
-        pids := this.FindExistingTranscriptionPids(job)
-        return pids.Length ? pids[1] : 0
+    static FindExistingTranscriptionPids(job) {
+        return this.FindExistingWorkerPids(this.SonaScriptPath(job))
     }
 
     static FindExistingMediaPreparationPids(job) {
-        pids := []
-        if !IsObject(job)
-            return pids
-
-        scriptPath := this.MediaPrepareScriptPath(job)
-        try {
-            wmi := ComObjGet("winmgmts:\\.\root\cimv2")
-            query :=
-                "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='powershell.exe' OR Name='pwsh.exe' OR Name='ffmpeg.exe'"
-            for process in wmi.ExecQuery(query) {
-                commandLine := process.CommandLine
-                if (commandLine != "" && (InStr(commandLine, scriptPath) || (InStr(commandLine, job.dir) && InStr(
-                    commandLine, "media-prepare.ps1"))))
-                    pids.Push(process.ProcessId)
-            }
-        }
-
-        return pids
-    }
-
-    static FindExistingMediaPreparationPid(job) {
-        pids := this.FindExistingMediaPreparationPids(job)
-        return pids.Length ? pids[1] : 0
+        return this.FindExistingWorkerPids(this.MediaPrepareScriptPath(job))
     }
 
     static JobById(jobId) {
@@ -235,7 +216,10 @@
                 return candidate
         }
 
+        playbackCopy := this.EnhancedOutputBaseName(job) "_enhanced.srt"
         loop files job.dir "\*.srt", "F" {
+            if (A_LoopFileName = "polish.work.srt" || A_LoopFileName = playbackCopy || seen.Has(StrLower(A_LoopFileFullPath)))
+                continue
             if this.IsUsableSubtitle(A_LoopFileFullPath)
                 return A_LoopFileFullPath
         }
@@ -253,9 +237,18 @@
 
         total := 0
         skipped := 0
+        inCue := false
         for line in StrSplit(text, "`n", "`r") {
             line := Trim(line)
-            if (line = "" || RegExMatch(line, "^\d+$") || InStr(line, " --> "))
+            if (line = "") {
+                inCue := false
+                continue
+            }
+            if InStr(line, "-->") {
+                inCue := RegExMatch(line, "\d{2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{1,3}")
+                continue
+            }
+            if !inCue || this.IsSubtitleGapPlaceholderText(line)
                 continue
 
             total += 1

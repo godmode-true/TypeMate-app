@@ -11,11 +11,13 @@ const {
   stableStringHash,
   documentProblemDocumentId,
 } = require("./problems");
-const { filterVisibleDocumentProblems, filterNavigableDocumentProblems } = require("./paragraph-punctuation-problems");
-const { getNavigationConfig, getProblemNavigationState, clearProblemNavigationKey } = require("./problem-navigation-shared");
-const { comparePositions } = require("./problem-shared");
+const {
+  filterVisibleDocumentProblems, filterNavigableDocumentProblems, isCursorInSameParagraphAsProblem,
+} = require("./paragraph-punctuation-problems");
+const { getNavigationConfig, getNavigatedProblem, getProblemNavigationState, clearProblemNavigationKey } = require("./problem-navigation-shared");
+const { comparePositions, PROBLEM_KIND_PARAGRAPH_PUNCTUATION } = require("./problem-shared");
 const { readHiddenProblemSignatures, problemReviewSignature } = require("./problem-review-state");
-const { getSageCorrectionProblems, getSageProblemsRevision } = require("./sage-correction-problems");
+const { SAGE_PROBLEM_SOURCE, getSageCorrectionProblems, getSageProblemsRevision } = require("./sage-correction-problems");
 const { collectDocumentTranscriptAutocorrectProblems, transcriptAutocorrectRulesRevision } = require("./transcript-autocorrect-problems");
 const { attachSuggestionsToProblems } = require("./problem-fix-utils");
 const { russianSpellingRevision, collectRussianSpellingProblems } = require("./russian-spelling-problems");
@@ -104,7 +106,6 @@ function documentProblemsCacheKey(document, config, spellingRevision) {
 function buildDocumentProblems(document, config, spellingRevision) {
   const localOptions = createDocumentProblemOptions(config);
   const localKey = JSON.stringify([
-    document.version,
     localOptions.repeatedWordHighlightEnabled,
     localOptions.duplicateSpeakerHighlightEnabled,
     localOptions.paragraphPunctuationCheckEnabled,
@@ -115,12 +116,14 @@ function buildDocumentProblems(document, config, spellingRevision) {
     localOptions.singleLetterWordExceptions,
     [...localOptions.ignorePairs],
   ]);
-  const cachedLocal = localProblemsByDocument.get(document);
-  let syncProblems = cachedLocal?.key === localKey ? cachedLocal.problems : null;
+  const previous = localProblemsByDocument.get(document);
+  const cachedLocal = previous?.key === localKey ? previous : null;
+  let syncProblems = cachedLocal && cachedLocal.version === document.version ? cachedLocal.problems : null;
   if (!syncProblems) {
-    syncProblems = collectDocumentProblems(document, { ...localOptions, sageCorrectionEnabled: false });
+    const lineCache = cachedLocal?.lineCache ?? [];
+    syncProblems = collectDocumentProblems(document, { ...localOptions, sageCorrectionEnabled: false, lineCache });
     if (Number.isInteger(document.version)) {
-      localProblemsByDocument.set(document, { key: localKey, problems: syncProblems });
+      localProblemsByDocument.set(document, { key: localKey, version: document.version, problems: syncProblems, lineCache });
     }
   }
   const optionalProblems = collectOptionalDocumentProblems(document, config);
@@ -160,34 +163,67 @@ function getDocumentProblems(document, config, options = {}) {
   if (cache.filtered?.dismissedToken === dismissedToken && cache.filtered.hidden === hidden) {
     return cache.filtered.problems;
   }
-  let problems = filterDismissedProblems(cache.all, dismissed);
+  const problems = filterReviewedProblems(document, cache.all, dismissed, hidden, cache.signatures);
+  cache.filtered = { dismissedToken, hidden, problems };
+  return problems;
+}
+
+function filterReviewedProblems(document, all, dismissed, hidden, signatureCache) {
+  let problems = filterDismissedProblems(all, dismissed);
   if (hidden?.length) {
     const signatures = new Set(hidden);
     problems = problems.filter((problem) => {
-      let signature = cache.signatures.get(problem);
+      let signature = signatureCache?.get(problem);
       if (signature === undefined) {
         signature = problemReviewSignature(document, problem);
-        cache.signatures.set(problem, signature);
+        signatureCache?.set(problem, signature);
       }
       return !signatures.has(signature);
     });
   }
-  cache.filtered = { dismissedToken, hidden, problems };
   return problems;
+}
+
+// The scan counter and review panel share the editor's skip rules without
+// running every other spelling and transcript check on each progress update.
+function getSageReviewProblems(document, config) {
+  return filterReviewedProblems(document, getSageCorrectionProblems(document, config),
+    readDismissedProblemKeys(document), readHiddenProblemSignatures(document));
+}
+
+function otherReviewProblems(problems) {
+  return problems.filter((problem) => problem.source !== SAGE_PROBLEM_SOURCE);
 }
 
 function getVisibleDocumentProblems(document, editor, config, options = {}) {
   return filterVisibleDocumentProblems(getDocumentProblems(document, config, options), editor);
 }
 
-function getNavigableDocumentProblems(document, _editor, config, options = {}) {
+function getNavigableDocumentProblems(document, editor, config, options = {}) {
   const problems = getDocumentProblems(document, config, options);
   let navigable = navigableProblemsByList.get(problems);
   if (!navigable) {
     navigable = filterNavigableDocumentProblems(problems);
     navigableProblemsByList.set(problems, navigable);
   }
-  return navigable;
+  const draft = draftParagraphEnding(document, editor, navigable);
+  return draft ? navigable.filter((problem) => problem !== draft) : navigable;
+}
+
+function draftParagraphEnding(document, editor, navigable) {
+  // Keep the cached document scan intact. Only the first ending at or after
+  // the caret line can belong to the paragraph still being written.
+  const line = editor?.selection?.active?.line;
+  if (editor?.document !== document || !Number.isInteger(line)) return null;
+  const ending = navigable.find((problem) =>
+    problem.kind === PROBLEM_KIND_PARAGRAPH_PUNCTUATION && problem.start.line >= line);
+  if (!ending || ending.misplacedSeparator || !isCursorInSameParagraphAsProblem(document, editor, ending)) {
+    return null;
+  }
+  // Navigation can land on the ending itself or an earlier issue in the
+  // same paragraph. Keep both reachable until the user resumes editing.
+  if (getNavigatedProblem(navigable, editor) || exactSelectedProblem(editor, [ending])) return null;
+  return ending;
 }
 
 function exactSelectedProblem(editor, problems) {
@@ -256,8 +292,11 @@ module.exports = {
   dismissedProblemsStorageKey,
   clearDocumentProblemsCache,
   getDocumentProblems,
+  getSageReviewProblems,
+  otherReviewProblems,
   getVisibleDocumentProblems,
   getNavigableDocumentProblems,
+  draftParagraphEnding,
   exactSelectedProblem,
   findDocumentProblemAtPosition,
   findDocumentProblemForRange,

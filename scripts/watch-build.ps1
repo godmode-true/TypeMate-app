@@ -11,13 +11,13 @@ Set-StrictMode -Version Latest
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $buildScript = Join-Path $PSScriptRoot "build.ps1"
-$sourceExtensions = @(".ahk", ".dll", ".js", ".json", ".md", ".ps1")
-$excludedRoots = @(".git", ".vscode", "data", "dist", "resources", ".build-cache")
+$sourceExtensions = @(".ahk", ".dll", ".js", ".json", ".ps1", ".py", ".txt", ".bin", ".tsv", ".lua", ".wav", ".png", ".ico", ".woff", ".c", ".h", ".def", ".xml")
+$inputRoots = @("includes", "lib", "scripts", "native", "resources", "vscode-extension")
 
 function Get-SourceSnapshot {
     $relativeStart = $repoRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar).Length + 1
     $files = Get-ChildItem -LiteralPath $repoRoot -Force | Where-Object {
-        $excludedRoots -notcontains $_.Name
+        $inputRoots -contains $_.Name -or $_.Extension -eq ".ahk" -or $_.Name -eq "release-version.txt"
     } | ForEach-Object {
         if ($_.PSIsContainer) {
             Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force

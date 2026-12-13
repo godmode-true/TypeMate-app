@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const path = require("node:path");
+const { withMockVscode } = require("./mock-vscode");
 
 const originalLoad = Module._load;
 const documentDecorationsPath = path.resolve(
@@ -107,6 +108,80 @@ test("a word-boundary refresh runs asynchronously without waiting for subsequent
   assert.equal(updates, 2);
 });
 
+test("speaker expansion, clearing the draft and replacing words repaint on the next turn", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const lines = ["Респондент: Да.", ""];
+  const document = {
+    lineCount: lines.length, version: 1, languageId: "plaintext", isDirty: true,
+    uri: { scheme: "file", toString: () => "file:///draft.txt" },
+    lineAt: (line) => ({ text: lines[line] }),
+  };
+  const painted = new Map();
+  const editor = { document, setDecorations: (type, ranges) => painted.set(type, ranges) };
+  const window = {
+    activeTextEditor: editor, visibleTextEditors: [editor], state: { focused: true },
+    createTextEditorDecorationType: (options) => ({ ...options, dispose() {} }),
+  };
+  withMockVscode(() => {
+    const { collectDocumentProblems, getDuplicateSpeakerHighlightStyle } = require("../vscode-extension/typemate-vscode/lib/problems");
+    const handlers = require("../vscode-extension/typemate-vscode/lib/editor-event-handlers");
+    delete require.cache[documentDecorationsPath];
+    const decorations = require(documentDecorationsPath);
+    decorations.configureDocumentDecorations({ getDocumentProblems: (doc) => collectDocumentProblems(doc) });
+    handlers.configureEditorEventHandlers({ scheduleDocumentDecorationsUpdate: decorations.scheduleDocumentDecorationsUpdate });
+    function replace(text) {
+      const rangeLength = lines[1].length;
+      lines[1] = text;
+      document.version++;
+      handlers.handleDocumentChange({ document, contentChanges: [{ text, rangeLength, range: { start: { line: 1, character: 0 } } }] });
+      t.mock.timers.tick(1);
+    }
+    const duplicates = () => [...painted].find(([type]) =>
+      type.backgroundColor === getDuplicateSpeakerHighlightStyle().backgroundColor)?.[1];
+    replace("Респондент: ");
+    assert.deepEqual(duplicates().map(({ range }) => range.start.line), [0, 1]);
+    replace("");
+    assert.deepEqual(duplicates(), []);
+    replace("Модератор: слово слово ");
+    assert.ok([...painted].some(([type, ranges]) => type.textDecoration?.includes("underline") &&
+      ranges.some(({ range }) => range.start.line === 1 && range.start.character === 17)));
+    decorations.disposeDocumentDecorations();
+  }, { window });
+});
+
+test("incremental checks agree with a fresh scan across blank lines, shifted text and rule changes", () => {
+  withMockVscode(() => {
+    const { getDocumentProblems } = require("../vscode-extension/typemate-vscode/lib/problem-document-problems");
+    const lines = ["слово", "   ", "слово", "Модератор: Это б тест,да.", "Респондент: Да."];
+    const document = {
+      get lineCount() { return lines.length; }, version: 1, languageId: "plaintext",
+      uri: { scheme: "file", toString: () => "file:///checks.txt" },
+      lineAt: (line) => ({ text: lines[line] }),
+    };
+    const settings = { sageCorrectionEnabled: false, russianSpellingEnabled: false };
+    const config = { get: (key, fallback) => settings[key] ?? fallback };
+    function check() {
+      document.version++;
+      const actual = getDocumentProblems(document, config);
+      assert.deepEqual(actual, getDocumentProblems({ ...document }, config));
+      return actual;
+    }
+    assert.ok(check().some((p) => p.kind === "repeatedWord"));
+    lines[0] += ".";
+    assert.ok(!check().some((p) => p.kind === "repeatedWord"));
+    lines[0] = "слово";
+    lines.splice(1, 0, "");
+    check();
+    settings.repeatedWordIgnorePairs = ["слово слово"];
+    settings.singleLetterWordExceptions = ["б"];
+    check();
+    lines.splice(0, 1);
+    check();
+    lines[3] = "Модератор: Это тест, да.";
+    check();
+  });
+});
+
 function loadDocumentDecorationsWithMock(overrides = {}) {
   const decorationCalls = [];
   const documentLines = overrides.documentLines || ["Карлыгаш: Нет.", "Интервьюер: Да."];
@@ -133,7 +208,7 @@ function loadDocumentDecorationsWithMock(overrides = {}) {
         ThemeColor: class {},
         workspace: {
           getConfiguration: () => ({
-            get: (_key, fallback) => fallback,
+            get: (key, fallback) => overrides.settings?.[key] ?? fallback,
           }),
         },
         window: {
@@ -153,7 +228,7 @@ function loadDocumentDecorationsWithMock(overrides = {}) {
               },
             },
           ],
-          createTextEditorDecorationType: (options) => ({ options }),
+          createTextEditorDecorationType: (options) => ({ options, dispose() { this.disposed = true; } }),
         },
         DecorationRangeBehavior: { ClosedClosed: 0, ClosedOpen: 3 },
         OverviewRulerLane: { Full: 4 },
@@ -178,6 +253,7 @@ function loadDocumentDecorationsWithMock(overrides = {}) {
     });
     decorationCalls.length = 0;
     documentDecorations.refreshDocumentDecorationsNow();
+    overrides.afterRefresh?.(decorationCalls, documentDecorations);
     return decorationCalls;
   } finally {
     Module._load = originalLoad;
@@ -328,4 +404,33 @@ test("overview ruler spreads nearby multi-color marks across left/center/right",
     Module._load = originalLoad;
     delete require.cache[documentDecorationsPath];
   }
+});
+
+test("turning off names and timecodes clears their ranges independently and re-enabling restores them", () => {
+  const settings = {};
+  loadDocumentDecorationsWithMock({
+    settings,
+    documentLines: ["Мария: Нет. (01:00:00)", "Интервьюер: Да."],
+    getDocumentProblems: () => [],
+    afterRefresh(calls, decorations) {
+      const painted = () => calls.filter(({ options }) => options.length);
+      const initial = painted();
+      assert.equal(initial.length, 3);
+      const timecode = initial.find(({ options }) => options[0].range?.start.character > 0);
+      const names = initial.filter((call) => call !== timecode);
+      assert.ok(timecode);
+      settings.speakerLabelHighlightEnabled = false;
+      calls.length = 0;
+      decorations.refreshDocumentDecorationsNow();
+      assert.ok(names.every(({ type }) => type.disposed));
+      assert.equal(painted().length, 1);
+      assert.equal(painted()[0].type, timecode.type);
+      settings.timecodeHighlightEnabled = false;
+      settings.speakerLabelHighlightEnabled = true;
+      calls.length = 0;
+      decorations.refreshDocumentDecorationsNow();
+      assert.ok(timecode.type.disposed);
+      assert.deepEqual(painted().map(({ options }) => options[0].start.line).sort(), [0, 1]);
+    },
+  });
 });

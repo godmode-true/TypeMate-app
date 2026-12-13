@@ -101,7 +101,7 @@ function readSageReadyMarker(env = process.env, homeDir = os.homedir()) {
       return { python: "", model: "", readyAt: "" };
     }
     const marker = { python: "", model: "", readyAt: "" };
-    for (const line of fs.readFileSync(markerPath, "utf8").split(/\r?\n/u)) {
+    for (const line of fs.readFileSync(markerPath, "utf8").replace(/^\uFEFF/u, "").split(/\r?\n/u)) {
       if (line.startsWith("python=")) {
         marker.python = line.slice(7).trim();
       } else if (line.startsWith("model=")) {

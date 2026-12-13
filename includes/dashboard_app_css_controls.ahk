@@ -363,17 +363,8 @@ class DashboardAppCssControls {
                 }
 
                 /* --- Page chrome alignment --- */
-                .page-header {
-                    align-items: flex-start;
-                }
-
                 .page-header .status {
                     min-height: var(--brand-mark-size);
-                }
-
-                .page-actions {
-                    align-items: center;
-                    align-self: flex-start;
                 }
 
                 .page-settings-button {
@@ -436,26 +427,6 @@ class DashboardAppCssControls {
                 }
 
 
-                /* --- Feature toggle sizing --- */
-                .feature-control {
-                    box-sizing: border-box;
-                    height: var(--control-height);
-                    min-height: var(--control-height);
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: var(--space-3);
-                    padding-block: 0;
-                    padding-inline: var(--control-pad-inline);
-                    font: var(--control-font-weight) var(--control-font-size)/1 var(--font);
-                }
-
-                .feature-state {
-                    display: flex;
-                    align-items: center;
-                    line-height: 1;
-                }
-
                 .feature-switch {
                     flex: 0 0 auto;
                     align-self: center;
@@ -482,7 +453,6 @@ class DashboardAppCssControls {
                 .job-state,
                 .job-card-state,
                 .job-card-active,
-                .job-card-polish,
                 .name-collection-count,
                 .hotkey-context,
                 .hotstring-conflict-count,
@@ -498,8 +468,7 @@ class DashboardAppCssControls {
                 .dependency-state,
                 .job-state,
                 .job-card-state,
-                .job-card-active,
-                .job-card-polish {
+                .job-card-active {
                     min-height: var(--chip-height);
                     padding-block: 0;
                     padding-inline: var(--space-3);
@@ -592,7 +561,7 @@ class DashboardAppCssControls {
                 .hotstring-global-form select,
                 .category-form input,
                 .transcript-filler-form input,
-                .transcript-autocorrect-form input,
+                .transcript-autocorrect-form > label input,
                 .transcript-list-search input,
                 .vscode-setting-textarea,
                 .name-collection-add textarea {
@@ -608,7 +577,7 @@ class DashboardAppCssControls {
                 .hotstring-global-form select,
                 .category-form input,
                 .transcript-filler-form input,
-                .transcript-autocorrect-form input,
+                .transcript-autocorrect-form > label input,
                 .transcript-list-search input {
                     height: var(--control-height);
                     padding-block: 0;
@@ -632,7 +601,6 @@ class DashboardAppCssControls {
                 }
 
                 .setting-select,
-                label.feature-control,
                 .settings-row label {
                     align-items: center;
                 }
@@ -804,13 +772,6 @@ class DashboardAppCssControls {
 
                 .search-input-shell .input-clear::after {
                     transform: translate(-50%, -50%) rotate(-45deg);
-                }
-
-                #hotstringsPanel.is-feature-disabled .search-input-shell input[type='search'],
-                #hotstringsPanel.is-feature-disabled .search-input-shell input[type='text'] {
-                    color: var(--text-secondary);
-                    -webkit-text-fill-color: var(--text-secondary);
-                    opacity: .72;
                 }
 
                 .search-input-shell .input-clear:hover,

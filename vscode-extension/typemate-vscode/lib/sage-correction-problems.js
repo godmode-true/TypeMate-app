@@ -1,5 +1,7 @@
+const crypto = require("node:crypto");
 const vscode = require("vscode");
 const { correctionReplacementFeedback, showCorrectionMessage } = require("./sage-autocorrect-feedback");
+const { sendManualCorrectionSound } = require("./editor-status-bar");
 const {
   PROBLEM_KIND_TEXT_CORRECTION,
   comparePositions,
@@ -14,11 +16,9 @@ const {
   CORRECTION_CATEGORY_PUNCTUATION,
 } = require("./sage-correction-categories");
 const {
-  buildSageInferencePayload,
   buildWordDiffSuggestions,
   refineSageSpan,
   stripSageCorrectionArtifacts,
-  stripSageInferencePrefix,
 } = require("./sage-correction-filters");
 const {
   collectDocumentSageTargets,
@@ -33,6 +33,7 @@ const {
   configureSageCorrectionService,
   ensureSageCorrectionService,
   getSageRequestTimeoutMs,
+  getSageBatchSize,
   requestSageCorrections,
   bounceSharedSageServerAfterStuckRequest,
 } = require("./sage-correction-service");
@@ -44,17 +45,25 @@ const { readAcceptedWords } = require("./accepted-words");
 const { setEditorBackgroundTask } = require("./background-tasks");
 
 const SAGE_PROBLEM_SOURCE = "Sage";
-const SAGE_SCAN_COMPLETE_MESSAGE_MS = 1800;
+const SAGE_BATCH_CHAR_BUDGET = 2000;
 
 let sageProblemsConfig = {
   scheduleDocumentDecorationsUpdate: () => {},
-  updateProblemStatusBars: () => {},
+  updateSageScanStatusBar: () => {},
   readParticipantNames: () => [],
   readEnabledHotstringAbbreviations: () => new Set(),
   readEnabledHotstringTitleWords: () => new Set(),
 };
 
 const sageDocumentStates = new WeakMap();
+const sageListeners = new WeakMap();
+
+function onDidChangeSageProblems(document, listener) {
+  const listeners = sageListeners.get(document) || new Set();
+  listeners.add(listener);
+  sageListeners.set(document, listeners);
+  return { dispose: () => listeners.delete(listener) };
+}
 
 function configureSageCorrectionProblems(config = {}) {
   sageProblemsConfig = { ...sageProblemsConfig, ...config };
@@ -188,8 +197,6 @@ function getSageDocumentState(document, create = false) {
       active: false,
       paused: false,
       completed: false,
-      scanned: 0,
-      total: 0,
       processingIndex: -1,
       waitingSince: 0,
       stallHint: false,
@@ -304,7 +311,18 @@ function stickyRemapSameLineRange(startChar, endChar, changeStart, changeEnd, in
   };
 }
 
+// All ranges refer to the same pre-edit document. Apply the rightmost
+// changes first so earlier replacements cannot shift the later ranges.
+function orderedSageEdits(changes) {
+  return (Array.isArray(changes) ? changes : []).map(contentChangeRange).filter(Boolean)
+    .sort((a, b) => comparePositions(b.start, a.start) || comparePositions(b.end, a.end));
+}
+
 function remapSageProblemThroughChanges(problem, changes) {
+  return remapSageProblem(problem, orderedSageEdits(changes));
+}
+
+function remapSageProblem(problem, edits) {
   if (!problem || !problem.start || !problem.end) {
     return null;
   }
@@ -312,7 +330,6 @@ function remapSageProblemThroughChanges(problem, changes) {
     return null;
   }
 
-  const edits = (Array.isArray(changes) ? changes : []).map(contentChangeRange).filter(Boolean);
   if (!edits.length) {
     return problem;
   }
@@ -320,9 +337,11 @@ function remapSageProblemThroughChanges(problem, changes) {
   let start = { ...problem.start };
   let end = { ...problem.end };
 
-  for (let index = edits.length - 1; index >= 0; index -= 1) {
-    const change = edits[index];
+  for (const change of edits) {
     if (contentChangeInsertsNewline(change) || change.start.line !== change.end.line) {
+      if (change.start.line === end.line && change.start.character >= end.character) {
+        continue;
+      }
       if (change.start.line <= start.line && change.end.line >= start.line) {
         return null;
       }
@@ -386,20 +405,57 @@ function refreshSageProblemLiveFields(document, problem) {
   };
 }
 
+function reviewTextHash(document) {
+  return crypto.createHash("sha256").update(document.getText()).digest("hex");
+}
+
+// Keep only the affected suggestions, in memory for this scan. Undo can
+// coalesce adjacent replacements, so match the restored document, not the
+// shape or order of VS Code's inverse edits.
+async function applyProblemReviewEdit(document, edit, plans) {
+  const state = getSageDocumentState(document);
+  const affected = state?.problems.filter((problem) => plans.some(({ range }) =>
+    comparePositions(problem.start, range.end) < 0 && comparePositions(range.start, problem.end) < 0));
+  if (!affected?.length) return vscode.workspace.applyEdit(edit);
+  const generation = state.generation;
+  const before = reviewTextHash(document);
+  if (!await vscode.workspace.applyEdit(edit)) return false;
+  if (state.generation === generation && !document.isClosed) {
+    state.reviewHistory ??= new Map();
+    state.reviewHistory.set(before, affected);
+  }
+  return true;
+}
+
+function undoneSageProblems(state, event) {
+  if (!state.reviewHistory?.size || event.reason !== vscode.TextDocumentChangeReason.Undo) return [];
+  const previous = state.reviewHistory.get(reviewTextHash(event.document));
+  if (!previous) return [];
+  const ignore = createSageProblemIgnoreKeys(readWorkspaceConfig());
+  return previous.filter((problem) =>
+    readSageProblemLiveText(event.document, problem) === problem.originalFragment &&
+    !shouldIgnoreSageCorrection({ fragment: problem.ignoreFragment || problem.fragment, replacement: problem.replacement }, ignore));
+}
+
 function syncSageProblemsForDocumentChange(event) {
   if (!event || !event.document || !Array.isArray(event.contentChanges) || event.contentChanges.length === 0) {
     return false;
   }
   const state = getSageDocumentState(event.document, false);
-  if (!state || !Array.isArray(state.problems) || state.problems.length === 0) {
-    return false;
+  if (!state) return false;
+  const restored = undoneSageProblems(state, event);
+  if (state.completed && !state.targets.length && !state.problems.length && !restored.length && !state.reviewHistory?.size) {
+    clearSageDocumentProblems(event.document);
+    return true;
   }
+  if (!state.problems.length && !restored.length) return false;
 
+  const edits = orderedSageEdits(event.contentChanges);
   const nextProblems = [];
   const resolvedCorrections = [];
   let destroyed = false;
   for (const problem of state.problems) {
-    const remapped = remapSageProblemThroughChanges(problem, event.contentChanges);
+    const remapped = remapSageProblem(problem, edits);
     if (!remapped) {
       destroyed = true;
       continue;
@@ -420,6 +476,10 @@ function syncSageProblemsForDocumentChange(event) {
     nextProblems.push(live);
   }
 
+  if (restored.length) {
+    const keys = new Set(nextProblems.map((problem) => problem.key));
+    nextProblems.push(...restored.filter((problem) => !keys.has(problem.key)));
+  }
   const before = state.problems;
   const changed =
     destroyed ||
@@ -440,9 +500,10 @@ function syncSageProblemsForDocumentChange(event) {
   }
   state.problems = sortSageProblems(nextProblems);
   publishSageStateChanged(event.document);
-  if (resolvedCorrections.length) {
-    const { originalFragment, replacement } = resolvedCorrections[0];
-    showCorrectionMessage(event.document, correctionReplacementFeedback(originalFragment, replacement, "Замечание ИИ-проверки снято."));
+  if (resolvedCorrections.length === 1) {
+    const { originalFragment, replacement, start } = resolvedCorrections[0];
+    showCorrectionMessage(event.document, correctionReplacementFeedback(originalFragment, replacement,
+      "Замечание ИИ-проверки снято.", { editor: vscode.window.activeTextEditor, start, version: event.document.version }));
   }
   return true;
 }
@@ -474,11 +535,6 @@ function getSageCorrectionProblems(document, config) {
   );
 }
 
-// Backward-compatible alias used by older tests/callers.
-function sageProblemFragmentMatchesDocument(document, problem) {
-  return sageProblemLiveRangeIsValid(document, problem);
-}
-
 function getSageProblemsRevision(document, config) {
   if (!document || !isSageCorrectionEnabled(config)) {
     return "sage-off";
@@ -499,9 +555,9 @@ function getSageScanProgress(document, config) {
   if (!state) {
     return { visible: true, started: false, active: false, paused: false, completed: false, scanned: 0, total: 0, percent: 0 };
   }
-  const total = Math.max(0, Number(state.total) || 0);
-  const scanned = Math.max(0, Number(state.scanned) || 0);
-  const started = state.active === true || state.paused === true || state.completed === true || total > 0 || scanned > 0;
+  const total = state.targets.length;
+  const scanned = state.targetSignatures.size;
+  const started = state.active || state.paused || state.completed;
   const visibleProblems = getSageCorrectionProblems(document, config);
   return {
     visible: true,
@@ -511,34 +567,24 @@ function getSageScanProgress(document, config) {
     completed: state.completed === true,
     scanned,
     total,
-    processingIndex: Number.isFinite(Number(state.processingIndex)) ? Number(state.processingIndex) : -1,
-    waitingSince: Number(state.waitingSince) || 0,
+    scope: state.targets[0]?.scope,
+    processingIndex: state.processingIndex,
+    waitingSince: state.waitingSince,
     stallHint: state.stallHint === true,
-    percent: total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0,
+    percent: total > 0 ? Math.floor((scanned * 100) / total) : 0,
     error: state.error || "",
     problemCount: visibleProblems.length,
   };
 }
 
 function canContinueSageDocumentScan(state) {
-  if (!state || state.active) {
-    return false;
-  }
-  if (state.paused) {
-    return true;
-  }
-  if (!state.completed) {
-    return false;
-  }
-  const signatures =
-    state.targetSignatures instanceof Map ? state.targetSignatures.size : 0;
-  return signatures > 0 || Number(state.scanned) > 0;
+  return !!state && !state.active && (state.paused || (state.completed && state.targetSignatures.size > 0));
 }
 
 async function toggleSageDocumentScan(document, config) {
   const targetDocument = document || (vscode.window && vscode.window.activeTextEditor?.document);
   if (!targetDocument) {
-    safeStatusBarMessage("Нет открытого документа для проверки Sage.", SAGE_SCAN_COMPLETE_MESSAGE_MS);
+    reportMissingSageDocument();
     return false;
   }
 
@@ -555,7 +601,7 @@ async function toggleSageDocumentScan(document, config) {
 async function rescanCurrentDocument() {
   const editor = vscode.window && vscode.window.activeTextEditor;
   if (!editor) {
-    safeStatusBarMessage("Нет открытого документа для проверки Sage.", SAGE_SCAN_COMPLETE_MESSAGE_MS);
+    reportMissingSageDocument();
     return false;
   }
   const config = vscode.workspace.getConfiguration("typemate");
@@ -565,7 +611,7 @@ async function rescanCurrentDocument() {
 async function restartCurrentSageDocumentScan() {
   const editor = vscode.window && vscode.window.activeTextEditor;
   if (!editor) {
-    safeStatusBarMessage("Нет открытого документа для проверки Sage.", SAGE_SCAN_COMPLETE_MESSAGE_MS);
+    reportMissingSageDocument();
     return false;
   }
   const config = vscode.workspace.getConfiguration("typemate");
@@ -580,44 +626,26 @@ async function clearCurrentSageProblems() {
   return clearSageDocumentProblems(editor.document);
 }
 
-async function rescanSageDocument(document, config) {
-  if (!document || !isSageCorrectionEnabled(config) || !shouldScanDocument(document)) {
-    return false;
-  }
+function configureSageForScan(config) {
   configureSageCorrectionService({
     modelId: configGet(config, "sageModelId", undefined),
     batchSize: configGet(config, "sageBatchSize", undefined),
     threads: configGet(config, "sageThreads", undefined),
     processPriority: configGet(config, "sageProcessPriority", undefined),
   });
+}
+
+async function rescanSageDocument(document, config) {
+  if (!document || !isSageCorrectionEnabled(config) || !shouldScanDocument(document)) {
+    return false;
+  }
+  configureSageForScan(config);
 
   const targets = collectDocumentSageTargets(document, readSageTargetOptions(config));
   const state = getSageDocumentState(document, true);
-  state.generation += 1;
-  state.active = true;
-  state.paused = false;
-  state.completed = false;
-  state.error = "";
-  state.scanned = 0;
-  state.total = targets.length;
-  state.processingIndex = -1;
-  state.waitingSince = Date.now();
-  state.stallHint = false;
   state.problems = [];
-  state.targets = targets;
   state.targetSignatures = new Map();
-  publishSageStateChanged(document);
-
-  if (!targets.length) {
-    state.active = false;
-    state.completed = true;
-    publishSageStateChanged(document);
-    safeStatusBarMessage("Sage: в документе нет подходящих абзацев для проверки.", SAGE_SCAN_COMPLETE_MESSAGE_MS);
-    return true;
-  }
-
-  startSageDocumentScan(document, config, state);
-  return true;
+  return startSageDocumentScan(document, config, state, targets);
 }
 
 async function resumeSageDocumentScan(document, config) {
@@ -629,18 +657,11 @@ async function resumeSageDocumentScan(document, config) {
     return rescanSageDocument(document, config);
   }
 
-  const continuingAfterPause = state.paused === true;
-  configureSageCorrectionService({
-    modelId: configGet(config, "sageModelId", undefined),
-    batchSize: configGet(config, "sageBatchSize", undefined),
-    threads: configGet(config, "sageThreads", undefined),
-    processPriority: configGet(config, "sageProcessPriority", undefined),
-  });
+  configureSageForScan(config);
 
   const targets = collectDocumentSageTargets(document, readSageTargetOptions(config));
-  const previousSignatures = state.targetSignatures instanceof Map ? state.targetSignatures : new Map();
+  const previousSignatures = state.targetSignatures;
   const nextSignatures = new Map();
-  let resumedIndex = 0;
   for (let index = 0; index < targets.length; index += 1) {
     const target = targets[index];
     const key = sageTargetStateKey(target.line, target);
@@ -649,39 +670,16 @@ async function resumeSageDocumentScan(document, config) {
       break;
     }
     nextSignatures.set(key, signature);
-    resumedIndex = index + 1;
   }
-  state.generation += 1;
-  state.active = true;
-  state.paused = false;
-  state.completed = false;
-  state.error = "";
-  state.targets = targets;
   state.targetSignatures = nextSignatures;
-  state.total = targets.length;
-  state.scanned = Math.max(0, Math.min(resumedIndex, targets.length));
-  state.processingIndex = -1;
-  state.waitingSince = 0;
-  state.stallHint = false;
-  state.problems = state.problems.filter((problem) => sageProblemFragmentMatchesDocument(document, problem));
-  publishSageStateChanged(document);
-
-  if (!targets.length || state.scanned >= targets.length) {
-    state.active = false;
-    state.completed = true;
-    publishSageStateChanged(document);
-    safeStatusBarMessage(`Sage: проверка завершена, замечаний: ${state.problems.length}.`, SAGE_SCAN_COMPLETE_MESSAGE_MS);
-    return true;
-  }
-
-  startSageDocumentScan(document, config, state);
-  safeStatusBarMessage(
-    continuingAfterPause
-      ? "Sage: проверка продолжена с места паузы."
-      : "Sage: проверка продолжена с места остановки.",
-    SAGE_SCAN_COMPLETE_MESSAGE_MS,
+  // Remapped underlines may still carry their old line keys. Only keep
+  // results from the unchanged prefix, even when an edit shifted a whole turn.
+  state.problems = state.problems.filter((problem) =>
+    nextSignatures.has(problem.sentenceKey) &&
+    nextSignatures.get(problem.sentenceKey) === problem.sentenceSignature &&
+    sageProblemLiveRangeIsValid(document, problem),
   );
-  return true;
+  return startSageDocumentScan(document, config, state, targets);
 }
 
 function pauseSageDocumentScan(document) {
@@ -697,8 +695,7 @@ function pauseSageDocumentScan(document) {
   state.stallHint = false;
   state.error = "";
   publishSageStateChanged(document);
-  // Keep the shared Sage process warm so resume does not reload 1–3GB again.
-  safeStatusBarMessage("Sage: проверка поставлена на паузу.", SAGE_SCAN_COMPLETE_MESSAGE_MS);
+  // Keep the shared Sage process warm for resume.
   return true;
 }
 
@@ -712,17 +709,15 @@ function clearSageDocumentProblems(document) {
   state.active = false;
   state.paused = false;
   state.completed = false;
-  state.scanned = 0;
-  state.total = 0;
   state.processingIndex = -1;
   state.waitingSince = 0;
   state.stallHint = false;
   state.error = "";
   state.problems = [];
   state.targets = [];
+  state.reviewHistory = undefined;
   state.targetSignatures = new Map();
   publishSageStateChanged(document);
-  safeStatusBarMessage("Sage: подчеркивания очищены.", SAGE_SCAN_COMPLETE_MESSAGE_MS);
   return { ok: true, cleared };
 }
 
@@ -745,146 +740,6 @@ function removeProtectedSageProblems(document, state, terms) {
   return removed;
 }
 
-function remapRankedFixesThroughChange(problem, change) {
-  if (!problem || !Array.isArray(problem.rankedFixes)) {
-    return problem;
-  }
-  const nextFixes = problem.rankedFixes.map((fix) => {
-    if (!fix || !fix.start || !fix.end) {
-      return {
-        ...fix,
-        start: problem.start,
-        end: problem.end,
-      };
-    }
-    const remapped = remapSageProblemThroughChanges(
-      { start: fix.start, end: fix.end },
-      [change],
-    );
-    if (!remapped) {
-      return {
-        ...fix,
-        start: problem.start,
-        end: problem.end,
-      };
-    }
-    return {
-      ...fix,
-      start: remapped.start,
-      end: remapped.end,
-    };
-  });
-  return {
-    ...problem,
-    rankedFixes: nextFixes,
-  };
-}
-
-function applySingleLineSageChange(state, document, change) {
-  if (!state || !Array.isArray(state.problems) || !change) {
-    return [];
-  }
-  const nextProblems = [];
-  for (const problem of state.problems) {
-    const remapped = remapSageProblemThroughChanges(problem, [change]);
-    if (!remapped) {
-      continue;
-    }
-    const withFixes = remapRankedFixesThroughChange(remapped, change);
-    const live = document ? refreshSageProblemLiveFields(document, withFixes) : withFixes;
-    if (!live) {
-      continue;
-    }
-    if (document && sageProblemIsResolvedByReplacement(document, live)) {
-      continue;
-    }
-    nextProblems.push(live);
-  }
-  state.problems = nextProblems;
-  return nextProblems;
-}
-
-function applyMultilineSageChange(state, document, change) {
-  if (!state || !Array.isArray(state.problems) || !change || !change.range) {
-    return [];
-  }
-  const insertText = String(change.text || "");
-  const lineDelta = insertText.split("\n").length - 1 - (change.range.end.line - change.range.start.line);
-  const isPureInsert =
-    change.range.start.line === change.range.end.line &&
-    change.range.start.character === change.range.end.character;
-  const affected = [];
-  const nextProblems = [];
-
-  for (const problem of state.problems) {
-    if (
-      isPureInsert &&
-      insertText.includes("\n") &&
-      change.range.start.line === problem.start.line &&
-      change.range.start.character >= problem.end.character
-    ) {
-      nextProblems.push(remapRankedFixesThroughChange(problem, change));
-      continue;
-    }
-    if (isPureInsert && insertText.includes("\n") && change.range.start.line < problem.start.line) {
-      const shifted = {
-        ...problem,
-        start: { line: problem.start.line + lineDelta, character: problem.start.character },
-        end: { line: problem.end.line + lineDelta, character: problem.end.character },
-        line: problem.start.line + lineDelta,
-        rankedFixes: (Array.isArray(problem.rankedFixes) ? problem.rankedFixes : []).map((fix) => {
-          if (!fix || !fix.start || !fix.end) {
-            return {
-              ...fix,
-              start: { line: problem.start.line + lineDelta, character: problem.start.character },
-              end: { line: problem.end.line + lineDelta, character: problem.end.character },
-            };
-          }
-          return {
-            ...fix,
-            start: { line: fix.start.line + lineDelta, character: fix.start.character },
-            end: { line: fix.end.line + lineDelta, character: fix.end.character },
-          };
-        }),
-      };
-      nextProblems.push(shifted);
-      continue;
-    }
-
-    const remapped = remapSageProblemThroughChanges(problem, [change]);
-    if (!remapped) {
-      affected.push(problem);
-      continue;
-    }
-    nextProblems.push(remapRankedFixesThroughChange(remapped, change));
-  }
-
-  if (state.sentenceHashes instanceof Map && lineDelta !== 0) {
-    const nextHashes = new Map();
-    for (const [key, signature] of state.sentenceHashes.entries()) {
-      const colon = String(key).indexOf(":");
-      if (colon <= 0) {
-        nextHashes.set(key, signature);
-        continue;
-      }
-      const line = Number(String(key).slice(0, colon));
-      if (!Number.isFinite(line)) {
-        nextHashes.set(key, signature);
-        continue;
-      }
-      if (change.range.end.line < line) {
-        nextHashes.set(`${line + lineDelta}${String(key).slice(colon)}`, signature);
-        continue;
-      }
-      nextHashes.set(key, signature);
-    }
-    state.sentenceHashes = nextHashes;
-  }
-
-  state.problems = nextProblems;
-  return affected;
-}
-
 function failSageDocumentScan(document, state, message) {
   state.active = false;
   state.completed = true;
@@ -893,17 +748,30 @@ function failSageDocumentScan(document, state, message) {
   state.stallHint = false;
   state.error = message;
   publishSageStateChanged(document);
-  safeStatusBarMessage(message, 3500);
 }
 
-function startSageDocumentScan(document, config, state) {
-  const { generation, targets, scanned } = state;
+function startSageDocumentScan(document, config, state, targets) {
+  const scanned = state.targetSignatures.size;
+  const generation = ++state.generation;
+  state.reviewHistory = undefined;
+  state.targets = targets;
+  state.active = scanned < targets.length;
+  state.paused = false;
+  state.completed = !state.active;
+  state.processingIndex = -1;
+  state.waitingSince = state.active ? Date.now() : 0;
+  state.stallHint = false;
+  state.error = "";
+  publishSageStateChanged(document);
+  if (!state.active) return true;
+
   void runSageDocumentScan(document, config, targets, generation, scanned).catch((error) => {
     if (isCurrentSageGeneration(document, generation)) {
       console.warn("TypeMate: Sage document check failed", error);
       failSageDocumentScan(document, state, "Не удалось завершить ИИ-проверку.");
     }
   });
+  return true;
 }
 
 async function runSageDocumentScan(document, config, targets, generation, startIndex = 0) {
@@ -912,44 +780,33 @@ async function runSageDocumentScan(document, config, targets, generation, startI
     return false;
   }
 
-  state.waitingSince = state.waitingSince || Date.now();
-  publishSageStateChanged(document);
-  let loadTickTimer = null;
-  try {
-    loadTickTimer = setInterval(() => {
-      if (!isCurrentSageGeneration(document, generation)) {
-        return;
-      }
-      publishSageStateChanged(document);
-    }, 1000);
-    const ready = await ensureSageCorrectionService();
-    if (!isCurrentSageGeneration(document, generation)) {
-      return false;
-    }
-    if (!ready) {
-      failSageDocumentScan(document, state, "Локальная ИИ-проверка недоступна. Проверьте компонент Sage в TypeMate.");
-      return false;
-    }
-  } finally {
-    if (loadTickTimer) {
-      clearInterval(loadTickTimer);
-      loadTickTimer = null;
-    }
+  const ready = await ensureSageCorrectionService();
+  if (!isCurrentSageGeneration(document, generation)) return false;
+  if (!ready) {
+    failSageDocumentScan(document, state, "Локальная ИИ-проверка недоступна. Проверьте компонент Sage в TypeMate.");
+    return false;
   }
 
   const timeoutMs = getSageRequestTimeoutMs(config);
   const firstIndex = Math.max(0, Math.min(Number(startIndex) || 0, targets.length));
   let failedBatches = 0;
-  // One paragraph at a time so the counter always means "абзац N" and a stall
-  // can skip a single unit instead of freezing a multi-fragment batch.
-  for (let index = firstIndex; index < targets.length; index += 1) {
+  const batchSize = getSageBatchSize(config);
+  for (let index = firstIndex; index < targets.length;) {
     if (!isCurrentSageGeneration(document, generation)) {
       return false;
     }
+    // Bound the work covered by one timeout without splitting a reply in the editor.
+    let end = index + 1;
+    let chars = targets[index].text.length;
+    while (end < targets.length && end - index < batchSize && chars + targets[end].text.length <= SAGE_BATCH_CHAR_BUDGET) {
+      chars += targets[end].text.length;
+      end += 1;
+    }
+    const batch = targets.slice(index, end);
     state.processingIndex = index;
     state.waitingSince = Date.now();
     state.stallHint = false;
-    publishSageStateChanged(document);
+    if (index === firstIndex) publishSageScanProgress(document, state);
 
     const hardDeadlineMs = Math.max(20000, timeoutMs + 10000);
     let stallTimer = null;
@@ -964,7 +821,7 @@ async function runSageDocumentScan(document, config, targets, generation, startI
         const waited = Date.now() - (state.waitingSince || Date.now());
         if (waited >= 15000 && !state.stallHint) {
           state.stallHint = true;
-          publishSageStateChanged(document);
+          publishSageScanProgress(document, state);
         }
         if (waited >= hardDeadlineMs) {
           clearInterval(stallTimer);
@@ -978,7 +835,7 @@ async function runSageDocumentScan(document, config, targets, generation, startI
     let race;
     try {
       race = await Promise.race([
-        scanSageTargetBatch(document, [targets[index]], generation, timeoutMs).then((ok) => ({
+        scanSageTargetBatch(document, batch, generation, timeoutMs).then((ok) => ({
           kind: "result",
           ok: !!ok,
         })),
@@ -994,42 +851,35 @@ async function runSageDocumentScan(document, config, targets, generation, startI
       return false;
     }
 
-    const ok = race && race.kind === "result" && race.ok;
-    if (race && race.kind === "stall") {
-      failedBatches += 1;
-      state.error = "Sage: абзац завис — сервис перезапущен, идём дальше.";
-      safeStatusBarMessage("Sage: зависание, перезапуск и пропуск абзаца.", 2500);
-      await ensureSageCorrectionService();
-    } else if (!ok) {
-      failedBatches += 1;
-      state.error = state.error || "Sage: часть запросов не выполнена.";
-      await ensureSageCorrectionService();
-    }
-
-    if (!isCurrentSageGeneration(document, generation)) {
-      return false;
-    }
+    // Late replies must no longer be able to commit during service recovery.
     state.processingIndex = -1;
     state.stallHint = false;
+    if (race.kind !== "result" || !race.ok) {
+      failedBatches += 1;
+      if (race.kind === "stall") {
+        state.error = batch.length === 1
+          ? "Sage: абзац завис — сервис перезапущен."
+          : "Sage: время ожидания группы истекло. Сервис перезапущен.";
+      } else {
+        state.error = state.error || "Sage: часть запросов не выполнена.";
+      }
+      state.waitingSince = Date.now();
+      publishSageScanProgress(document, state);
+      await ensureSageCorrectionService();
+      if (!isCurrentSageGeneration(document, generation)) return false;
+    }
     state.waitingSince = 0;
-    state.scanned = Math.min(targets.length, index + 1);
-    publishSageStateChanged(document);
-    await yieldToExtensionHost();
+    index = end;
+    if (index < targets.length) {
+      publishSageStateChanged(document);
+      await yieldToExtensionHost();
+    }
   }
 
-  if (!isCurrentSageGeneration(document, generation)) {
-    return false;
-  }
+  if (!isCurrentSageGeneration(document, generation)) return false;
   state.active = false;
-  state.paused = false;
   state.completed = true;
-  if (failedBatches > 0) {
-    state.error = state.error || "Часть абзацев не удалось проверить.";
-    safeStatusBarMessage("ИИ-проверка завершена частично. Нажмите на статус, чтобы продолжить.", 4000);
-  } else {
-    state.error = "";
-    safeStatusBarMessage(`Sage: проверка завершена, замечаний: ${state.problems.length}.`, SAGE_SCAN_COMPLETE_MESSAGE_MS);
-  }
+  if (!failedBatches) state.error = "";
   publishSageStateChanged(document);
   return failedBatches === 0;
 }
@@ -1039,33 +889,18 @@ function yieldToExtensionHost() {
 }
 
 async function scanSageTargetBatch(document, targets, generation, timeoutMs) {
-  const items = [];
-  for (const target of targets || []) {
-    if (!sageTargetTextMatchesDocument(document, target)) {
-      continue;
-    }
-    const lineText = documentLineText(document, target.line);
-    const signature = sageTargetSignature(target.line, target);
-    items.push({
-      target,
-      signature,
-      payload: buildSageInferencePayload(lineText, target.text),
-    });
-  }
-
+  const items = targets.filter((target) => sageTargetTextMatchesDocument(document, target));
   if (!items.length) {
     return false;
   }
 
+  const processingIndex = getSageDocumentState(document, false)?.processingIndex;
   let responses;
   try {
-    responses = await requestSageCorrections(
-      items.map((item) => item.payload.requestText),
-      timeoutMs,
-    );
+    responses = await requestSageCorrections(items.map((target) => target.text), timeoutMs);
   } catch (error) {
     const state = getSageDocumentState(document, false);
-    if (state && state.generation === generation) {
+    if (state?.generation === generation && state.processingIndex === processingIndex) {
       state.error = error && error.message ? error.message : String(error || "");
     }
     return false;
@@ -1075,39 +910,35 @@ async function scanSageTargetBatch(document, targets, generation, timeoutMs) {
     return false;
   }
 
+  const state = getSageDocumentState(document, false);
+  if (!state || state.processingIndex !== processingIndex) return false;
   if (!Array.isArray(responses) || responses.length !== items.length) {
-    const state = getSageDocumentState(document, false);
-    if (state && state.generation === generation) {
-      state.error = "Sage: неполный ответ сервиса.";
-    }
+    state.error = "Sage: неполный ответ сервиса.";
     return false;
   }
 
-  let okCount = 0;
-  let createdProblems = 0;
+  const completed = new Map();
+  const additions = [];
+  let ignoreKeys;
   for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
+    const target = items[index];
     const response = responses[index];
-    if (!response?.ok || !sageTargetTextMatchesDocument(document, item.target)) {
+    if (!response?.ok || response.original !== target.text || !sageTargetTextMatchesDocument(document, target)) {
       continue;
     }
-    okCount += 1;
-    const currentLineText = documentLineText(document, item.target.line);
-    const problems = createProblemsFromSageResult(
-      document,
-      currentLineText,
-      item.target,
-      item.signature,
-      response,
-      item.payload,
-    );
-    createdProblems += problems.length;
-    replaceSentenceSageProblems(document, item.target, item.signature, problems, generation);
+    const signature = sageTargetSignature(target.line, target);
+    completed.set(sageTargetStateKey(target.line, target), signature);
+    if (!response.suggestions?.length) continue;
+    ignoreKeys ??= createSageProblemIgnoreKeys(readWorkspaceConfig());
+    additions.push(...createProblemsFromSageResult(
+      document, documentLineText(document, target.line), target, signature, response, { ignoreKeys },
+    ));
   }
-  if (createdProblems > 0) {
-    publishSageStateChanged(document);
-  }
-  return okCount === items.length;
+  // Commit once per batch. A failed or stale reply stays eligible for resume.
+  for (const [key, signature] of completed) state.targetSignatures.set(key, signature);
+  const kept = state.problems.filter((problem) => !completed.has(problem.sentenceKey));
+  state.problems = additions.length ? sortSageProblems(kept.concat(additions)) : kept;
+  return completed.size === targets.length;
 }
 
 function resolveSageSuggestionDocumentSpan(document, target, fallbackLineText, localStart, localEnd) {
@@ -1137,15 +968,9 @@ function createProblemsFromSageResult(document, lineText, target, signature, res
     return [];
   }
   const rawSuggestions = Array.isArray(response.suggestions) ? response.suggestions : [];
-  const corrected = stripSageCorrectionArtifacts(
-    stripSageInferencePrefix(String(response.corrected || ""), payload.prefixLength || 0),
-  );
+  if (!rawSuggestions.length) return [];
+  const corrected = stripSageCorrectionArtifacts(String(response.corrected || ""));
   const hasModelChange = response.changed !== false && corrected && corrected !== target.text;
-  // Empty suggestions from Python are authoritative (known→known swaps already filtered).
-  // Keep going only when the server sent suggestions and/or a usable corrected text.
-  if (!hasModelChange && !rawSuggestions.length) {
-    return [];
-  }
 
   const seen = new Set();
   const problems = [];
@@ -1190,12 +1015,22 @@ function createProblemsFromSageResult(document, lineText, target, signature, res
     problems.push(createSageCorrectionProblem(document, target, signature, refined, category, response));
   };
 
+  // Python indexes Unicode code points. VS Code measures UTF-16 code units.
+  // Suggestions derived by JS below already use the editor's coordinates.
+  const offsets = [0];
+  if (/[\u{10000}-\u{10ffff}]/u.test(target.text)) {
+    for (const char of target.text) offsets.push(offsets.at(-1) + char.length);
+  }
   for (const suggestion of rawSuggestions) {
-    pushSuggestionProblem(suggestion);
+    if (offsets.length === 1) {
+      pushSuggestionProblem(suggestion);
+    } else if (offsets[suggestion.start] != null && offsets[suggestion.end] != null) {
+      pushSuggestionProblem({ ...suggestion, start: offsets[suggestion.start], end: offsets[suggestion.end] });
+    }
   }
   // Only recover word-level fixes when the server sent suggestions but they were too
   // coarse/noisy to map. Empty suggestions mean Python already filtered everything.
-  if (!problems.length && hasModelChange && rawSuggestions.length) {
+  if (!problems.length && hasModelChange) {
     for (const suggestion of buildWordDiffSuggestions(target.text, corrected)) {
       pushSuggestionProblem(suggestion, { requireReplacement: true });
     }
@@ -1279,21 +1114,6 @@ function createSageProblemKey(document, target, signature, refined, category) {
   ].join("|");
 }
 
-function replaceSentenceSageProblems(document, target, signature, problems, generation) {
-  const state = getSageDocumentState(document, false);
-  if (!state || state.generation !== generation) {
-    return false;
-  }
-  const key = sageTargetStateKey(target.line, target);
-  state.problems = [
-    ...state.problems.filter((problem) => problem.sentenceKey !== key),
-    ...problems,
-  ];
-  state.problems = sortSageProblems(state.problems);
-  state.targetSignatures.set(key, signature);
-  return true;
-}
-
 function removeSageProblemByKey(document, problemKey) {
   const state = getSageDocumentState(document, false);
   if (!state || !problemKey) {
@@ -1339,6 +1159,7 @@ async function applySageProblemFix(editor, problem) {
     removeSageProblemByKey(editor.document, problem.key);
     return true;
   }
+  const version = editor.document.version;
   const applied = await editor.edit((editBuilder) => {
     editBuilder.replace(
       new vscode.Range(
@@ -1349,8 +1170,10 @@ async function applySageProblemFix(editor, problem) {
     );
   });
   if (applied) {
+    void sendManualCorrectionSound(editor.document, version);
     removeSageProblemByKey(editor.document, problem.key);
-    showCorrectionMessage(editor.document, correctionReplacementFeedback(before, fix.replacement, "Замечание ИИ-проверки снято."));
+    showCorrectionMessage(editor.document, correctionReplacementFeedback(before, fix.replacement,
+      "Замечание ИИ-проверки снято.", { editor, start: problem.start, version: version + 1 }));
   }
   return applied;
 }
@@ -1364,18 +1187,25 @@ function sortSageProblems(problems) {
   return (problems || []).slice().sort((left, right) => comparePositions(left.start, right.start));
 }
 
-function publishSageStateChanged(document) {
-  const state = getSageDocumentState(document, false);
-  if (state?.active && !state.paused && !document.isClosed) {
-    const percent = state.total > 0 ? Math.floor((state.scanned * 100) / state.total) : undefined;
+function publishSageScanProgress(document, state) {
+  const editor = vscode.window?.activeTextEditor;
+  if (editor?.document === document && shouldScanDocument(document)) {
+    sageProblemsConfig.updateSageScanStatusBar(editor, readWorkspaceConfig());
+  }
+  if (state?.active && !document.isClosed) {
+    const scanned = state.targetSignatures.size;
     setEditorBackgroundTask(document, {
-      title: "ИИ-проверка",
+      title: "ИИ-проверка в фоне",
       text: document.fileName || document.uri?.fsPath,
-      percent,
+      stepLabel: scanned || state.processingIndex >= 0 ? `${scanned}/${state.targets.length}` : undefined,
     });
   } else {
     setEditorBackgroundTask(document);
   }
+}
+
+function publishSageStateChanged(document) {
+  publishSageScanProgress(document, getSageDocumentState(document, false));
   try {
     const { clearDocumentProblemsCache } = require("./problem-document-problems");
     clearDocumentProblemsCache();
@@ -1383,12 +1213,12 @@ function publishSageStateChanged(document) {
     // ignore cache clear failures
   }
   try {
-    // Status bars refresh via onDecorationsUpdated after this debounce — avoid a
-    // second full getDocumentProblems pass on every Sage remap/keystroke.
+    // Only the full problem list and decorations need the debounced refresh.
     sageProblemsConfig.scheduleDocumentDecorationsUpdate(document);
   } catch {
     // ignore UI refresh failures
   }
+  for (const listener of sageListeners.get(document) || []) listener();
 }
 
 function clearDocumentSageState(document) {
@@ -1399,14 +1229,8 @@ function clearDocumentSageState(document) {
   return sageDocumentStates.delete(document);
 }
 
-function safeStatusBarMessage(message, timeoutMs) {
-  try {
-    if (vscode.window && typeof vscode.window.setStatusBarMessage === "function") {
-      vscode.window.setStatusBarMessage(message, timeoutMs);
-    }
-  } catch {
-    // ignore status bar failures
-  }
+function reportMissingSageDocument() {
+  vscode.window?.setStatusBarMessage?.("Нет открытого документа для ИИ-проверки.", 1800);
 }
 
 module.exports = {
@@ -1429,12 +1253,11 @@ module.exports = {
   removeProtectedSageProblems,
   resolveSageProblemFix,
   applySageProblemFix,
-  applySingleLineSageChange,
-  applyMultilineSageChange,
+  applyProblemReviewEdit,
+  onDidChangeSageProblems,
   createProblemsFromSageResult,
   syncSageProblemsForDocumentChange,
   remapSageProblemThroughChanges,
-  sageProblemFragmentMatchesDocument,
   sageProblemLiveRangeIsValid,
   sageProblemIsResolvedByReplacement,
   installSageDocumentProblemsForTests,

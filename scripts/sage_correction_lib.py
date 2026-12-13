@@ -4,14 +4,13 @@
 from __future__ import annotations
 
 import difflib
+import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 DEFAULT_MODEL_ID = "ai-forever/sage-fredt5-distilled-95m"
-FAST_MODEL_ID = "ai-forever/sage-fredt5-distilled-95m"
-FALLBACK_MODEL_ID = "ai-forever/sage-fredt5-distilled-95m"
-DISTILLED_FALLBACK_MODEL_ID = "ai-forever/sage-fredt5-distilled-95m"
 SAGE_V11_TOKENIZER_ID = "ai-forever/FRED-T5-1.7B"
 SAGE_V11_INPUT_PREFIX = "<LM>"
 MAX_SUGGESTIONS = 6
@@ -20,6 +19,10 @@ MIN_CHECK_WORDS = 2
 MIN_SINGLE_WORD_CHECK_CHARS = 20
 WORD_FORMS_FILE_NAME = "russian_word_forms.txt"
 MIN_DICT_WORD_CHARS = 4
+MAX_NEW_TOKENS = 160
+MAX_INPUT_TOKENS = MAX_NEW_TOKENS - 8
+# Limit the T5 projection to ~150 MiB of float32 logits (50k tokens per position).
+MAX_BATCH_TOKENS = 768
 
 
 def normalize_text(text: str) -> str:
@@ -105,36 +108,14 @@ def words_known(words: list[str]) -> list[bool]:
     return [word_known(word) for word in (words or [])]
 
 
-def acceptance_limits(original: str) -> tuple[int, int, int]:
+def acceptance_limits(original: str) -> tuple[int, int]:
     words = token_count(original)
     length = len(original)
     if length <= 24 or words <= 3:
-        return max(2, min(3, max(1, words))), max(24, int(length * 0.45)), max(2, words + 1)
+        return max(2, min(3, max(1, words))), max(24, int(length * 0.45))
     if length <= 120:
-        return max(4, min(8, words // 2 + 1)), max(64, int(length * 0.5)), max(3, int(words * 0.2) + 2)
-    return max(6, min(12, words // 2 + 2)), max(96, int(length * 0.55)), max(4, int(words * 0.25) + 2)
-
-
-def is_plausible_correction(original: str, corrected: str) -> bool:
-    original_n = normalize_text(original)
-    corrected_n = normalize_text(corrected)
-    if original_n == corrected_n:
-        return True
-    if not corrected_n.strip():
-        return False
-
-    words_before = token_count(original_n)
-    words_after = token_count(corrected_n)
-    if words_before == 1 and words_after <= 2:
-        stripped = corrected_n.strip()
-        if stripped.isdigit() or re.fullmatch(r"[\d.]+", stripped):
-            return False
-        if original_n.lower() == corrected_n.lower():
-            return False
-        ratio = difflib.SequenceMatcher(None, original_n.lower(), corrected_n.lower()).ratio()
-        if len(original_n) >= 4 and ratio < 0.55:
-            return False
-    return True
+        return max(4, min(8, words // 2 + 1)), max(64, int(length * 0.5))
+    return max(6, min(12, words // 2 + 2)), max(96, int(length * 0.55))
 
 
 def _normalize_yo(value: str) -> str:
@@ -507,48 +488,43 @@ def apply_suggestions(original: str, suggestions: list[dict[str, Any]] | None) -
     return text
 
 
-def is_pipeline_auto_apply_suggestion(suggestion: dict[str, Any] | None) -> bool:
-    """Keep only near-certain fixes for silent SRT auto-replace."""
-    if not isinstance(suggestion, dict):
-        return False
-
-    category = str(suggestion.get("category") or "")
-    fragment = str(suggestion.get("fragment") or "").strip()
-    replacement = str(suggestion.get("replacement") or "")
-    if category == "punctuation":
-        # Existing builders already restrict comma insert/delete to low-risk cases.
-        return bool(fragment) or replacement == ""
-
-    frag_words = extract_word_spans(fragment)
-    repl_words = extract_word_spans(replacement)
-    if len(frag_words) != 1 or len(repl_words) != 1:
-        return False
-
-    frag_word = str(frag_words[0]["text"])
-    repl_word = str(repl_words[0]["text"])
-    if not is_safe_word_suggestion(frag_word, repl_word):
-        return False
-
-    frag_known = word_known(frag_word)
-    repl_known = word_known(repl_word)
-    ratio = word_similarity_ratio(frag_word, repl_word)
-
-    if category == "spelling":
-        # Clear typo: unknown/garbled token → dictionary word. Distance gate already
-        # blocks loose swaps; keep the same similarity floor as is_safe_word_suggestion.
-        return (not frag_known) and repl_known and ratio >= 0.72 and is_plausible_spelling_distance(frag_word, repl_word)
-
-    if category == "agreement":
-        # Clear morphology between two dictionary forms (сказал→сказала), never invent words.
-        return frag_known and repl_known and ratio >= 0.78
-
-    return False
+@lru_cache(maxsize=1)
+def _protected_names(terms_path: Path, accepted_path: Path | None, revision: tuple) -> re.Pattern | None:
+    names = set()
+    for path in (terms_path, accepted_path):
+        if path is None:
+            continue
+        try:
+            rows = path.read_text("utf-8-sig").splitlines()
+        except (OSError, UnicodeError):
+            continue
+        for row in rows:
+            if not row.strip() or row.lstrip().startswith(("#", ";")):
+                continue
+            parts = row.split("|") if path == terms_path else re.split("[,;]", row)
+            names.update(part.strip() for part in parts if len(part.strip()) >= 3)
+    if not names:
+        return None
+    terms = "|".join(re.escape(name) for name in sorted(names, key=lambda name: (-len(name), name)))
+    return re.compile(r"(?<!\w)(?:" + terms + r")(?!\w)", re.I)
 
 
-def filter_pipeline_auto_apply_suggestions(
-    suggestions: list[dict[str, Any]] | None,
-) -> list[dict[str, Any]]:
-    return [item for item in (suggestions or []) if is_pipeline_auto_apply_suggestion(item)]
+def _protected_ranges(text: str) -> list[tuple[int, int]]:
+    root = Path(__file__).resolve().parent.parent
+    terms = root / "typemate-kz-terms.txt"
+    if not terms.is_file():
+        terms = root / "vscode-extension" / "typemate-vscode" / "dictionaries" / terms.name
+    appdata = os.environ.get("APPDATA")
+    personal = Path(appdata) / "TypeMate" / "accepted_words.txt" if appdata else None
+    revision = []
+    for path in (terms, personal):
+        try:
+            stat = path.stat() if path else None
+        except OSError:
+            stat = None
+        revision.append((stat.st_mtime_ns, stat.st_size) if stat else None)
+    pattern = _protected_names(terms, personal, tuple(revision))
+    return [match.span() for match in pattern.finditer(text)] if pattern else []
 
 
 def build_word_suggestions(original: str, corrected: str, max_suggestions: int) -> list[dict[str, Any]]:
@@ -558,6 +534,7 @@ def build_word_suggestions(original: str, corrected: str, max_suggestions: int) 
         return []
 
     suggestions: list[dict[str, Any]] = []
+    protected = _protected_ranges(original)
     for tag, i1, i2, j1, j2 in word_sequence_opcodes(left_words, right_words):
         if tag == "equal" or len(suggestions) >= max_suggestions:
             continue
@@ -565,11 +542,17 @@ def build_word_suggestions(original: str, corrected: str, max_suggestions: int) 
         right_slice = right_words[j1:j2]
         if not left_slice or not right_slice:
             continue
-        fragment = original[int(left_slice[0]["start"]) : int(left_slice[-1]["end"])]
+        start, end = int(left_slice[0]["start"]), int(left_slice[-1]["end"])
+        if any(start < right and end > left for left, right in protected):
+            continue
+        fragment = original[start:end]
         replacement = corrected[int(right_slice[0]["start"]) : int(right_slice[-1]["end"])]
         if not is_safe_word_suggestion(fragment, replacement):
             continue
         category = classify_correction_category(fragment, replacement)
+        # Multi-letter growth can turn an unfamiliar name into a different word.
+        if category == "spelling" and len(left_slice) == len(right_slice) == 1 and len(replacement) > len(fragment) + 1:
+            continue
         suggestions.append(
             {
                 "start": int(left_slice[0]["start"]),
@@ -659,7 +642,7 @@ def build_suggestions(original: str, corrected: str, max_suggestions: int = MAX_
 
 
 def trim_accepted_suggestions(original: str, suggestions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    max_suggestions, max_changed_chars, _max_words_delta = acceptance_limits(original)
+    max_suggestions, max_changed_chars = acceptance_limits(original)
     kept: list[dict[str, Any]] = []
     changed_chars = 0
     for item in suggestions or []:
@@ -671,28 +654,6 @@ def trim_accepted_suggestions(original: str, suggestions: list[dict[str, Any]]) 
         kept.append(item)
         changed_chars += cost
     return kept
-
-
-def should_accept_correction(original: str, corrected: str, suggestions: list[dict[str, Any]] | None = None) -> bool:
-    original = original or ""
-    corrected = corrected or ""
-    if original == corrected:
-        return True
-    if not corrected.strip():
-        return False
-    if not is_plausible_correction(original, corrected):
-        return False
-    if len(corrected) > max(len(original) * 1.18, len(original) + 24):
-        return False
-
-    words_before = token_count(original)
-    words_after = token_count(corrected)
-    _max_suggestions, _max_changed_chars, max_words_delta = acceptance_limits(original)
-    if words_after > max(words_before + max_words_delta, int(words_before * 1.2) + 1):
-        return False
-
-    items = suggestions if suggestions is not None else build_suggestions(original, corrected)
-    return bool(trim_accepted_suggestions(original, items))
 
 
 def correction_payload(original: str, corrected: str) -> dict[str, Any]:
@@ -749,36 +710,22 @@ def _suggestions_within_span(suggestions: list[dict[str, Any]] | None, end: int)
     return kept
 
 
-def _stabilize_rejected_correction(
-    tokenizer,
-    model,
-    original: str,
-    device: str,
-    model_id: str,
-) -> dict[str, Any] | None:
-    """Retry once with a short continuation when the first rewrite had no safe fixes."""
-    seed = normalize_text(original)
-    if not seed:
-        return None
-    stabilized = seed + STABILIZER_SUFFIX
-    try:
-        corrected = generate_correction(tokenizer, model, stabilized, device=device, model_id=model_id)
-    except Exception:
-        return None
-    payload = correction_payload(stabilized, corrected)
-    suggestions = _suggestions_within_span(payload.get("suggestions"), len(seed))
+def _stabilize_rejected_correction(original: str, corrected: str) -> dict[str, Any] | None:
+    """Discard suggestions touching the temporary continuation."""
+    payload = correction_payload(original + STABILIZER_SUFFIX, corrected)
+    suggestions = _suggestions_within_span(payload.get("suggestions"), len(original))
     if not suggestions:
         return None
     stripped = _strip_stabilizer_suffix(str(payload.get("corrected") or ""))
-    applied = apply_suggestions(seed, suggestions) if suggestions else seed
+    applied = apply_suggestions(original, suggestions)
     return {
         "original": original,
-        "corrected": stripped if stripped else seed,
+        "corrected": stripped or original,
         "accepted": True,
         "changed": True,
         "suggestions": suggestions,
         "applied": applied,
-        "auto_applied": bool(suggestions) and normalize_text(applied) != normalize_text(seed),
+        "auto_applied": bool(suggestions) and normalize_text(applied) != normalize_text(original),
         "ok": True,
         "stabilized": True,
     }
@@ -788,50 +735,52 @@ def is_sage_v11_model(model_id: str) -> bool:
     return "sage-v1.1" in str(model_id or "").strip().lower()
 
 
-def _resolve_torch_threads() -> int:
-    try:
-        import os
+def resolve_device(requested: str) -> str:
+    if requested and requested != "auto":
+        return requested
+    import torch
 
-        requested = str(os.environ.get("TYPEMATE_SAGE_THREADS", "auto") or "auto").strip().lower()
-        cpu_count = os.cpu_count() or 1
-        if requested in {"", "auto"}:
-            reserve = 2 if cpu_count >= 8 else 1
-            return max(1, cpu_count - reserve)
-        if requested in {"all", "max"}:
-            return max(1, cpu_count)
-        return max(1, min(cpu_count, int(requested)))
-    except Exception:
-        return 1
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def resolve_thread_count(requested: str) -> int:
+    value = str(requested or "auto").strip().lower()
+    cpu_count = os.cpu_count() or 1
+    if value in {"all", "max"}:
+        return cpu_count
+    if value.isdecimal():
+        return max(1, min(cpu_count, int(value)))
+    # The small T5 decoder is memory-bound. Extra workers compete with the editor.
+    reserve = 2 if cpu_count >= 8 else 1
+    return max(1, min(4, cpu_count - reserve))
 
 
 def _configure_torch_threads() -> None:
-    try:
-        import torch
+    import torch
 
-        threads = _resolve_torch_threads()
-        torch.set_num_threads(threads)
-        try:
-            torch.set_num_interop_threads(max(1, min(2, threads // 2 or 1)))
-        except RuntimeError:
-            pass
-    except Exception:
+    threads = resolve_thread_count(os.environ.get("TYPEMATE_SAGE_THREADS", "auto"))
+    torch.set_num_threads(threads)
+    try:
+        torch.set_num_interop_threads(max(1, min(2, threads // 2 or 1)))
+    except RuntimeError:
+        # PyTorch allows inter-op configuration only before the first parallel work.
         pass
+
+
+def _load_pretrained(factory, name: str):
+    # Avoid remote revision checks on every manual scan of an installed model.
+    try:
+        return factory.from_pretrained(name, local_files_only=True)
+    except OSError:
+        return factory.from_pretrained(name)
 
 
 def load_sage_model(model_id: str):
     _configure_torch_threads()
-    if is_sage_v11_model(model_id):
-        from transformers import AutoTokenizer, T5ForConditionalGeneration
-
-        tokenizer = AutoTokenizer.from_pretrained(SAGE_V11_TOKENIZER_ID)
-        model = T5ForConditionalGeneration.from_pretrained(model_id)
-        model.eval()
-        return tokenizer, model
-
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
-    model = AutoModelForSeq2SeqLM.from_pretrained(model_id)
+    tokenizer = _load_pretrained(AutoTokenizer, SAGE_V11_TOKENIZER_ID if is_sage_v11_model(model_id) else model_id)
+    model = _load_pretrained(AutoModelForSeq2SeqLM, model_id)
     model.eval()
     return tokenizer, model
 
@@ -874,34 +823,97 @@ def _clear_torch_device_cache(device: str) -> None:
         pass
 
 
+def _verify_draft(draft: list[int], predicted: list[int], eos: int, limit: int) -> tuple[list[int], bool]:
+    """A causal decoder verifies the matching prefix and the first new token only."""
+    for offset, token in enumerate(predicted):
+        if token == eos:
+            return predicted[:offset], True
+        if offset + 1 == limit:
+            return predicted, True
+        if offset == len(draft) or token != draft[offset]:
+            # Rejoin the original after a replacement/deletion, or try an insertion.
+            # This suffix is just a guess. The next pass must verify every token.
+            try:
+                resume = draft.index(token, offset + 1, offset + 8) + 1
+            except ValueError:
+                resume = offset
+            return predicted[:offset + 1] + draft[resume:], False
+    return predicted, False
+
+
+def _guided_decode(model, inputs, drafts: list[list[int]], max_new_tokens: int) -> list[list[int]]:
+    """Input-guided greedy decoding for Sage. Keep the encoder output across passes."""
+    import torch
+    from transformers.modeling_outputs import BaseModelOutput
+
+    device = inputs["input_ids"].device
+    mask = inputs["attention_mask"]
+    encoded = model.get_encoder()(**inputs).last_hidden_state
+    start = model.config.decoder_start_token_id
+    eos = model.config.eos_token_id
+    active = list(range(len(drafts)))
+    for _ in range(8):
+        # Include a prediction for EOS after the longest draft. Right padding
+        # cannot influence earlier predictions under causal self-attention.
+        width = min(max_new_tokens, 1 + max(len(drafts[i]) for i in active))
+        decoder = [[start] + drafts[i][:width - 1] + [eos] * (width - 1 - len(drafts[i])) for i in active]
+        indices = torch.tensor(active, device=device)
+        predictions = model(
+            encoder_outputs=(encoded.index_select(0, indices),),
+            attention_mask=mask.index_select(0, indices),
+            decoder_input_ids=torch.tensor(decoder, device=device),
+            use_cache=False,
+        ).logits.argmax(-1).tolist()
+        pending = []
+        for index, predicted in zip(active, predictions, strict=True):
+            tokens, done = _verify_draft(drafts[index], predicted, eos, max_new_tokens)
+            drafts[index] = tokens
+            if not done:
+                pending.append(index)
+        active = pending
+        if not active:
+            return drafts
+
+    # A heavily rewritten sentence may not converge quickly. Use the normal
+    # decoder for just those rows. Never return a speculative suffix.
+    indices = torch.tensor(active, device=device)
+    outputs = model.generate(
+        encoder_outputs=BaseModelOutput(last_hidden_state=encoded.index_select(0, indices)),
+        attention_mask=mask.index_select(0, indices),
+        use_cache=True,
+        max_new_tokens=max_new_tokens,
+    )
+    for index, result in zip(active, outputs.tolist(), strict=True):
+        drafts[index] = result
+    return drafts
+
+
 def _generate_correction_batch(tokenizer, model, texts: list[str], device: str, model_id: str) -> list[str]:
     import torch
 
-    normalized = [normalize_text(text) for text in texts]
-    if not normalized:
-        return []
+    encoded = [SAGE_V11_INPUT_PREFIX + text for text in texts] if is_sage_v11_model(model_id) else texts
+    batch = tokenizer(encoded, padding="longest", truncation=False, return_tensors="pt")
+    width = int(batch["input_ids"].shape[1])
+    max_new_tokens = min(MAX_NEW_TOKENS, max(24, width + 8))
+    if len(texts) > 1 and len(texts) * max_new_tokens > MAX_BATCH_TOKENS:
+        step = max(1, MAX_BATCH_TOKENS // max_new_tokens)
+        return [
+            result
+            for i in range(0, len(texts), step)
+            for result in _generate_correction_batch(tokenizer, model, texts[i:i + step], device, model_id)
+        ]
 
-    # Cap decoder length: GEC output is ~input size; unbounded max_length made
-    # long speaker-turn batches look "hung" for minutes under the TCP lock.
-    max_new_tokens_cap = 160
-
-    if is_sage_v11_model(model_id):
-        encoded = [SAGE_V11_INPUT_PREFIX + text for text in normalized]
-        inputs = tokenizer(encoded, max_length=None, padding="longest", truncation=False, return_tensors="pt")
-        inputs = {key: value.to(device) for key, value in inputs.items()}
-        input_len = int(inputs["input_ids"].shape[1])
-        max_new_tokens = min(max_new_tokens_cap, max(24, input_len + 8))
-        with torch.inference_mode():
-            outputs = model.generate(**inputs, use_cache=True, max_new_tokens=max_new_tokens)
-        decoded = tokenizer.batch_decode(outputs, skip_special_tokens=True)
-        return [normalize_text(item) for item in decoded]
-
-    inputs = tokenizer(normalized, padding="longest", truncation=True, max_length=384, return_tensors="pt")
-    inputs = {key: value.to(device) for key, value in inputs.items()}
-    input_len = int(inputs["input_ids"].shape[1])
-    max_new_tokens = min(max_new_tokens_cap, max(24, input_len + 8))
+    inputs = {key: value.to(device) for key, value in batch.items()}
     with torch.inference_mode():
-        outputs = model.generate(**inputs, max_new_tokens=max_new_tokens)
+        # These Sage checkpoints use greedy decoding. Other models may require
+        # custom logits processors, beam search or a different decoder prefix.
+        if model_id in {DEFAULT_MODEL_ID, "ai-forever/sage-fredt5-large", "ai-forever/sage-v1.1.0"}:
+            sizes = batch["attention_mask"].sum(-1).tolist()
+            # The tokenizer prepends <LM> to the encoder only.
+            drafts = [row[1:size] for row, size in zip(batch["input_ids"].tolist(), sizes, strict=True)]
+            outputs = _guided_decode(model, inputs, drafts, max_new_tokens)
+        else:
+            outputs = model.generate(**inputs, use_cache=True, max_new_tokens=max_new_tokens)
     decoded = tokenizer.batch_decode(outputs, skip_special_tokens=True)
     return [normalize_text(item) for item in decoded]
 
@@ -917,17 +929,12 @@ def generate_corrections(tokenizer, model, texts: list[str], device: str = "cpu"
     except RuntimeError as exc:
         if len(normalized) <= 1 or not _is_out_of_memory_error(exc):
             raise
-        _clear_torch_device_cache(device)
-        midpoint = max(1, len(normalized) // 2)
-        left = generate_corrections(tokenizer, model, normalized[:midpoint], device=device, model_id=model_id)
-        right = generate_corrections(
-            tokenizer,
-            model,
-            normalized[midpoint:],
-            device=device,
-            model_id=model_id,
-        )
-        return left + right
+    # Leave the handler first so the traceback no longer holds the failed batch.
+    _clear_torch_device_cache(device)
+    midpoint = len(normalized) // 2
+    return generate_corrections(tokenizer, model, normalized[:midpoint], device, model_id) + generate_corrections(
+        tokenizer, model, normalized[midpoint:], device, model_id
+    )
 
 
 def generate_correction(tokenizer, model, text: str, device: str = "cpu", model_id: str = DEFAULT_MODEL_ID) -> str:
@@ -938,113 +945,129 @@ def generate_correction(tokenizer, model, text: str, device: str = "cpu", model_
     return generated[0] if generated else ""
 
 
+def _split_for_model(tokenizer, text: str, model_id: str) -> list[tuple[int, str]]:
+    """Split only over-budget input. Keep exact offsets in the unnormalized reply."""
+    parts = []
+    prefix = SAGE_V11_INPUT_PREFIX if is_sage_v11_model(model_id) else ""
+
+    def split(start: int, end: int) -> None:
+        fragment = text[start:end]
+        if len(tokenizer.encode(prefix + normalize_text(fragment))) <= MAX_INPUT_TOKENS:
+            parts.append((start, fragment))
+            return
+        middle = len(fragment) // 2
+        # Prefer sentence endings near the middle, then ordinary word boundaries.
+        boundaries = list(re.finditer(r"\s+", fragment))
+        candidates = [m for m in boundaries if middle // 2 <= m.start() <= middle + middle // 2]
+        sentences = [m for m in candidates if m.start() and fragment[m.start() - 1] in ".!?…"]
+        if not boundaries or not middle:
+            # Leave an oversized unbroken token (e.g. a URL) verbatim between windows.
+            return
+        gap = min(sentences or candidates or boundaries, key=lambda m: abs(m.start() - middle))
+        if gap.start():
+            split(start, start + gap.start())
+        if gap.end() < len(fragment):
+            split(start + gap.end(), end)
+
+    split(0, len(text))
+    return parts
+
+
+def _unchanged(original: str, error: str = "") -> dict[str, Any]:
+    return {
+        "ok": not error,
+        "original": original,
+        "corrected": original,
+        "accepted": not error,
+        "changed": False,
+        "suggestions": [],
+        "applied": original,
+        "auto_applied": False,
+        **({"error": error} if error else {}),
+    }
+
+
+def _merge_parts(original: str, parts: list[tuple[int, dict[str, Any]]]) -> dict[str, Any]:
+    if len(parts) == 1 and parts[0][1]["original"] == original:
+        return parts[0][1]
+    corrected = []
+    suggestions = []
+    cursor = 0
+    protected = _protected_ranges(original)
+    for start, item in parts:
+        if not item["ok"]:
+            return _unchanged(original, item["error"])
+        corrected.extend((original[cursor:start], item["corrected"]))
+        cursor = start + len(item["original"])
+        for suggestion in item["suggestions"]:
+            left, right = start + suggestion["start"], start + suggestion["end"]
+            if not any(left < end and right > begin for begin, end in protected):
+                suggestions.append({**suggestion, "start": left, "end": right})
+    corrected.append(original[cursor:])
+    applied = apply_suggestions(original, suggestions)
+    result = "".join(corrected)
+    return {
+        "ok": True,
+        "original": original,
+        "corrected": result,
+        "changed": normalize_text(result) != normalize_text(original),
+        "accepted": bool(suggestions),
+        "suggestions": suggestions,
+        "applied": applied,
+        "auto_applied": normalize_text(applied) != normalize_text(original),
+    }
+
+
 def correct_text(tokenizer, model, text: str, device: str = "cpu", model_id: str = DEFAULT_MODEL_ID) -> dict[str, Any]:
-    original = text or ""
-    if not should_check_text(original):
-        return {
-            "ok": True,
-            "original": original,
-            "corrected": original,
-            "accepted": True,
-            "changed": False,
-            "suggestions": [],
-            "applied": original,
-            "auto_applied": False,
-        }
-    try:
-        corrected = generate_correction(tokenizer, model, original, device=device, model_id=model_id)
-    except Exception as exc:
-        return {
-            "ok": False,
-            "error": str(exc),
-            "original": original,
-            "corrected": original,
-            "accepted": False,
-            "changed": False,
-            "suggestions": [],
-            "applied": original,
-            "auto_applied": False,
-        }
-    payload = correction_payload(original, corrected)
-    payload["ok"] = True
-    if payload["changed"] and not payload["suggestions"] and len(normalize_text(original)) <= 160:
-        stabilized = _stabilize_rejected_correction(tokenizer, model, original, device, model_id)
-        if stabilized:
-            return stabilized
-    return payload
+    return correct_texts(tokenizer, model, [text], device, model_id)[0]
 
 
 def correct_texts(tokenizer, model, texts: list[str], device: str = "cpu", model_id: str = DEFAULT_MODEL_ID) -> list[dict[str, Any]]:
     originals = [text or "" for text in (texts or [])]
-    results: list[dict[str, Any] | None] = [None] * len(originals)
-    check_indexes: list[int] = []
-    check_texts: list[str] = []
-
-    for index, original in enumerate(originals):
-        if should_check_text(original):
-            check_indexes.append(index)
-            check_texts.append(original)
+    windows = []
+    results = {}
+    for original in originals:
+        if not should_check_text(original):
+            results[original] = _unchanged(original)
+            windows.append([(0, original)])
             continue
-        results[index] = {
-            "ok": True,
-            "original": original,
-            "corrected": original,
-            "accepted": True,
-            "changed": False,
-            "suggestions": [],
-            "applied": original,
-            "auto_applied": False,
-        }
+        try:
+            windows.append(_split_for_model(tokenizer, original, model_id))
+        except Exception as exc:
+            results[original] = _unchanged(original, str(exc) or type(exc).__name__)
+            windows.append([(0, original)])
 
+    # Repeated cues share the same inference within a request. Always rebuild
+    # suggestions from the exact original text, including its whitespace.
+    check_texts = list(dict.fromkeys(part for group in windows for _, part in group if part not in results))
     if check_texts:
         try:
-            corrected_items = generate_corrections(tokenizer, model, check_texts, device=device, model_id=model_id)
-        except Exception:
-            for index in check_indexes:
-                results[index] = correct_text(tokenizer, model, originals[index], device=device, model_id=model_id)
+            outputs = generate_corrections(tokenizer, model, check_texts, device=device, model_id=model_id)
+            for part, corrected in zip(check_texts, outputs, strict=True):
+                results[part] = {"ok": True, **correction_payload(part, corrected)}
+        except Exception as exc:
+            if len(check_texts) == 1:
+                results[check_texts[0]] = _unchanged(check_texts[0], str(exc) or type(exc).__name__)
         else:
-            for result_index, original_index in enumerate(check_indexes):
-                corrected = corrected_items[result_index] if result_index < len(corrected_items) else ""
-                payload = correction_payload(originals[original_index], corrected)
-                payload["ok"] = True
-                results[original_index] = payload
+            retry = [part for part in check_texts if results[part]["changed"]
+                     and not results[part]["suggestions"] and len(normalize_text(part)) <= 160]
+            if retry:
+                try:
+                    extra = generate_corrections(tokenizer, model, [part + STABILIZER_SUFFIX for part in retry], device, model_id)
+                except Exception:
+                    # Keep the successful first pass when the optional retry fails.
+                    extra = []
+                for part, corrected in zip(retry, extra):
+                    stable = _stabilize_rejected_correction(part, corrected)
+                    if stable:
+                        results[part] = stable
 
-            retry_indexes = [
-                original_index
-                for original_index in check_indexes
-                if isinstance(results[original_index], dict)
-                and results[original_index].get("changed")
-                and not results[original_index].get("suggestions")
-                and len(normalize_text(originals[original_index])) <= 160
-            ]
-            for original_index in retry_indexes:
-                stabilized = _stabilize_rejected_correction(
-                    tokenizer,
-                    model,
-                    originals[original_index],
-                    device,
-                    model_id,
-                )
-                if stabilized:
-                    results[original_index] = stabilized
+        # Isolate a bad row without discarding completed corrections.
+        for part in check_texts:
+            if part not in results:
+                results[part] = correct_text(tokenizer, model, part, device, model_id)
 
-    final_results: list[dict[str, Any]] = []
-    for index, result in enumerate(results):
-        if result is not None:
-            final_results.append(result)
-            continue
-        original = originals[index]
-        final_results.append(
-            {
-                "ok": False,
-                "error": "Sage batch result was not produced.",
-                "original": original,
-                "corrected": original,
-                "accepted": False,
-                "changed": False,
-                "suggestions": [],
-                "applied": original,
-                "auto_applied": False,
-            }
-        )
-    return final_results
+    return [
+        _merge_parts(original, [(offset, results[part]) for offset, part in group]) if group else _unchanged(original)
+        for original, group in zip(originals, windows, strict=True)
+    ]

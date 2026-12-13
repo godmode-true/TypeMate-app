@@ -39,7 +39,7 @@ class WebView2Runtime {
         return false
     }
 
-    static Install() {
+    static Install(background := false) {
         if this.installing
             return false
         this.installing := true
@@ -53,8 +53,7 @@ class WebView2Runtime {
                 Download(this.bootstrapperUrl, installerPath)
                 HiddenProcess.RunWait('"' installerPath '" /silent /install', "", 900000)
             } catch as err {
-                ThemedDialog.Alert(
-                    "WebView2 Runtime",
+                this.InstallError(background,
                     "Не удалось автоматически установить WebView2 Runtime.`n`n"
                     . "Можно установить вручную с сайта Microsoft:`n"
                     . "https://developer.microsoft.com/microsoft-edge/webview2/`n`n"
@@ -66,8 +65,7 @@ class WebView2Runtime {
             if this.IsInstalled()
                 return true
 
-            ThemedDialog.Alert(
-                "WebView2 Runtime",
+            this.InstallError(background,
                 "Установщик WebView2 завершился, но Runtime пока не найден.`n"
                 . "Попробуй перезапустить TypeMate или установить WebView2 Runtime вручную."
             )
@@ -75,6 +73,14 @@ class WebView2Runtime {
         } finally {
             this.installing := false
         }
+    }
+
+    static InstallError(background, message) {
+        if background {
+            this.installPromptShown := false
+            NotificationCenter.Show("WebView2 Runtime", "Не удалось установить компонент. Откройте TypeMate для повтора.", "error")
+        } else
+            ThemedDialog.Alert("WebView2 Runtime", message)
     }
 
     static RegistryKeys() {

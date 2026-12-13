@@ -47,14 +47,15 @@ $sourcePatterns = @(
     '\Adocs/(?:INSTALL|THIRD-PARTY-NOTICES)\.txt\z'
     '\Aincludes/(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.ahk\z'
     '\Ascripts/[a-z0-9_.-]+\.(?:ahk|cmd|js|mjs|ps1|py|txt)\z'
-    '\Atests/(?:(?:lib/)?[a-z0-9_.-]+\.js|categories\.json|fixtures/(?:dashboard-alignment-audit\.html|sage-real-error-corpus\.json))\z'
+    '\Atests/(?:(?:lib/)?[a-z0-9_.-]+\.js|fixtures/(?:dashboard-alignment-audit\.html|sage-real-error-corpus\.json))\z'
     '\Alib/(?:WatchFolder\.ahk|WebView2\.ahk|WinEvent\.ahk|64bit/WebView2Loader\.dll)\z'
     '\Anative/win11-context-menu/(?:AppxManifest\.xml|TypeMateContextMenu\.(?:c|def))\z'
-    '\Aresources/(?:FLUENT-EMOJI-LICENSE\.txt|hotstrings(?:_catalog)?\.txt|hotstring-brand-names\.json|hyphen_(?:engine\.json|(?:instant_)?words\.tsv|suffix_rules(?:\.source)?\.json)|media-enhance\.ps1|russian_word_forms\.txt|typemate(?:-icon\.png|\.ico)|transcript_autocorrect_defaults\.txt|transcript-reward\.wav|transcript-reward-emoji\.png|task-(?:ready|attention)\.wav)\z'
+    '\Aresources/(?:FLUENT-EMOJI-LICENSE\.txt|hotstrings(?:_catalog)?\.txt|hotstring-brand-names\.json|hyphen_(?:engine\.json|(?:instant_)?words\.tsv|suffix_rules(?:\.source)?\.json)|media-enhance\.ps1|russian_word_forms\.txt|typemate(?:-icon\.png|\.ico)|transcript_autocorrect_defaults\.txt|transcript-reward\.wav|transcript-reward-emoji\.png|manual-fix\.wav|speaker-blocked\.wav|clipboard-copy\.wav|task-(?:ready|attention)\.wav)\z'
     '\Aresources/vlc/lua/(?:extensions/time_ext\.lua|intf/(?:modules/)?time_intf\.lua)\z'
     '\Aresources/vscode/(?:install-profile-extension\.ps1|transcriber-profile\.json|jetbrains-mono/(?:OFL\.txt|JetBrainsMono-(?:Regular|Bold|Italic|BoldItalic)\.ttf))\z'
     '\Avscode-extension/typemate-vscode/(?:README\.md|package(?:-lock)?\.json|extension\.js|icon\.png|tenge\.woff|\.vscodeignore)\z'
     '\Avscode-extension/typemate-vscode/lib/(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.js\z'
+    '\Avscode-extension/typemate-vscode/media/problem-review\.js\z'
     '\Avscode-extension/typemate-vscode/dictionaries/(?:README\.md|layout-language-model\.json|[a-z0-9_.-]+\.txt|ru(?:-(?:spacing|case-government|inflected-forms|agreement)|_RU(?:-russpell)?)\.bin)\z'
 )
 $sourcePattern = $sourcePatterns -join '|'
@@ -75,7 +76,9 @@ $requiredPaths = @(
     'lib/64bit/WebView2Loader.dll'
     'scripts/build.ps1'
     'scripts/pack-release.ps1'
+    'scripts/public-privacy.ps1'
     'scripts/TypeMate-Setup.ahk'
+    'scripts/setup-diagnostics.ahk'
     'scripts/extract-release.ps1'
     'resources/hotstring-brand-names.json'
     'resources/russian_word_forms.txt'
@@ -88,6 +91,7 @@ $requiredPaths = @(
     'vscode-extension/typemate-vscode/dictionaries/ru-inflected-forms.bin'
     'vscode-extension/typemate-vscode/dictionaries/ru-agreement.bin'
     'vscode-extension/typemate-vscode/package.json'
+    'vscode-extension/typemate-vscode/media/problem-review.js'
 )
 $generatedResources = @(
     'resources/vscode/typemate-vscode.vsix'
@@ -112,30 +116,7 @@ foreach ($relativePath in $requiredPaths) {
     }
 }
 
-$privacyPatterns = [ordered]@{
-    'account path' = '(?i)(?:[a-z]:[\\/]+(?:users|documents and settings)[\\/]+|(?<![\w./])/(?:users|home)/)(?=[\p{L}\p{Nd}_. -])'
-    'private key' = '-----BEGIN (?:ENCRYPTED |RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----'
-    'credential in URL' = '(?i)https?://[^/\s:@]+:[^/\s@]+@[^/\s]+'
-    'access token' = '\b(?:gh[pousr]_[a-zA-Z0-9_]{20,}|github_pat_[a-zA-Z0-9_]{20,}|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[a-zA-Z0-9_-]{25,}|xox[aboprs]-[a-zA-Z0-9-]{15,}|sk-(?:proj-|svcacct-)[a-zA-Z0-9_-]{27,})\b'
-    'credential assignment' = '(?mi)^\s*(?:api[-_ ]?key|password|client[-_ ]?secret|access[-_ ]?token)\s*[:=]\s*["''][a-z0-9+/_=-]{16,}["'']'
-}
-$binaryExtensions = @('.bin', '.dll', '.ico', '.png', '.ttf', '.wav', '.woff')
-
-function Assert-PublicContent {
-    param([string] $Path, [string] $RelativePath)
-
-    if ([IO.Path]::GetExtension($Path) -in $binaryExtensions) {
-        $bytes = [IO.File]::ReadAllBytes($Path)
-        $content = [Text.Encoding]::GetEncoding(28591).GetString($bytes).Replace([string][char]0, '')
-    } else {
-        $content = [IO.File]::ReadAllText($Path)
-    }
-    foreach ($rule in $privacyPatterns.GetEnumerator()) {
-        if ($content -cmatch $rule.Value) {
-            throw "Public export blocked in $RelativePath ($($rule.Key))."
-        }
-    }
-}
+. (Join-Path $PSScriptRoot 'public-privacy.ps1')
 
 # Inspect allowed resources as well as code before creating the export.
 $sourcePaths = @($sourcePaths | Where-Object { Test-Path -LiteralPath (Join-Path $repoRoot $_) -PathType Leaf })
@@ -149,7 +130,13 @@ New-Item -ItemType Directory -Path $destinationPath | Out-Null
 foreach ($relativePath in $sourcePaths) {
     $targetPath = Join-Path $destinationPath $relativePath
     [IO.Directory]::CreateDirectory((Split-Path -Parent $targetPath)) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repoRoot $relativePath) -Destination $targetPath
+    if ($relativePath -eq 'README.md') {
+        # Keep the working guide in the private checkout.
+        $notice = "[GPL-3.0-or-later](LICENSE) $([char]0xB7) [Third-party notices](docs/THIRD-PARTY-NOTICES.txt)"
+        [IO.File]::WriteAllText($targetPath, "# TypeMate`n`n$notice`n", [Text.UTF8Encoding]::new($false))
+    } else {
+        Copy-Item -LiteralPath (Join-Path $repoRoot $relativePath) -Destination $targetPath
+    }
     Assert-PublicContent -Path $targetPath -RelativePath $relativePath
 }
 
@@ -159,9 +146,6 @@ $publicIgnores = @(
     '# User data and generated native packages'
     '/data/'
     '/resources/win11-context-menu/'
-    '*.key'
-    '*.p12'
-    '*.pfx'
 )
 [IO.File]::WriteAllText(
     $gitIgnorePath,

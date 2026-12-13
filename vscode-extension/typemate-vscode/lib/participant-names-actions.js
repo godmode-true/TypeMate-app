@@ -4,15 +4,12 @@ const path = require("path");
 const vscode = require("vscode");
 const {
   DEFAULT_NAMES,
+  assignedParticipantSlots,
   normalizeParticipantNames,
-  normalizeParticipantNamesText,
+  participantNameStatusEntries,
 } = require("./participant-names");
 const { normalizeWord } = require("./text-normalize");
-const { collectNewParticipantNames } = require("./local-text-problems");
-const { readSpeakerLabelExceptionKeySet } = require("./speaker-label-exceptions");
-const { pluralRu, shouldScanDocument } = require("./problem-shared");
 
-const ADD_PARTICIPANT_NAMES_LABEL = "Добавить имена из открытой расшифровки…";
 const PARTICIPANT_NAMES_REFRESH_POLL_INTERVAL_MS = 500;
 const PARTICIPANT_NAMES_LOCK_STALE_MS = 10_000;
 const PARTICIPANT_NAMES_LOCK_RETRY_COUNT = 8;
@@ -31,7 +28,6 @@ let actionsConfig = {
   onParticipantNamesChanged: () => {},
   openTextDocument: async () => {},
   pathExists: () => false,
-  fileNameFromPath: (value) => String(value || ""),
   getDefaultNamesPath: () => "",
   expandPath: (value) => String(value || ""),
 };
@@ -282,13 +278,6 @@ function writeParticipantNamesAtomic(namesPath, content, createBackup = true) {
   }
 }
 
-function customParticipantNames(names) {
-  return DEFAULT_NAMES.flatMap((defaultName, index) => {
-    const name = String(names[index] || "").trim();
-    return name && normalizeWord(name) !== normalizeWord(defaultName) ? [name] : [];
-  });
-}
-
 function normalizeParticipantNamesForStorage(names) {
   const rawNames = Array.isArray(names) ? names : [];
   const normalized = normalizeParticipantNames(rawNames);
@@ -297,30 +286,7 @@ function normalizeParticipantNamesForStorage(names) {
   const dictionarySeen = new Set();
   const dictionaryCandidates = [
     ...rawNames.slice(DEFAULT_NAMES.length),
-    ...customParticipantNames(participants),
-  ];
-
-  for (const candidate of dictionaryCandidates) {
-    const name = String(candidate || "").trim();
-    const key = normalizeWord(name);
-    if (!name || !key || dictionarySeen.has(key)) {
-      continue;
-    }
-    dictionarySeen.add(key);
-    result.push(name);
-  }
-  return result;
-}
-
-function mergeParticipantNamesForWrite(incomingNames, latestNames, additionalDictionaryNames = []) {
-  const incoming = normalizeParticipantNamesForStorage(incomingNames);
-  const latest = normalizeParticipantNamesForStorage(latestNames);
-  const result = incoming.slice(0, DEFAULT_NAMES.length);
-  const dictionarySeen = new Set();
-  const dictionaryCandidates = [
-    ...latest.slice(DEFAULT_NAMES.length),
-    ...incoming.slice(DEFAULT_NAMES.length),
-    ...additionalDictionaryNames,
+    ...assignedParticipantSlots(participants),
   ];
 
   for (const candidate of dictionaryCandidates) {
@@ -409,19 +375,6 @@ function mutateParticipantNames(mutator, reason = "write") {
   return mutation;
 }
 
-function participantNamesFromText(content) {
-  return normalizeParticipantNamesText(content)
-    .split(/\r?\n/u)
-    .map((line) => line.trim());
-}
-
-function writeParticipantNames(content) {
-  const incomingNames = participantNamesFromText(content);
-  return mutateParticipantNames((latestNames) => ({
-    names: mergeParticipantNamesForWrite(incomingNames, latestNames),
-  }));
-}
-
 function resetParticipantNamesIfUnchanged(expectedNames, expectedPath) {
   return restoreParticipantNamesIfUnchanged(DEFAULT_NAMES, expectedNames, expectedPath, "reset");
 }
@@ -435,7 +388,10 @@ function restoreParticipantNamesIfUnchanged(restoredNames, expectedNames, expect
     if (!sameParticipantNames(expectedNames, assignments)) {
       return {};
     }
-    return { names: mergeParticipantNamesForWrite(restoredNames, latestNames), restored: true };
+    return {
+      names: [...restoredNames.slice(0, DEFAULT_NAMES.length), ...latestNames.slice(DEFAULT_NAMES.length)],
+      restored: true,
+    };
   }, reason);
   return !!result.restored && result.changed;
 }
@@ -449,22 +405,6 @@ function normalizeParticipantDictionaryName(value) {
   return /[\p{L}\p{Nd}]/u.test(name) ? name : "";
 }
 
-function addParticipantNames(names) {
-  return mutateParticipantNames((latestNames) => {
-    const known = new Set(latestNames.map(normalizeWord));
-    const added = [];
-    for (const value of names) {
-      const name = normalizeParticipantDictionaryName(value);
-      const key = normalizeWord(name);
-      if (key && !known.has(key)) {
-        known.add(key);
-        added.push(name);
-      }
-    }
-    return { names: mergeParticipantNamesForWrite(latestNames, latestNames, added), added };
-  });
-}
-
 function addParticipantName(value) {
   const rawName = normalizeParticipantDictionaryName(value);
   if (!rawName) {
@@ -472,13 +412,16 @@ function addParticipantName(value) {
   }
 
   try {
-    const mutation = addParticipantNames([rawName]);
-    const added = mutation.added.length > 0;
+    const key = normalizeWord(rawName);
+    const { added, path: namesPath } = mutateParticipantNames((latest) => {
+      const known = latest.some((name) => normalizeWord(name) === key);
+      return { names: known ? latest : [...latest, rawName], added: !known };
+    });
     return {
       ok: true,
       name: rawName,
       added,
-      path: mutation.path,
+      path: namesPath,
       message: added ? "Имя добавлено в словарь." : "Имя уже есть в словаре.",
     };
   } catch (error) {
@@ -489,40 +432,6 @@ function addParticipantName(value) {
       path: getNamesPath(),
       message: `Не удалось добавить имя: ${error.message}`,
     };
-  }
-}
-
-async function addParticipantNamesFromDocument() {
-  const document = vscode.window.activeTextEditor?.document;
-  if (!shouldScanDocument(document)) {
-    vscode.window.setStatusBarMessage("Откройте расшифровку, из которой хотите добавить имена.", 2600);
-    return;
-  }
-  const version = document.version;
-  const names = collectNewParticipantNames(document, readParticipantNames(), readSpeakerLabelExceptionKeySet());
-  if (!names.length) {
-    vscode.window.setStatusBarMessage("В репликах нет новых имён для словаря.", 2600);
-    return;
-  }
-  const selected = await vscode.window.showQuickPick(names.map((label) => ({ label, picked: true })), {
-    title: "Имена говорящих",
-    placeHolder: "Отметьте имена, которые хотите добавить в словарь",
-    canPickMany: true,
-  });
-  if (!selected?.length) {
-    return;
-  }
-  if (vscode.window.activeTextEditor?.document !== document || document.version !== version) {
-    vscode.window.setStatusBarMessage("Расшифровка изменилась. Откройте список имён ещё раз.", 2600);
-    return;
-  }
-  try {
-    const { added } = addParticipantNames(selected.map((item) => item.label));
-    vscode.window.setStatusBarMessage(added.length
-      ? `В словарь добавлено ${added.length} ${pluralRu(added.length, "имя", "имени", "имён")}.`
-      : "Эти имена уже есть в словаре.", 2800);
-  } catch (error) {
-    vscode.window.showWarningMessage("Не удалось добавить имена в словарь. " + error.message);
   }
 }
 
@@ -559,46 +468,14 @@ function startParticipantNamesRefreshWatcher(context) {
 }
 
 async function handleParticipantNamesActions() {
-  const separator = vscode.QuickPickItemKind.Separator;
   const items = [
-    { label: "Состав", kind: separator },
+    { label: "$(arrow-circle-down) Импорт участников из TXT…", run: importParticipantNames },
+    { label: "$(arrow-circle-up) Экспорт участников в TXT…", run: exportParticipantNames },
+    { label: "", kind: vscode.QuickPickItemKind.Separator },
     {
-      label: `$(person-add) ${ADD_PARTICIPANT_NAMES_LABEL}`,
-      description: "Сохранит имена говорящих в словарь",
-      run: addParticipantNamesFromDocument,
-    },
-    {
-      label: "$(folder-opened) Загрузить назначения из TXT…",
-      description: "Заменит назначения и пополнит словарь",
-      run: () => importParticipantNames(),
-    },
-    { label: "Сохранение", kind: separator },
-    {
-      label: "$(save-as) Сохранить назначенные имена в TXT…",
-      description: "Файл для повторной загрузки",
-      run: () => exportParticipantNames(true),
-    },
-    {
-      label: "$(save-as) Сохранить словарь имён в TXT…",
-      description: "Назначения и все сохранённые имена",
-      run: () => exportParticipantNames(),
-    },
-    { label: "Файл имён", kind: separator },
-    {
-      label: "$(file-text) Открыть файл имён",
-      description: actionsConfig.fileNameFromPath(getNamesPath()),
-      run: () => openParticipantNamesFile(),
-    },
-    {
-      label: "$(refresh) Применить изменения из файла имён",
-      description: "После ручного редактирования",
-      run: reloadParticipantNames,
-    },
-    { label: "Сброс", kind: separator },
-    {
-      label: "🔴 Сбросить назначения…",
-      description: "Вернёт стандартные имена. Прежние — в истории",
-      run: () => resetParticipantNames(),
+      label: "$(discard) Сбросить назначения…",
+      description: "Прежние имена останутся в истории",
+      run: resetParticipantNames,
     },
   ];
   const picked = await vscode.window.showQuickPick(items, {
@@ -616,77 +493,106 @@ async function openParticipantNamesFile() {
   await actionsConfig.openTextDocument(namesPath);
 }
 
+function parseParticipantAssignments(content) {
+  // Older exports include dictionary entries after the last participant key.
+  const rows = content.replace(/^\uFEFF/u, "").split(/\r\n?|\n/u, DEFAULT_NAMES.length);
+  const slots = rows.map((row, index) => {
+    const name = row.trim().replace(/[:：]+$/u, "").trim();
+    if (/[:：\u0000\uFFFD]/u.test(name)) {
+      throw new Error(`Проверьте строку ${index + 1}. В каждой строке должно быть только имя участника.`);
+    }
+    return name;
+  });
+  return normalizeParticipantNames(assignedParticipantSlots(slots));
+}
+
 async function importParticipantNames() {
   const selected = await vscode.window.showOpenDialog({
     canSelectFiles: true,
     canSelectFolders: false,
     canSelectMany: false,
     filters: { "Текстовый файл": ["txt"] },
-    title: "Загрузить назначения из TXT",
+    title: "Импорт участников из TXT",
   });
-  if (!selected || !selected[0]) {
-    return;
-  }
-  const accepted = await vscode.window.showWarningMessage(
-    "Заменить текущие назначения именами из файла?",
-    { modal: true, detail: "Первые 12 строк задают назначения. Пустые позиции получат стандартные имена. Прежний словарь сохранится." },
-    "Загрузить",
-  );
-  if (accepted !== "Загрузить") {
+  if (!selected?.[0]) {
     return;
   }
   try {
-    const content = fs.readFileSync(selected[0].fsPath, "utf8");
-    if (!content.trim()) {
-      vscode.window.showWarningMessage("Файл с именами пуст.");
+    const slots = parseParticipantAssignments(fs.readFileSync(selected[0].fsPath, "utf8"));
+    const entries = participantNameStatusEntries(slots);
+    if (!entries.length) {
+      vscode.window.showWarningMessage("В файле нет назначенных участников. Текущие имена сохранены.");
       return;
     }
-    writeParticipantNames(normalizeParticipantNamesText(content));
-    vscode.window.setStatusBarMessage("Назначения загружены. Словарь имён обновлён.", 2200);
+    const namesPath = getNamesPath();
+    const current = readParticipantNamesFromDisk(namesPath).slice(0, DEFAULT_NAMES.length);
+    if (sameParticipantNames(current, slots)) {
+      vscode.window.setStatusBarMessage("Эти имена уже назначены.", 2200);
+      return;
+    }
+    const preview = entries.map(({ key, name }) => `${key}: ${name}`).join("\n");
+    const accepted = await vscode.window.showWarningMessage(
+      "Заменить текущие назначения участников?",
+      {
+        modal: true,
+        detail: `${preview}\n\nДля остальных клавиш вернутся стандартные имена. Прежние назначения сохранятся в истории. Новые имена попадут в личный словарь.`,
+      },
+      "Импортировать",
+    );
+    if (accepted !== "Импортировать") {
+      return;
+    }
+    if (!restoreParticipantNamesIfUnchanged(slots, current, namesPath, "import")) {
+      vscode.window.showWarningMessage("Назначения изменились. Проверьте их и повторите импорт.");
+      return;
+    }
+    vscode.window.setStatusBarMessage("Имена участников импортированы.", 2200);
   } catch (error) {
-    vscode.window.showWarningMessage(`Не удалось загрузить назначения. ${error.message}`);
+    vscode.window.showWarningMessage(`Не удалось импортировать участников. ${error.message}`);
   }
 }
 
 function formatAssignedParticipantNames(names) {
-  return DEFAULT_NAMES.map((defaultName, index) => {
-    const name = String(names[index] || "").trim();
-    return normalizeWord(name) === normalizeWord(defaultName) ? "" : name;
-  }).join(os.EOL).trimEnd();
+  return assignedParticipantSlots(names).join(os.EOL).trimEnd();
 }
 
-async function exportParticipantNames(assignedOnly = false) {
-  const namesPath = assignedOnly ? getNamesPath() : ensureParticipantNamesFile();
-  const assigned = assignedOnly ? formatAssignedParticipantNames(readParticipantNames()) : "";
-  if (assignedOnly && !assigned) {
-    vscode.window.showInformationMessage("Назначьте хотя бы одно имя участника, чтобы сохранить состав в TXT.");
+function isParticipantStoragePath(namesPath, targetPath) {
+  const relative = path.relative(path.dirname(namesPath), targetPath);
+  const file = path.basename(namesPath);
+  const key = process.platform === "win32" ? relative.toLowerCase() : relative;
+  const base = process.platform === "win32" ? file.toLowerCase() : file;
+  return [base, base + ".bak", base + ".lock", base + ".context"].includes(key)
+    || key.startsWith(base + ".history" + path.sep);
+}
+
+async function exportParticipantNames() {
+  const namesPath = getNamesPath();
+  const assigned = formatAssignedParticipantNames(readParticipantNamesFromDisk(namesPath));
+  if (!assigned) {
+    vscode.window.showInformationMessage("Для экспорта назначьте хотя бы одно имя участника.");
     return;
   }
-
   const documentUri = vscode.window.activeTextEditor?.document.uri;
   const recordingName = documentUri?.scheme === "file" ? path.parse(documentUri.fsPath).name : "";
-  const filename = assignedOnly ? `${recordingName || "TypeMate"}_names.txt` : "typemate-participants.txt";
+  const filename = `${recordingName || "TypeMate"}_names.txt`;
   const desktop = path.join(os.homedir(), "Desktop");
   const defaultDir = actionsConfig.pathExists(desktop) ? desktop : os.homedir();
   const target = await vscode.window.showSaveDialog({
     defaultUri: vscode.Uri.file(path.join(defaultDir, filename)),
     filters: { "Текстовый файл": ["txt"] },
-    title: assignedOnly ? "Сохранить назначенные имена в TXT" : "Сохранить словарь имён в TXT",
+    title: "Экспорт участников в TXT",
   });
   if (!target) {
     return;
   }
   try {
-    if (path.relative(namesPath, target.fsPath) === "") {
-      vscode.window.showWarningMessage("Выберите другой файл. Этот файл используется для назначений и словаря.");
+    if (isParticipantStoragePath(namesPath, target.fsPath)
+        || (documentUri?.scheme === "file" && path.relative(documentUri.fsPath, target.fsPath) === "")) {
+      vscode.window.showWarningMessage("Выберите отдельный файл для экспорта участников.");
       return;
     }
-    if (assignedOnly) {
-      writeParticipantNamesAtomic(target.fsPath, assigned + os.EOL, false);
-    } else {
-      fs.copyFileSync(namesPath, target.fsPath);
-    }
-    vscode.window.setStatusBarMessage(assignedOnly ? "Назначенные имена сохранены." : "Словарь имён сохранён.", 2200);
+    writeParticipantNamesAtomic(target.fsPath, assigned + os.EOL, false);
+    vscode.window.setStatusBarMessage("Назначенные имена сохранены в TXT.", 2200);
   } catch (error) {
     vscode.window.showWarningMessage(`Не удалось сохранить имена в TXT. ${error.message}`);
   }
@@ -696,6 +602,7 @@ async function resetParticipantNames() {
   const namesPath = getNamesPath();
   const assignments = readParticipantNames().slice(0, DEFAULT_NAMES.length);
   if (sameParticipantNames(assignments, DEFAULT_NAMES)) {
+    vscode.window.setStatusBarMessage("Уже используются стандартные имена.", 2200);
     return;
   }
   const accepted = await vscode.window.showWarningMessage(
@@ -716,7 +623,6 @@ async function resetParticipantNames() {
 }
 
 module.exports = {
-  ADD_PARTICIPANT_NAMES_LABEL,
   PARTICIPANT_NAMES_REFRESH_POLL_INTERVAL_MS,
   PARTICIPANT_NAMES_LOCK_STALE_MS,
   configureParticipantNamesActions,
@@ -730,15 +636,11 @@ module.exports = {
   acquireParticipantNamesLock,
   releaseParticipantNamesLock,
   writeParticipantNamesAtomic,
-  mergeParticipantNamesForWrite,
   normalizeParticipantNamesForStorage,
   mutateParticipantNames,
-  writeParticipantNames,
   resetParticipantNamesIfUnchanged,
   restoreParticipantNamesIfUnchanged,
   addParticipantName,
-  addParticipantNames,
-  addParticipantNamesFromDocument,
   reloadParticipantNames,
   disposeParticipantNamesRefreshWatcher,
   startParticipantNamesRefreshWatcher,

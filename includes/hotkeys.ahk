@@ -41,7 +41,7 @@ class HotkeySettings {
         defs := []
         add := defs.Push.Bind(defs)
 
-        add({ id: "workflowSearch", group: "Системные", title: "Быстрый поиск TypeMate", description: "Находит действия и подсказки по всей расшифровке.", context: "global", contextName: "В любом окне", defaultBinding: "^!Space", handler: ObjBindMethod(WorkflowSearch, "Show") })
+        add({ id: "workflowSearch", group: "Системные", title: "Быстрый поиск TypeMate", description: "Ищет команды, имена, сокращения и сочетания клавиш.", context: "global", contextName: "В любом окне", defaultBinding: "^!Space", handler: ObjBindMethod(WorkflowSearch, "Show") })
         add({ id: "toggleDashboard", group: "Системные", title: "Открыть или скрыть рабочую панель", description: "Показывает окно TypeMate с записями, горячими клавишами и настройками.", context: "global", contextName: "В любом окне", defaultBinding: "^!D", handler: ObjBindMethod(this, "ToggleDashboard") })
         add({ id: "reloadScript", group: "Системные", title: "Перезапустить TypeMate", description: "Перезапускает программу и применяет новые изменения.", context: "global", contextName: "В любом окне", defaultBinding: "^!R", passThrough: true, handler: ObjBindMethod(this, "ReloadScript") })
         add({ id: "toggleGoogle", group: "Системные", title: "Показать или скрыть Google", description: "Показывает или скрывает встроенное окно Google.", context: "global", contextName: "В любом окне", defaultBinding: "^RShift", handler: ObjBindMethod(this, "ToggleGoogle") })
@@ -57,7 +57,7 @@ class HotkeySettings {
         add({ id: "accentMark", group: "Текст", title: "Поставить ударение", description: "Ставит ударение над буквой перед курсором.", context: "typing", contextName: "При наборе текста", defaultBinding: "!E", handler: ObjBindMethod(this, "InsertAccent") })
         add({ id: "moveToLineEnd", group: "Текст", title: "Перейти в конец строки", description: "Переносит курсор в конец строки, как клавиша End.", context: "typing", contextName: "При наборе текста", defaultBinding: "!vkBF", handler: ObjBindMethod(this, "MoveToLineEnd") })
         add({ id: "moveToLineStart", group: "Текст", title: "Перейти в начало строки", description: "Переносит курсор в начало строки, как клавиша Home.", context: "typing", contextName: "При наборе текста", defaultBinding: "!vkBE", handler: ObjBindMethod(this, "MoveToLineStart") })
-        add({ id: "quickFix", group: "Текст", title: "Исправить опечатку или выбрать вариант", description: "Показывает варианты для ближайшей опечатки слева или сразу применяет единственный. Стрелки меняют выбор.", context: "typing", contextName: "При наборе текста", defaultBinding: "RShift", passThrough: true, handler: ObjBindMethod(this, "QuickFixAction") })
+        add({ id: "quickFix", group: "Текст", title: "Исправить опечатку или выбрать вариант", description: "Ищет опечатку под курсором или слева только в текущем абзаце. Однозначное исправление применяет сразу. Стрелки меняют выбор.", context: "typing", contextName: "При наборе текста", defaultBinding: "RShift", passThrough: true, handler: ObjBindMethod(this, "QuickFixAction") })
         add({ id: "findReplaceTranscript", group: "Текст", title: "Найти и заменить в расшифровке", description: "Ищет и заменяет текст в текущих автосубтитрах. Поля помнят последнее значение.", context: "typingOrFindReplaceDialog", contextName: "VS Code/Cursor или окно замены", defaultBinding: "^!F", handler: ObjBindMethod(this, "FindReplaceTranscript") })
         add({ id: "acceptSkippedWordInlineCompletion", group: "Текст", title: "Пропустить подсказанное слово", description: "Вставляет слово, которое следует за видимой подсказкой.", context: "typing", contextName: "При наборе текста", defaultBinding: "^+Space", handler: ObjBindMethod(this, "AcceptSkippedWordInlineCompletionAction") })
         add({ id: "openHotstringCreateDialog", group: "Текст", title: "Добавить сокращение", description: "Открывает в VS Code форму с ярлыком и текстом замены. Повторное нажатие закрывает форму.", context: "typingOrHotstringCreateDialog", contextName: "VS Code/Cursor или окно добавления", defaultBinding: "^!S", handler: ObjBindMethod(this, "OpenHotstringCreateDialog") })
@@ -83,6 +83,7 @@ class HotkeySettings {
             add({ id: "changeName" index, group: "Участники", title: "Изменить участника " index, description: "Открывает окно для имени участника " index " и вставляет метку только в начале строки VS Code.", context: "typing", contextName: "При наборе текста", defaultBinding: changeNameDefaults[index], handler: ObjBindMethod(this, "ChangeNameAction", index) })
         }
 
+        add({ id: "transcribeSelection", group: "Системные", title: "Расшифровать выделенный файл через ИИ", description: "Запускает расшифровку одного выделенного аудио или видео в фоне.", context: "explorerSelection", contextName: "Проводник и рабочий стол", defaultBinding: "^!T", handler: ObjBindMethod(ExplorerTranscription, "Start") })
         this.definitionCache := defs
         return defs
     }
@@ -403,6 +404,8 @@ class HotkeySettings {
             return this.contextPredicates[context]
 
         switch context {
+            case "explorerSelection":
+                predicate := (*) => ExplorerTranscription.ActiveWindow()
             case "typing":
                 predicate := (*) => EditorContext.IsTypingTargetActive()
             case "typingOrFindReplaceDialog":
@@ -973,7 +976,6 @@ class HotkeySettings {
     static ToggleRibbonAndVlc(*) => ToggleRibbonAndVlcWindow(this.TriggerKey("toggleRibbonVlcWindow"))
     static InsertAccent(*) => Send("́")
     static SendPlainNavigation(key) {
-        HotstringGuard.Reset(false)
         this.MaskAltMenuIfHeld()
         this.ReleaseModifiers()
         Sleep(10)
@@ -1056,8 +1058,6 @@ class HotkeySettings {
     static InsertTimecodeAction(*) => InsertTimecode()
     static InsertNamePlainAction(index, *) => InsertNamePlain(index)
     static ChangeNameAction(index, *) {
-        if !NamesManager.IsFeatureEnabled()
-            return
         NamesManager.ChangeName(index)
     }
     static SystemVolumeDown(*) => Send("{Volume_Down}")

@@ -1,5 +1,28 @@
 ; Shared WebView2 design tokens and reusable UI styles for dashboard and dialogs.
 class UiWebView {
+    ; Resolve only static templates, before inserting any user data.
+    static ExpandIconPaths(template) {
+        static paths := Map(
+            "jobsPanel", "M3 10v4M7 6v12M12 3v18M17 7v10M21 10v4",
+            "hotstringsPanel", "M3 5h14M3 10h8M3 15h6M13 14h8m-4-4 4 4-4 4",
+            "namesPanel", "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8.5 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M16 4a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 4 5v2",
+            "mediaPanel", "M3 10v5M7 6v13M11 9v7M15 13v5M20 14v1M18 2q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5Z",
+            "vscodePanel", "M8 5 2 12l6 7m8-14 6 7-6 7M14 4l-4 16",
+            "hotkeysPanel", "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M8 15h8",
+            "dependenciesPanel", "M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7 5l9 5",
+            "settingsPanel", "M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8M7 4h4v4H7zM14 10h4v4h-4zM9 16h4v4H9z",
+            "archivePanel", "M3 4h18v5H3zM5 9v11h14V9m-9 4h4",
+            "addName", "M14 21v-2q0-5-6-5t-6 5v2M12 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M18 7v6m-3-3h6",
+            "nameDictionary", "M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 1 1 0-4h13M8 3v14M12 8h4m-4 4h3",
+            "importFile", "M3 15v5h18v-5M12 3v12m-5-5 5 5 5-5",
+            "exportFile", "M3 15v5h18v-5M12 15V3M7 8l5-5 5 5",
+            "reset", "M9 4 4 9l5 5M4 9h10a5.5 5.5 0 0 1 0 11H9"
+        )
+        for key, path in paths
+            template := StrReplace(template, "__ICON_" key "__", path)
+        return template
+    }
+
     static DesignTokensCss() {
         return "
         (
@@ -24,6 +47,9 @@ class UiWebView {
                     --accent: #72e06a;
                     --accent-2: #37b24d;
                     --accent-text: #9cf28f;
+                    --primary-fill: #8fe286;
+                    --primary-hover: #a3ec9a;
+                    --primary-text: #102215;
                     --brand-mark-size: 42px;
                     --accent-border: rgba(114, 224, 106, .72);
                     --accent-border-soft: rgba(114, 224, 106, .55);
@@ -114,7 +140,6 @@ class UiWebView {
                     --control-text-line: var(--control-height);
                     --control-text-line-sm: var(--control-height-sm);
                     --chip-text-line: var(--chip-height);
-                    --title-status-optical-shift: 0px;
                     --search-text-line: var(--search-height);
                     --icon-button-size: var(--control-height);
                     --icon-glyph-size: calc(var(--icon-button-size) * 0.55);
@@ -193,9 +218,6 @@ class UiWebView {
                     --hotstring-actions-content-width: 176px;
                     --hotstring-actions-width: 220px;
                     --hotstring-row-grid: minmax(92px, 180px) minmax(180px, 360px) minmax(132px, 172px) minmax(var(--hotstring-actions-width), max-content);
-                    --hotstring-category-result-grid: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr) var(--hotstring-actions-content-width);
-                    --hotstring-result-grid: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) var(--hotstring-actions-content-width);
-                    --hotstring-result-actions-width: 196px;
                     --dialog-padding: var(--space-4);
                     --hint: #8994a4;
                     --inline-suggest-color: var(--hint);
@@ -594,7 +616,7 @@ class UiWebView {
 
                 .dashboard-select-layer.is-open {
                     display: grid;
-                    gap: 2px;
+                    gap: var(--space-1);
                     align-content: start;
                     justify-items: stretch;
                 }
@@ -1341,11 +1363,10 @@ class UiWebView {
                     transition: border-color .12s ease, background .12s ease, color .12s ease, opacity .12s ease;
                 }
 
-                button.primary {
-                    min-width: 104px;
-                    border: 1px solid var(--accent-border-soft);
-                    background: linear-gradient(180deg, rgba(114, 224, 106, .18), rgba(114, 224, 106, .08));
-                    color: var(--text);
+                button.primary:not(:disabled):not(.danger) {
+                    background: var(--primary-fill);
+                    border-color: transparent;
+                    color: var(--primary-text);
                 }
 
                 button.danger {
@@ -1356,9 +1377,9 @@ class UiWebView {
                 button:disabled {
                     border-color: rgba(125, 144, 169, .16);
                     background: rgba(26, 32, 42, .55);
-                    color: rgba(244, 247, 251, .38);
+                    color: var(--muted);
                     cursor: default;
-                    opacity: .45;
+                    opacity: 1;
                 }
 
                 button:not(:disabled):hover,
@@ -1367,10 +1388,13 @@ class UiWebView {
                     outline: none;
                 }
 
-                button.primary:not(:disabled):hover,
-                button.primary:not(:disabled):focus {
-                    border-color: var(--accent);
-                    background: linear-gradient(180deg, rgba(114, 224, 106, .22), rgba(114, 224, 106, .11));
+                button.primary:not(:disabled):not(.danger):hover {
+                    background: var(--primary-hover);
+                }
+
+                button:not(:disabled):focus-visible {
+                    outline: 2px solid var(--accent);
+                    outline-offset: 2px;
                 }
 
         )"

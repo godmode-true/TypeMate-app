@@ -3,13 +3,94 @@ class DashboardAppCssLayout {
     static Part() {
         return "
         (
+                .nav-icon {
+                    width: 18px;
+                    height: 18px;
+                    stroke: currentColor;
+                    stroke-width: 1.7;
+                    fill: none;
+                    stroke-linecap: round;
+                    stroke-linejoin: round;
+                    pointer-events: none;
+                }
+
+                .dashboard-toolbar-row .dashboard-search-field {
+                    position: relative;
+                    --search-height: var(--control-height);
+                }
+
+                .search-shortcut {
+                    position: absolute;
+                    top: 50%;
+                    right: var(--space-3);
+                    transform: translateY(-50%);
+                    padding: 2px 6px;
+                    color: var(--muted);
+                    border: 1px solid var(--line-control);
+                    border-radius: 4px;
+                    pointer-events: none;
+                    font-size: var(--text-caption);
+                }
+
+                .dashboard-search-field:focus-within .search-shortcut,
+                .dashboard-search-field:has(input:not(:placeholder-shown)) .search-shortcut {
+                    display: none;
+                }
+
+                @media (max-width: 860px) {
+                    .search-shortcut,
+                    .tabs .nav-icon {
+                        display: none;
+                    }
+
+                    .tabs :is(.tab, .nav-extras-toggle) {
+                        grid-template-columns: minmax(0, 1fr) auto;
+                    }
+                }
+
+                .panel:not(#jobPanel) .page-actions > .primary-button:not(:disabled):not(.warning-button),
+                .modal-backdrop .primary-button:not(:disabled),
+                .job-card[data-card-kind="ready"].is-active .job-card-actions > .primary-button:not(:disabled),
+                .job-empty .primary-button {
+                    color: var(--primary-text);
+                    background: var(--primary-fill);
+                    border-color: transparent;
+                    box-shadow: none;
+                }
+
+                .app .primary-button:not(:disabled):not(.warning-button):hover {
+                    color: var(--primary-text);
+                    background: var(--primary-hover);
+                    border-color: transparent;
+                    box-shadow: none;
+                }
+
+                .app :is(button, summary):focus-visible {
+                    outline: 2px solid var(--accent);
+                    outline-offset: 2px;
+                }
+
+                .app .danger-button:focus-visible {
+                    outline-color: var(--danger-text);
+                }
+
+                .app .primary-button:not(:disabled):not(.warning-button) .quick-key-badge {
+                    background: rgba(16, 34, 21, .86);
+                    color: var(--text);
+                }
+
                 .app {
+                    --content-pad-x: clamp(16px, round(nearest, 1.4vw, 4px), 24px);
+                    --sidebar-pad-x: var(--content-pad-x);
+                    --sidebar-pad-y: var(--space-3);
+                    --brand-mark-size: var(--control-height);
+                    --page-gap: var(--space-4);
                     width: 100%;
                     height: 100%;
                     overflow: hidden;
                     min-height: 100%;
                     display: grid;
-                    grid-template-columns: clamp(240px, 22vw, 300px) minmax(0, 1fr);
+                    grid-template-columns: clamp(252px, 20vw, 278px) minmax(0, 1fr);
                     background:
                         linear-gradient(180deg, rgba(255, 255, 255, .035), transparent 280px),
                         var(--bg);
@@ -19,7 +100,9 @@ class DashboardAppCssLayout {
                     min-width: 0;
                     min-height: 0;
                     border-right: 1px solid var(--line);
-                    padding: var(--sidebar-pad-y) var(--sidebar-pad-x);
+                    display: flex;
+                    flex-direction: column;
+                    padding: var(--sidebar-pad-y) var(--sidebar-pad-x) var(--content-pad-x);
                     background: var(--panel-sidebar);
                     overflow: auto;
                 }
@@ -28,7 +111,9 @@ class DashboardAppCssLayout {
                     display: flex;
                     align-items: center;
                     gap: var(--space-3);
-                    margin-bottom: var(--space-6);
+                    flex: none;
+                    margin-bottom: calc(var(--sidebar-pad-y) + 1px + var(--page-gap));
+                    padding-inline-start: var(--space-1);
                 }
 
                 .brand-mark {
@@ -44,6 +129,7 @@ class DashboardAppCssLayout {
                 .brand-title {
                     min-width: 0;
                     font-weight: var(--font-weight-bold);
+                    font-size: 18px;
                     letter-spacing: var(--tracking-normal);
                     overflow-wrap: anywhere;
                 }
@@ -94,7 +180,9 @@ class DashboardAppCssLayout {
                 }
 
                 .tabs {
-                    display: grid;
+                    display: flex;
+                    flex-direction: column;
+                    flex: 1 0 auto;
                     gap: var(--sidebar-tab-gap);
                 }
 
@@ -110,6 +198,10 @@ class DashboardAppCssLayout {
                     border-top: 1px solid var(--divider);
                 }
 
+                .nav-utility {
+                    margin-top: auto;
+                }
+
                 .nav-extras-toggle {
                     list-style: none;
                     cursor: pointer;
@@ -120,7 +212,7 @@ class DashboardAppCssLayout {
                 }
 
                 .nav-extras-toggle > .disclosure-chevron {
-                    grid-column: 2;
+                    grid-column: -2;
                     justify-self: end;
                 }
 
@@ -129,9 +221,11 @@ class DashboardAppCssLayout {
                 }
 
                 .nav-group-label {
+                    display: flex;
+                    align-items: center;
+                    min-height: var(--control-height);
                     min-width: 0;
-                    margin: 0 0 var(--space-1);
-                    padding: 0 var(--sidebar-tab-pad-x);
+                    padding: 0 var(--space-3);
                     color: var(--hint);
                     font-size: var(--text-micro);
                     font-weight: var(--font-weight-bold);
@@ -146,11 +240,11 @@ class DashboardAppCssLayout {
                     width: 100%;
                     min-height: var(--control-height);
                     display: grid;
-                    grid-template-columns: minmax(0, 1fr) auto;
+                    grid-template-columns: auto minmax(0, 1fr) auto;
                     align-items: center;
                     column-gap: var(--space-3);
                     padding-block: 0;
-                    padding-inline: var(--sidebar-tab-pad-x);
+                    padding-inline: var(--space-3);
                     border: 1px solid transparent;
                     border-radius: var(--radius-control);
                     color: var(--muted);
@@ -162,7 +256,7 @@ class DashboardAppCssLayout {
 
                 .tab > .tab-controls,
                 .tab > kbd {
-                    grid-column: 2;
+                    grid-column: -2;
                     justify-self: end;
                 }
 
@@ -215,7 +309,7 @@ class DashboardAppCssLayout {
                     font-size: 12px;
                 }
 
-                .tab:hover:not(.active):not(:disabled):not(.is-feature-disabled),
+                .tab:hover:not(.active):not(:disabled),
                 .nav-extras-toggle:hover {
                     background: var(--surface-hover);
                     border-color: var(--line);
@@ -223,15 +317,14 @@ class DashboardAppCssLayout {
                 }
 
                 .tab.active {
-                    background: var(--panel-2);
-                    border-color: var(--line);
-                    color: var(--text);
-                    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03);
+                    background: var(--accent-softer);
+                    border-color: transparent;
+                    color: var(--accent-text);
                 }
 
                 .tab.active kbd {
-                    color: var(--muted);
-                    border-color: var(--line-control);
+                    color: var(--accent-text);
+                    border-color: var(--accent-border-soft);
                 }
 
                 .tab:focus-visible,
@@ -239,76 +332,6 @@ class DashboardAppCssLayout {
                     outline: none;
                     border-color: var(--accent-border-soft);
                     box-shadow: var(--focus-ring);
-                }
-
-                .tab.is-feature-disabled {
-                    color: var(--muted);
-                    opacity: .74;
-                }
-
-                .tab.is-feature-disabled kbd {
-                    opacity: .62;
-                }
-
-                .feature-status-dot {
-                    position: relative;
-                    width: 6px;
-                    height: 6px;
-                    display: inline-block;
-                    border: 1px solid rgba(114, 224, 106, .72);
-                    border-radius: 2px;
-                    background: var(--accent);
-                    box-shadow: 0 0 0 3px rgba(114, 224, 106, .08);
-                }
-
-                .feature-status-dot::after {
-                    content: '';
-                    position: absolute;
-                    inset: -10px;
-                }
-
-                .feature-status-dot.is-off {
-                    border-color: rgba(255, 102, 102, .72);
-                    background: var(--danger);
-                    box-shadow: 0 0 0 3px rgba(255, 102, 102, .08);
-                    opacity: 1;
-                }
-
-                .feature-control {
-                    min-width: 116px;
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: var(--space-2);
-                    border: 1px solid var(--line);
-                    border-radius: var(--radius-control);
-                    background: var(--surface-input);
-                    color: var(--muted);
-                }
-
-                .feature-control:hover {
-                    border-color: var(--line-hover);
-                }
-
-                .feature-control:focus-within {
-                    border-color: var(--accent);
-                    box-shadow: var(--focus-ring);
-                }
-
-                .feature-state {
-                    min-width: 0;
-                    display: flex;
-                    align-items: center;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                    color: var(--muted);
-                    font-size: var(--text-body-secondary);
-                    font-weight: var(--font-weight-bold);
-                }
-
-                .feature-state.is-on {
-                    color: var(--accent);
                 }
 
                 .feature-switch {
@@ -376,6 +399,7 @@ class DashboardAppCssLayout {
                 }
 
                 .workspace {
+                    container: workspace / inline-size;
                     display: grid;
                     grid-template-rows: auto minmax(0, 1fr);
                     min-width: 0;
@@ -385,10 +409,18 @@ class DashboardAppCssLayout {
                 .content {
                     min-width: 0;
                     min-height: 0;
-                    padding: var(--page-gap) var(--content-pad-x) var(--space-7);
+                    --search-height: var(--control-height);
+                    --search-text-line: var(--control-height);
+                    padding-block: var(--page-gap) var(--content-pad-x);
                     overflow: auto;
-                    scrollbar-gutter: stable;
+                    scrollbar-gutter: stable both-edges;
                     scroll-padding-block: var(--page-gap);
+                }
+
+                /* Match both toolbar edges even with classic or overlay scrollbars. */
+                .content > .panel {
+                    width: min(100%, calc(100cqi - 2 * var(--content-pad-x)));
+                    margin-inline: auto;
                 }
 
                 .app.has-modal-open .content {
@@ -398,9 +430,8 @@ class DashboardAppCssLayout {
 
                 .dashboard-toolbar {
                     min-width: 0;
-                    padding: var(--space-3) var(--content-pad-x);
+                    padding: var(--sidebar-pad-y) var(--content-pad-x);
                     overflow: hidden;
-                    scrollbar-gutter: stable;
                     border-bottom: 1px solid var(--divider);
                     background: var(--bg);
                 }
@@ -431,6 +462,20 @@ class DashboardAppCssLayout {
                     width: auto;
                 }
 
+                #dashboardGuide {
+                    display: inline-grid;
+                    place-items: center;
+                    flex: 0 0 var(--control-height);
+                    width: var(--control-height);
+                    height: var(--control-height);
+                    padding: 0;
+                    color: var(--muted);
+                }
+
+                #dashboardGuide:is(:hover, :focus-visible) {
+                    color: var(--text);
+                }
+
                 .dashboard-toolbar-actions > button[aria-disabled='true'],
                 [data-user-config='export'][aria-disabled='true'] {
                     opacity: .65;
@@ -456,16 +501,21 @@ class DashboardAppCssLayout {
                     white-space: pre-line;
                     color: var(--text-secondary);
                     font-size: var(--text-body-secondary);
-                    line-height: var(--leading-ui);
+                    line-height: var(--leading-secondary);
                 }
 
                 .dashboard-toolbar-feedback.has-message p {
-                    padding-block: var(--space-1);
+                    padding: 6px 0 6px 24px;
                     max-height: min(24vh, 144px);
+                    color: var(--accent-text);
                 }
 
-                .dashboard-toolbar-feedback p.is-error {
-                    color: var(--danger);
+                .dashboard-toolbar-feedback.has-message p.is-error {
+                    color: var(--danger-text);
+                }
+
+                .dashboard-toolbar-feedback.has-message p.is-progress {
+                    color: var(--info-text);
                 }
 
                 .dashboard-search-field {
@@ -538,6 +588,11 @@ class DashboardAppCssLayout {
                     gap: var(--page-gap);
                 }
 
+                :is(#jobPanel, #namesPanel) {
+                    min-height: 100%;
+                    grid-template-rows: max-content 1fr;
+                }
+
                 .panel.is-hidden {
                     display: none;
                 }
@@ -554,7 +609,8 @@ class DashboardAppCssLayout {
 
                 .page-header {
                     display: flex;
-                    align-items: flex-start;
+                    min-height: var(--control-height);
+                    align-items: center;
                     justify-content: space-between;
                     flex-wrap: wrap;
                     gap: var(--space-3) var(--space-6);
@@ -566,7 +622,7 @@ class DashboardAppCssLayout {
                 }
 
                 .page-heading {
-                    flex: 1 1 320px;
+                    flex: 1 1 220px;
                     min-width: 0;
                 }
 
@@ -583,11 +639,6 @@ class DashboardAppCssLayout {
                     overflow-wrap: anywhere;
                 }
 
-                .page-title-row h1,
-                .modal-title-row h2 {
-                    line-height: 1;
-                }
-
                 .page-heading > p {
                     margin: var(--space-1) 0 0;
                 }
@@ -597,22 +648,55 @@ class DashboardAppCssLayout {
                     min-width: 0;
                     max-width: 100%;
                     margin: 0;
-                    line-height: 1;
+                    line-height: var(--leading-caption);
                     overflow-wrap: anywhere;
+                    white-space: pre-line;
+                    max-height: min(24vh, 144px);
+                    overflow: auto;
                 }
 
                 .section-message.settings-message:not(:empty) {
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
+                    display: block;
                     height: auto;
-                    padding: 4px var(--space-3);
+                    padding: 6px var(--space-3) 6px 34px;
                     border: 1px solid rgba(114, 224, 106, .22);
-                    border-radius: var(--radius-control);
-                    background: rgba(114, 224, 106, .08);
+                    border-radius: 10px;
+                    background-color: rgba(114, 224, 106, .06);
+                    background-image: linear-gradient(115deg, color-mix(in srgb, currentColor 7%, transparent), transparent 85%);
+                    box-shadow: inset 0 1px rgba(255, 255, 255, .05);
                     color: var(--accent-text);
                     font-size: var(--text-caption);
                     font-weight: var(--font-weight-semibold);
+                }
+
+                :is(.section-message.settings-message, .dashboard-toolbar-feedback p):not(:empty) {
+                    position: relative;
+                    text-wrap: pretty;
+                }
+
+                :is(.section-message.settings-message, .dashboard-toolbar-feedback p):not(:empty)::before {
+                    content: '';
+                    position: absolute;
+                    top: calc(6px + .5lh - 8px);
+                    left: 10px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 50%;
+                    background: currentColor;
+                    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M0 0H16V16H0ZM3 8L6.6 11.6 13 5.2 11.7 3.9 6.6 9 4.3 6.7Z'/%3E%3C/svg%3E") center / contain;
+                }
+
+                :is(.section-message.settings-message, .dashboard-toolbar-feedback p).is-error:not(:empty)::before {
+                    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M0 0H16V16H0ZM7 3H9V9H7ZM7 10.5H9V12.5H7Z'/%3E%3C/svg%3E") center / contain;
+                }
+
+                :is(.section-message.settings-message, .dashboard-toolbar-feedback p).is-progress:not(:empty)::before {
+                    background: conic-gradient(transparent, currentColor);
+                    mask: radial-gradient(circle closest-side, transparent 65%, black 72%);
+                }
+
+                .dashboard-toolbar-feedback.has-message p:not(:empty)::before {
+                    left: 0;
                 }
 
                 .section-message.settings-message:empty {
@@ -625,8 +709,14 @@ class DashboardAppCssLayout {
 
                 .section-message.settings-message.is-error {
                     border-color: rgba(255, 102, 102, .32);
-                    background: var(--danger-soft);
+                    background-color: var(--danger-soft);
                     color: var(--danger-text);
+                }
+
+                .section-message.settings-message.is-progress {
+                    border-color: var(--info-border);
+                    background-color: var(--info-soft);
+                    color: var(--info-text);
                 }
 
                 p {
@@ -687,8 +777,8 @@ class DashboardAppCssLayout {
                 }
 
                 .page-header > .status {
-                    min-height: var(--brand-mark-size);
-                    align-self: flex-start;
+                    min-height: var(--control-height);
+                    align-self: center;
                 }
 
                 .page-header .page-actions .status {

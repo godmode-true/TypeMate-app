@@ -1,6 +1,7 @@
 const vscode = require("vscode");
 const { sanitizeStatusBarText, truncateStatusBarText } = require("./hotstring-hints");
 const { sendEditorReplacementFeedback } = require("./editor-status-bar");
+const { getProblemReviewOutcome } = require("./problem-navigation-shared");
 const {
   documentProblemDocumentId,
   documentLineText,
@@ -24,6 +25,9 @@ let correctionOriginalItem = null;
 let correctionMessageItem = null;
 let correctionMessageTimer = null;
 let correctionMessageGeneration = 0;
+let correctionSequence = 0;
+let transientTarget;
+const REVEAL_CORRECTION = "typemate.revealCorrection";
 
 function correctionAccentColor() {
   const theme = vscode.window.activeColorTheme?.kind;
@@ -40,6 +44,9 @@ function registerCorrectionMessages(context) {
   correctionMessageItem = vscode.window.createStatusBarItem("typemate.correctionMessage", vscode.StatusBarAlignment.Left, 4);
   correctionMessageItem.name = "TypeMate · Последнее исправление";
   context.subscriptions.push(correctionOriginalItem, correctionMessageItem);
+  if (typeof vscode.commands.registerCommand === "function") {
+    context.subscriptions.push(vscode.commands.registerCommand(REVEAL_CORRECTION, revealCorrection));
+  }
   if (typeof vscode.window.onDidChangeActiveTextEditor === "function") {
     context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(hideCorrectionMessages));
   }
@@ -47,11 +54,12 @@ function registerCorrectionMessages(context) {
 
 function hideCorrectionMessages() {
   correctionMessageGeneration += 1;
+  transientTarget = undefined;
   correctionOriginalItem?.hide();
   correctionMessageItem?.hide();
 }
 
-function correctionReplacementFeedback(before, after, fallback) {
+function correctionReplacementFeedback(before, after, fallback, location) {
   const oldText = sanitizeStatusBarText(before).replace(/\s+/gu, " ");
   const newText = sanitizeStatusBarText(after).replace(/\s+/gu, " ");
   if (!oldText || !newText || oldText === newText) {
@@ -61,15 +69,49 @@ function correctionReplacementFeedback(before, after, fallback) {
     originalText: `${truncateStatusBarText(oldText, 28)} →`,
     correctedText: truncateStatusBarText(newText, 28),
     description: formatAutocorrectLabel(oldText, newText),
+    target: location && { ...location, id: ++correctionSequence, replacement: after },
   };
 }
 
+function currentTarget(target, editor) {
+  return target && editor && target.editor === editor && !editor.document.isClosed &&
+    editor.document.version === target.version;
+}
+
+function revealCorrection(id) {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || !Number.isSafeInteger(id)) return false;
+  const review = getProblemReviewOutcome(editor)?.feedback?.target;
+  const target = review?.id === id ? review : transientTarget;
+  if (target?.id !== id || !currentTarget(target, editor)) return false;
+
+  // Work from the actual edit, never from the ellipsized label or a text search.
+  const { document } = editor;
+  const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+  const replacement = target.replacement.replace(/\r\n?|\n/gu, eol);
+  const start = document.offsetAt(new vscode.Position(target.start.line, target.start.character));
+  const range = new vscode.Range(document.positionAt(start), document.positionAt(start + replacement.length));
+  const result = replacement.trim();
+  if (!result || document.getText(range) !== replacement) return false;
+  const first = start + replacement.length - replacement.trimStart().length;
+  editor.selection = new vscode.Selection(document.positionAt(first), document.positionAt(first + result.length));
+  editor.revealRange(editor.selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+  return true;
+}
+
 function showCorrectionReplacement(originalItem, correctedItem, feedback) {
+  const title = "Перейти к исправлению и выделить текст";
+  const command = currentTarget(feedback.target, vscode.window.activeTextEditor)
+    ? { command: REVEAL_CORRECTION, title, arguments: [feedback.target.id] }
+    : undefined;
+  const tooltip = command ? `${feedback.description}\n${title}` : feedback.description;
+  originalItem.command = command;
+  correctedItem.command = command;
   originalItem.text = feedback.originalText;
-  originalItem.tooltip = feedback.description;
+  originalItem.tooltip = tooltip;
   originalItem.color = undefined;
   correctedItem.text = feedback.correctedText;
-  correctedItem.tooltip = feedback.description;
+  correctedItem.tooltip = tooltip;
   correctedItem.color = correctionAccentColor();
   originalItem.show();
   correctedItem.show();
@@ -81,6 +123,7 @@ function showCorrectionMessage(document, message, duration = 2000) {
   }
   const textOnly = typeof message === "string";
   const generation = ++correctionMessageGeneration;
+  transientTarget = undefined;
   const nativeFeedback = textOnly ? null : sendEditorReplacementFeedback(document, message);
   if (nativeFeedback) {
     clearTimeout(correctionMessageTimer);
@@ -109,11 +152,13 @@ function showCorrectionStatusMessage(message, duration) {
   }
   if (textOnly) {
     correctionOriginalItem.hide();
+    correctionMessageItem.command = undefined;
     correctionMessageItem.text = `$(check) ${sanitizeStatusBarText(message)}`;
     correctionMessageItem.tooltip = message;
     correctionMessageItem.color = correctionAccentColor();
     correctionMessageItem.show();
   } else {
+    transientTarget = message.target;
     showCorrectionReplacement(correctionOriginalItem, correctionMessageItem, message);
   }
   correctionMessageTimer = setTimeout(() => {
@@ -274,6 +319,7 @@ function clearSageAutocorrectHighlight(editors = vscode.window.visibleTextEditor
 }
 
 function disposeSageAutocorrectFeedback() {
+  transientTarget = undefined;
   if (correctionMessageTimer) {
     clearTimeout(correctionMessageTimer);
     correctionMessageTimer = null;

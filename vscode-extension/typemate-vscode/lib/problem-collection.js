@@ -34,7 +34,6 @@ const {
 const {
   findParagraphPunctuationIssues,
   createParagraphPunctuationHoverDetails,
-  shouldShowParagraphPunctuationProblem,
 } = require("./paragraph-punctuation-problems");
 const {
   findMissingSpeakerLabelLineRanges,
@@ -199,10 +198,21 @@ function collectDocumentProblems(document, options = {}) {
     return problems;
   }
 
+  // The caller keeps one version of each line for the same dictionary and
+  // rule settings. Match by index as well as text because ranges are absolute.
+  const { lineCache } = options;
+  if (lineCache) {
+    lineCache.length = document.lineCount;
+    for (let line = 0; line < document.lineCount; line += 1) {
+      const text = documentLineText(document, line);
+      if (lineCache[line]?.text !== text) lineCache[line] = { text };
+    }
+  }
+
   if (options.repeatedWordHighlightEnabled !== false) {
     const ignorePairs =
       options.ignorePairs instanceof Set ? options.ignorePairs : createRepeatedWordIgnoreSet(options.ignorePairs || []);
-    findRepeatedWordRanges(document, { ignorePairs }).forEach((match) => {
+    findRepeatedWordRanges(document, { ignorePairs, lineCache }).forEach((match) => {
       problems.push(createRepeatedWordProblem(match, document));
     });
   }
@@ -221,8 +231,11 @@ function collectDocumentProblems(document, options = {}) {
       problems.push(createParagraphPunctuationProblem(match, document));
     });
     for (let line = 0; line < document.lineCount; line += 1) {
-      const text = documentLineText(document, line);
-      for (const issue of findProseSpacingIssues(text)) {
+      const cached = lineCache?.[line];
+      const text = cached?.text ?? documentLineText(document, line);
+      const spacing = cached?.spacing ?? findProseSpacingIssues(text);
+      if (cached) cached.spacing = spacing;
+      for (const issue of spacing) {
         const start = { line, character: issue.start };
         const end = { line, character: issue.end };
         const fragment = text.slice(issue.start, issue.end);
@@ -271,7 +284,7 @@ function collectDocumentProblems(document, options = {}) {
       options.singleLetterWordAllowedWords instanceof Set
         ? options.singleLetterWordAllowedWords
         : createSingleLetterWordExceptionSet(options.singleLetterWordExceptions || []);
-    findSingleLetterWordRanges(document, { allowedWords }).forEach((match) => {
+    findSingleLetterWordRanges(document, { allowedWords, lineCache }).forEach((match) => {
       problems.push(createSingleLetterWordProblem(match, document));
     });
   }

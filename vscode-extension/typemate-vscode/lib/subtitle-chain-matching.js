@@ -348,21 +348,21 @@ function completionForWord(word, typedLength, options = {}) {
 function completionAfterExactWord(words, index, labels, options = {}) {
   const current = words[index];
   const next = words[index + 1];
-  if (startsWithStandaloneDashSeparator(current && current.after)) {
+  if (!options.joinDashWithWord && startsWithStandaloneDashSeparator(current && current.after)) {
     return "";
   }
 
-  let completion = current.after || "";
+  let completion = current.after ? trailingCompletionSeparator(current, options) : "";
   if (next && !isSpeakerLabelWord(words, index + 1, labels)) {
     const nextPrefix = completionPrefixForWord(next, 0, options);
-    if (nextPrefix) {
+    if (nextPrefix && !(options.joinDashWithWord && startsWithStandaloneDashSeparator(completion))) {
       return stripRedundantLeadingOpeningQuote(
         normalizeCompletionText(ensureCompletionSpacing(completion)),
         options.linePrefix,
       );
     }
 
-    completion += completionWordTextForTypedBoundary(next, current, options);
+    completion += nextPrefix + completionWordTextForTypedBoundary(next, current, options);
     completion += trailingCompletionSeparator(next, options);
   }
 
@@ -1111,7 +1111,7 @@ function matchingPreviousLineInLiveCue(words, start, typedWord, previousLineWord
   return bestIndex;
 }
 
-function matchingSpeakerCueStart(words, typedWord, options, labels) {
+function matchingSpeakerCueStart(words, typedWord, options, labels, allowPrefix = false) {
   if (!options.afterSpeakerLabel) {
     return -1;
   }
@@ -1124,6 +1124,11 @@ function matchingSpeakerCueStart(words, typedWord, options, labels) {
     return fromPreviousLine;
   }
   const first = words[index];
+  // Typing the first letters of a fresh reply should keep its live opening
+  // word, even when a neighbour scores higher by playback time alone.
+  if (allowPrefix && typedWord && first.norm.length > typedWord.length && first.norm.startsWith(typedWord)) {
+    return index;
+  }
   const next = words[index + 1];
   // At the start of a turn an exact cue-opening word anchors its continuation,
   // even when VLC's estimated position is already on a later repeat in that cue.
@@ -1194,13 +1199,14 @@ function findNextWordCompletion(words, completedWords, options = {}) {
     }
   }
 
-  const separatorCompletion = remainingDashSeparatorCompletion(words[match].after, options.linePrefix);
-  if (separatorCompletion && offerIndex === match + 1) {
+  const separatorCompletion = offerIndex === match + 1
+    ? remainingDashSeparatorCompletion(words[match].after, options.linePrefix) : "";
+  if (separatorCompletion && !options.joinDashWithWord) {
     return separatorCompletion;
   }
 
   const boundaryWord = offerIndex > 0 ? words[offerIndex - 1] : words[match];
-  return completionForWord(words[offerIndex], 0, {
+  return separatorCompletion + completionForWord(words[offerIndex], 0, {
     ...options,
     wordText: completionWordTextForTypedBoundary(words[offerIndex], boundaryWord, options),
   });
@@ -1209,7 +1215,7 @@ function findNextWordCompletion(words, completedWords, options = {}) {
 function findPrefixCompletion(words, currentWord, completedWords = [], options = {}) {
   const normalizedCurrent = normalizeWord(currentWord);
   const labels = speakerLabelKeySet(options.speakerNames);
-  const speakerStart = completedWords.length === 0 ? matchingSpeakerCueStart(words, normalizedCurrent, options, labels) : -1;
+  const speakerStart = completedWords.length === 0 ? matchingSpeakerCueStart(words, normalizedCurrent, options, labels, true) : -1;
   let bestIndex = speakerStart;
   let bestRank = null;
 

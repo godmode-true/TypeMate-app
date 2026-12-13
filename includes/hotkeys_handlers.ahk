@@ -23,6 +23,78 @@ ActivateWindow(winTitle) {
     return true
 }
 
+class ExplorerTranscription {
+    static ActiveWindow() {
+        hwnd := WinActive("ahk_exe explorer.exe")
+        if !hwnd
+            return 0
+        try {
+            target := "ahk_id " hwnd
+            className := WinGetClass(target)
+            if (className != "CabinetWClass" && className != "Progman" && className != "WorkerW")
+                return 0
+            focus := ControlGetFocus(target)
+            if (focus && WinGetClass("ahk_id " focus) = "Edit")
+                return 0
+            return hwnd
+        }
+        return 0
+    }
+
+    static SelectedItems(hwnd) {
+        windows := ComObject("Shell.Application").Windows
+        if (WinGetClass("ahk_id " hwnd) != "CabinetWClass") {
+            ; ShellWindows.Item takes SWC_DESKTOP as VT_UI4, not a window index.
+            return windows.Item(ComValue(0x13, 8)).Document.SelectedItems()
+        }
+
+        ; All Explorer tabs share the top-level HWND. Only the visible tab owns the selection.
+        shellBrowserId := "{000214E2-0000-0000-C000-000000000046}"
+        view := ""
+        for browser in windows {
+            if (browser.HWND != hwnd)
+                continue
+            shellBrowser := ComObjQuery(browser, shellBrowserId, shellBrowserId)
+            ComCall(3, shellBrowser, "Ptr*", &tabHwnd := 0) ; IOleWindow.GetWindow
+            if !DllCall("IsWindowVisible", "Ptr", tabHwnd, "Int")
+                continue
+            if IsObject(view)
+                return ""
+            view := browser.Document
+        }
+        return IsObject(view) ? view.SelectedItems() : ""
+    }
+
+    static MediaPath(items) {
+        if !IsObject(items) || items.Count != 1
+            return ""
+        item := items.Item(0)
+        if !item.IsFileSystem || item.IsFolder
+            return ""
+        path := item.Path
+        return AppUtil.IsMediaFile(path) && FileExist(path) && !DirExist(path) ? path : ""
+    }
+
+    static Start(*) {
+        hwnd := this.ActiveWindow()
+        if !hwnd || TranscriptionSetupDialog.promptActive
+            return
+        try path := this.MediaPath(this.SelectedItems(hwnd))
+        catch as err {
+            AppErrorHandler.WriteLog(AppErrorHandler.FormatMessage("ExplorerTranscription.Start", err))
+            NotificationCenter.Show("Расшифровка", "Не удалось прочитать выделение в Проводнике.", "error", 3500)
+            return
+        }
+        if (hwnd != this.ActiveWindow())
+            return
+        if (path = "") {
+            NotificationCenter.Show("Расшифровка", "Выделите один аудио- или видеофайл.", "info", 3000)
+            return
+        }
+        AppBootstrap.ScheduleTranscribeLaunch(path)
+    }
+}
+
 class ActiveWindowAlwaysOnTop {
     static Toggle(*) {
         hwnd := this.TargetWindow()
@@ -635,12 +707,9 @@ WaitForHotkeyHold(triggerKey := "", holdModifier := "", thresholdMs := 180) {
 }
 
 InsertNamePlain(num) {
-    if !NamesManager.IsFeatureEnabled()
-        return
     text := NamesManager.GetName(num)
     if !PasteText(text)
         SendInput(text)
-    HotstringGuard.Reset()
 }
 
 JumpVlcVeryShort(forward) {

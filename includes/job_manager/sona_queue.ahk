@@ -241,109 +241,6 @@
         return false
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    static ReadSubtitleRecords(job) {
-        records := []
-        subtitlePath := this.SubtitlePathForJob(job)
-        if (subtitlePath = "" || !FileExist(subtitlePath))
-            return records
-
-        try content := FileRead(subtitlePath, "UTF-8")
-        catch
-            return records
-
-        normalized := StrReplace(content, "`r`n", "`n")
-        normalized := StrReplace(normalized, "`r", "`n")
-        block := []
-        for line in StrSplit(normalized, "`n") {
-            if (Trim(line) = "") {
-                this.PushSubtitleRecordFromBlock(records, block)
-                block := []
-                continue
-            }
-            block.Push(line)
-        }
-        this.PushSubtitleRecordFromBlock(records, block)
-        return records
-    }
-
-    static PushSubtitleRecordFromBlock(records, block) {
-        if !IsObject(block) || block.Length = 0
-            return
-
-        timeLine := ""
-        textLines := []
-        for line in block {
-            trimmed := Trim(line)
-            if InStr(trimmed, " --> ") {
-                timeLine := trimmed
-                continue
-            }
-            if (timeLine = "" || RegExMatch(trimmed, "^\d+$"))
-                continue
-            if (trimmed != "")
-                textLines.Push(trimmed)
-        }
-
-        if (timeLine = "" || textLines.Length = 0)
-            return
-
-        text := this.CleanupTranscriptText(this.JoinText(textLines, " "))
-        record := {
-            timeLine: timeLine,
-            start: 0,
-            end: 0,
-            text: text
-        }
-        record.start := this.SubtitleRecordStartSecond(record)
-        record.end := this.SubtitleRecordEndSecond(record)
-        if (record.end > record.start && record.text != "")
-            records.Push(record)
-    }
-
-    static SubtitleTextNearTime(records, startSecond, endSecond) {
-        bestText := ""
-        bestOverlap := 0
-        for record in records {
-            overlap := Min(endSecond, record.end) - Max(startSecond, record.start)
-            if (overlap > bestOverlap) {
-                bestOverlap := overlap
-                bestText := record.text
-            }
-        }
-
-        if (bestText = "") {
-            center := startSecond + ((endSecond - startSecond) / 2)
-            bestDistance := 999999
-            for record in records {
-                recordCenter := record.start + ((record.end - record.start) / 2)
-                distance := Abs(recordCenter - center)
-                if (distance < bestDistance && distance <= 3) {
-                    bestDistance := distance
-                    bestText := record.text
-                }
-            }
-        }
-
-        if (StrLen(bestText) > 170)
-            bestText := SubStr(bestText, 1, 167) "..."
-        return bestText
-    }
-
     static FormatMediaClock(seconds) {
         if (seconds < 0)
             seconds := 0
@@ -356,19 +253,6 @@
             return Format("{:02}:{:02}:{:02}", hours, minutes, wholeSeconds)
         return Format("{:02}:{:02}", minutes, wholeSeconds)
     }
-
-    static FormatShortDuration(seconds) {
-        seconds := Max(0, Round(seconds))
-        minutes := Floor(seconds / 60)
-        seconds -= minutes * 60
-        if (minutes > 0)
-            return minutes "м " seconds "с"
-        return seconds "с"
-    }
-
-
-
-
 
     static SetJobStatus(jobId, status, message := "") {
         if !this.IsValidJobId(jobId) || !DirExist(this.JobDir(jobId))

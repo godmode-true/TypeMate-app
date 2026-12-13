@@ -1,24 +1,12 @@
 const { test } = require("node:test");
 const {
   api,
-  packageJson,
   assert,
   childProcess,
   config,
-  duplicates,
-  escapeRegExp,
   fs,
-  hyphenPlan,
-  hyphenSuffixRules,
   os,
-  parseJsonc,
   path,
-  repeatedWords,
-  sourceHasStatusBarCommand,
-  textDocument,
-  insertionChange,
-  capitalizationPlan,
-  assertCapPlan,
 } = require("./helpers");
 const { readJobManagerSource, jobManagerPartNames } = require("./lib/job-manager-source");
 const { readAppControllerSource, appControllerPartNames } = require("./lib/app-controller-source");
@@ -169,7 +157,12 @@ class ThemedDialog {
     static Confirm(*) => true
 }
 class TranscriptionSetupDialog {
-    static Prompt(*) => {topic: ""}
+    static siblingNote := "existing SRT"
+    static reuseShown := false
+    static Prompt(fileName, defaults, sourcePath, note) {
+        this.reuseShown := !!InStr(note, this.siblingNote)
+        return {topic: ""}
+    }
 }
 class TranscriptMediaDuration {
     static Read(*) => 0
@@ -200,8 +193,14 @@ try {
     media := A_ScriptDir "\sample.mp4"
     subtitle := A_ScriptDir "\sample.srt"
     FileAppend("test media", media, "UTF-8")
-    FileAppend("test subtitle", subtitle, "UTF-8")
+    cue := "1" Chr(10) "00:00:00,000 --> 00:00:02,000" Chr(10)
+    body := A_Args[1] = "empty" ? "" : A_Args[1] = "invalid" ? "test subtitle"
+        : A_Args[1] = "gap" ? cue JobManager.subtitleGapPlaceholderText : cue "2026"
+    FileAppend(body, subtitle, "UTF-8")
     DirCreate(Fixture.JobDir(Fixture.previousId))
+    repeated := Fixture.CreateFromPath(media, true)
+    if !repeated.ok || Fixture.deleteCalled || DirExist(Fixture.JobDir(Fixture.replacementId))
+        throw Error("A repeated quick launch replaced a working job.")
     handle := 0
     if A_Args[1] = "locked" {
         handle := DllCall("CreateFileW", "Str", subtitle, "UInt", 0x80000000, "UInt", 0,
@@ -214,7 +213,9 @@ try {
         if handle
             DllCall("CloseHandle", "Ptr", handle)
     }
-    if A_Args[1] = "locked" {
+    if TranscriptionSetupDialog.reuseShown != (A_Args[1] != "owned")
+        throw Error("The setup notice must match the sidecar that TypeMate will try to use.")
+    if A_Args[1] ~= "^(locked|empty|invalid|gap)$" {
         if result.ok || Fixture.deleteCalled || DirExist(Fixture.JobDir(Fixture.replacementId))
             throw Error("A failed copy published the replacement or removed the previous recording.")
     } else {
@@ -228,7 +229,7 @@ try {
     ExitApp(1)
 }
 `);
-  for (const mode of ["locked", "external", "owned"]) {
+  for (const mode of ["locked", "empty", "invalid", "gap", "external", "owned"]) {
     const cwd = path.join(scratch, mode);
     fs.mkdirSync(cwd);
     const runScript = path.join(cwd, "replace.ahk");
@@ -240,6 +241,77 @@ try {
 });
 
 const dashboardIncludesDir = path.resolve(__dirname, "../includes");
+
+test("optional topic keeps the audio switch and prepared ensemble SRT is imported once with intact gaps", (t) => {
+  const ahk = path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-ensemble-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const script = path.join(directory, "import.ahk");
+  fs.writeFileSync(script, String.raw`#Requires AutoHotkey v2
+#Warn VarUnset, Off
+#Include ${path.join(dashboardIncludesDir, "app_util.ahk")}
+#Include ${path.join(dashboardIncludesDir, "app_paths.ahk")}
+#Include ${path.join(dashboardIncludesDir, "transcription_setup_dialog.ahk")}
+#Include ${path.join(dashboardIncludesDir, "name_input_dialog.ahk")}
+${readJobManagerSource()}
+Fail(message) {
+    FileAppend(message Chr(10), "*", "UTF-8")
+    ExitApp(1)
+}
+OnError((err, mode) => Fail(err.Message " at line " err.Line))
+AppPaths.selfTestRoot := A_ScriptDir
+state := {result:"", topic:"", enhanceAudioEnabled:true}
+TranscriptionSetupDialog.OnMessage(state, "", "start||0")
+if state.result != "start" || state.topic != "" || state.enhanceAudioEnabled
+    Fail("Blank topic must not create a category or reset audio settings")
+cfg := A_ScriptDir "\Local\TypeMate\Recognition"
+DirCreate(cfg)
+EnvSet("TYPEMATE_SONA_LANGUAGE","ru")
+if IsObject(JobManager.LocalEnsembleConfig())
+    Fail("An unconfigured machine must keep its previous engine")
+for k,v in Map("Enabled",1,"Python",A_AhkPath,"Worker",A_ScriptFullPath)
+    IniWrite(v,cfg "\ensemble.ini","Ensemble",k)
+if !IsObject(JobManager.LocalEnsembleConfig()) || IsObject(JobManager.LocalEnsembleConfig(true))
+    Fail("Resuming a checkpoint must not switch engines")
+DirCreate(AppPaths.UserDataDir())
+FileAppend("названье => название" Chr(10), JobManager.TranscriptAutocorrectRulesPath(), "UTF-8")
+if TranscriptionSetupDialog.OfferTopic({topic:""}) || !TranscriptionSetupDialog.OfferTopic({topic:"Preset"})
+    Fail("The general dictionary should need no input, but a preset must remain visible")
+FileAppend(";#group id=test lemma=Phone topics=Phones" Chr(10) "фон => Phone" Chr(10) ";#endgroup" Chr(10),
+    JobManager.TranscriptAutocorrectRulesPath(), "UTF-8")
+JobManager.transcriptAutocorrectEntriesCache := ""
+if !TranscriptionSetupDialog.OfferTopic({topic:""})
+    Fail("A topic-filtered dictionary must still offer the selector")
+EnvSet("TYPEMATE_SONA_LANGUAGE","en")
+if IsObject(JobManager.LocalEnsembleConfig())
+    Fail("The Russian pipeline must not process other languages")
+job := {id: "20261212-123456", name: "fixture", mediaBaseName: "fixture"}
+job.dir := JobManager.JobDir(job.id)
+DirCreate(job.dir)
+raw := JobManager.SonaRawPath(job)
+nl := Chr(10)
+first := "1" nl "00:00:01,100 --> 00:00:02,700" nl "Слова," nl "продолжение." nl
+second := "2" nl "00:00:35,000 --> 00:00:36,000" nl "Да." nl
+header := "#TypeMate-ensemble-v1 2" nl
+for invalid in [first,first nl StrReplace(second,"35,000","01,400"),first nl StrReplace(second,"35,000","77,000")] {
+    JobManager.WriteTextAtomic(raw,header invalid)
+    if JobManager.ImportSonaOutput(job) || JobManager.SubtitlePathForJob(job) != ""
+        Fail("Truncated, overlapping or malformed transcript was published")
+}
+JobManager.WriteTextAtomic(raw,header first nl second)
+if !JobManager.ImportSonaOutput(job) || JobManager.ReadProgress(job).status != "ready"
+    Fail("Valid ensemble SRT was not published")
+if !JobManager.RefreshPreparedSubtitle(job)
+    Fail("Already prepared subtitles must not be cleaned twice")
+actual := FileRead(JobManager.SubtitlePathForJob(job), "UTF-8")
+if StrReplace(actual,Chr(13),"") !== first nl second
+    Fail("Line breaks, a short reply or a real silence changed on import")
+ExitApp(0)
+`, "utf8");
+  const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { windowsHide: true, cwd: directory, encoding: "utf8", timeout: 15_000 });
+  assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+});
 
 test("upgrading a ready transcription merges defaults and refreshes its SRT while keeping the working TXT", (t) => {
   const ahk = path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
@@ -307,7 +379,7 @@ if !Fixture.RefreshPreparedSubtitle(job) || !InStr(FileRead(subtitle, "UTF-8"), 
     Fail("The migration reapplied to a completed job.")
 ExitApp(0)
 `, "utf8");
-  const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { cwd: directory, encoding: "utf8", timeout: 15_000 });
+  const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { windowsHide: true, cwd: directory, encoding: "utf8", timeout: 15_000 });
   assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
 });
 
@@ -384,7 +456,7 @@ if !AppBootstrap.HasWebViewPreloadCapacity(16 * gibibyte, 5 * gibibyte)
     ExitApp(3)
 ExitApp(0)
 `, "utf8");
-    const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { encoding: "utf8", timeout: 10_000 });
+    const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { windowsHide: true, encoding: "utf8", timeout: 10_000 });
     assert.equal(result.status, 0, result.stderr || result.stdout || "WebView startup used the wrong memory policy");
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
@@ -447,7 +519,6 @@ test("dashboard Show wiring keeps delegates, shell host, and progress summary", 
   const dashboardSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard.ahk"), "utf8");
   const bridgeSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_bridge.ahk"), "utf8");
   const panelsSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_panels.ahk"), "utf8");
-  const shellSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_shell.ahk"), "utf8");
 
   const panelsIndex = typeMateSource.indexOf("#Include includes\\dashboard_panels.ahk");
   const bridgeIndex = typeMateSource.indexOf("#Include includes\\dashboard_bridge.ahk");
@@ -508,7 +579,8 @@ test("dashboard Show wiring keeps delegates, shell host, and progress summary", 
   assert.match(sageSetupSource, /server\.endpoint\.json/u);
   assert.match(sageSetupSource, /server\.starting\.json/u);
   assert.match(sageSetupSource, /ReadStartingLock/u);
-  assert.match(sageSetupSource, /FindRunningSageServerPid/u);
+  assert.match(sageSetupSource, /starting\.Get\("pid", endpoint\.Get\("pid", 0\)\)/u);
+  assert.doesNotMatch(sageSetupSource, /Win32_Process/u);
   assert.doesNotMatch(sageSetupSource, /--fast-model/u);
   assert.match(jobsSource, /static BuildProtectedTranscriptTerms/u);
   assert.match(jobsSource, /MaskProtectedTranscriptText/u);
@@ -518,7 +590,7 @@ test("dashboard Show wiring keeps delegates, shell host, and progress summary", 
   assert.doesNotMatch(sageSetupSource, /MaskProtectedTranscriptText/u);
   assert.match(sageSetupSource, /UTF-8-RAW/u);
   assert.match(sageSetupSource, /RunWithOutputWait\(command, tempDir, stderrPath, stderrPath\)/u);
-  assert.match(sageSetupSource, /command := installed\.python " " this\.QuoteArg\(clientPath\)/u);
+  assert.match(sageSetupSource, /command := python " " this\.QuoteArg\(clientPath\)/u);
   assert.doesNotMatch(sageSetupSource, /cmd\.exe \/c .*--output/u);
   assert.match(sageSetupSource, /static StopServer/u);
   assert.match(installSageScriptSource, /python=\$venvPython/u);
@@ -602,13 +674,13 @@ test("WebView dialogs use one shared outer padding token", () => {
   assert.match(uiWebViewSource, /padding:\s*var\(--dialog-padding\)/u);
   assert.match(nameDialogSource + setupDialogSource, /__DIALOG_TOKENS__/u);
   assert.match(nameDialogSource, /ShowPrepared\(dialog,\s*360,\s*\d+,\s*referenceHwnd,\s*state,\s*\(\) => this\.ApplyMeasuredWebViewLayout/u);
-  assert.match(setupDialogSource, /static LayoutMetrics\(previewUri/u);
-  assert.match(setupDialogSource, /this\.LayoutMetrics\(preview\.uri\)/u);
+  assert.match(setupDialogSource, /static LayoutMetrics\(\)/u);
+  assert.match(setupDialogSource, /this\.LayoutMetrics\(\)/u);
   assert.match(setupDialogSource, /ShowPrepared\(dialog, metrics\.windowWidth, metrics\.windowHeight, referenceHwnd, state/u);
-  assert.match(setupDialogSource, /"setup-dialog setup-dialog--with-preview"/u);
-  assert.match(setupDialogSource, /class='__SETUP_CLASS__'/u);
+  assert.match(setupDialogSource, /<div class='media-preview'>__PREVIEW_HTML__<\/div>/u);
+  assert.match(setupDialogSource, /class='media-icon'/u);
   assert.match(setupDialogSource, /UiWebView\.ObserveDialogHeightScript\(\)/u);
-  assert.match(setupDialogSource, /setup-dialog--with-preview/u);
+  assert.match(setupDialogSource, /MediaActions\.ExtractVideoPoster\(sourcePath, previewPath/u);
   assert.match(setupDialogSource, /class='setup-hero'/u);
   assert.match(setupDialogSource, /class='setup-title'/u);
   assert.match(setupDialogSource, /form > \.dialog-actions/u);
@@ -637,9 +709,13 @@ test("dashboard action buttons use the participant dialog primary style", () => 
   assert.match(dashboardCore, /DashboardAppCss\.Content\(\)/u);
   assert.match(
     dashboardSource,
-    /\.tab\.active kbd \{[\s\S]*?color:\s*var\(--muted\)[\s\S]*?border-color:\s*var\(--line-control\)/u,
+    /\.tab kbd \{[^}]*border:\s*1px solid var\(--line-control\)[^}]*color:\s*var\(--muted\)/u,
   );
-  assert.match(dashboardSource, /\.hotkey-capture kbd \{[\s\S]*?color:\s*var\(--muted\)/u);
+  assert.match(
+    dashboardSource,
+    /\.tab\.active kbd \{[^}]*color:\s*var\(--accent-text\)[^}]*border-color:\s*var\(--accent-border-soft\)/u,
+  );
+  assert.match(dashboardSource, /\.hotkey-capture kbd \{[^}]*color:\s*var\(--muted\)/u);
 });
 
 test("dashboard exposes VS Code settings in the requested menu order", () => {
@@ -656,10 +732,10 @@ test("dashboard exposes VS Code settings in the requested menu order", () => {
     "data-panel='hotkeysPanel'",
     "data-panel='dependenciesPanel'",
     "data-panel='settingsPanel'",
-    "data-panel='helpPanel'",
     "data-panel='archivePanel'",
   ];
 
+  assert.doesNotMatch(nav, /data-panel='(?:quickStartPanel|helpPanel)'/u);
   let previous = -1;
   for (const marker of order) {
     const index = nav.indexOf(marker);
@@ -672,8 +748,11 @@ test("dashboard exposes VS Code settings in the requested menu order", () => {
     nav,
     /class='tab active'[\s\S]*?data-panel='jobPanel'[\s\S]*?<span class='tab-label'>Записи<\/span>/u,
   );
-  assert.doesNotMatch(nav, /class='tab active__HOTSTRINGS_FEATURE_TAB_CLASS__'/u);
-  assert.match(dashboardSource, /class='panel is-hidden__HOTSTRINGS_FEATURE_PANEL_CLASS__' id='hotstringsPanel'/u);
+  for (const panel of ["hotstringsPanel", "namesPanel"]) {
+    assert.ok(nav.includes("class='tab' type='button' data-panel='" + panel + "'"));
+    assert.ok(dashboardSource.includes("class='panel is-hidden' id='" + panel + "'"));
+  }
+  assert.doesNotMatch(dashboardSource, /data-feature(?:-indicator)?='(?:hotstrings|names)'/u);
   assert.match(dashboardSource, /<div class='panel' id='jobPanel'/u);
   assert.match(nav, /data-panel='vscodePanel'[^>]*data-shortcut='5'/u);
   assert.match(nav, /data-panel='dependenciesPanel'[\s\S]*?<span class='tab-label'>Компоненты<\/span>/u);
@@ -730,7 +809,8 @@ test("JobManager source is split into job_manager modules", () => {
   const shellSource = fs.readFileSync(path.resolve(__dirname, "../includes/jobs.ahk"), "utf8");
   assert.match(shellSource, /#Include job_manager\\lifecycle\.ahk/u);
   assert.match(shellSource, /#Include job_manager\\state_util\.ahk/u);
-  assert.equal(jobManagerPartNames().length, 16);
+  const modules = fs.readdirSync(path.resolve(__dirname, "../includes/job_manager")).filter((name) => name.endsWith(".ahk"));
+  assert.deepEqual(jobManagerPartNames().sort(), modules.sort());
 
   const jobsSource = readJobManagerSource();
   assert.match(jobsSource, /static PublishState\(\)/u);
@@ -980,7 +1060,7 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
   assert.match(setupDialogSource, /static Resolve\(state, result, \*\)/u);
   assert.doesNotMatch(setupDialogSource, /StartFocusLossMonitor/u);
   assert.match(setupDialogSource, /NameInputDialog\.ShowPrepared\(/u);
-  assert.match(setupDialogSource, /this\.Script\(this\.TopicCategoriesJson\(\)\)/u);
+  assert.match(setupDialogSource, /this\.Script\(offerTopic \? this\.TopicCategoriesJson\(\) : "\[\]"\)/u);
   assert.match(setupDialogSource, /Из прошлых записей/u);
   assert.match(setupDialogSource, /attachInlineInputCompletion\(topicInput, findInlineSuggestion/u);
   assert.match(setupDialogSource, /topicMenuButton\.addEventListener\('click',[\s\S]*?toggleDropdown\(\)/u);
@@ -1002,15 +1082,15 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
   );
   assert.doesNotMatch(setupDialogSource, /Пропустить заполнение/u);
   assert.match(setupDialogSource, /Продолжить/u);
-  assert.match(setupDialogSource, /id='startButton' form='form' type='submit' disabled/u);
+  assert.match(setupDialogSource, /id='startButton' form='form' type='submit'>/u);
   assert.match(setupDialogSource, /if \(!startButton\.disabled\) \{[\s\S]*?startButton\.focus\(\)/u);
-  assert.match(setupDialogSource, /class='secondary danger' id='cancelButton'/u);
+  assert.match(setupDialogSource, /class='secondary' id='cancelButton'/u);
   assert.match(setupDialogSource, /class='file-detected'/u);
   assert.match(setupDialogSource, /Обнаруженный файл/u);
   assert.match(setupDialogSource, /Файл для расшифровки/u);
   assert.match(setupDialogSource, /WindowTitle\(contextNote\)/u);
   assert.match(setupDialogSource, /Новый медиафайл для авторасшифровки/u);
-  assert.match(setupDialogSource, /class='setup-title'>Укажите тему беседы<\/h1>/u);
+  assert.match(setupDialogSource, /<label for='topicInput'>[^<]*необязательно/u);
   assert.match(setupDialogSource, /StrSplit\(message, "\|"\)/u);
   assert.match(setupDialogSource, /chrome\.webview\.postMessage\('start\|'/u);
   assert.doesNotMatch(setupDialogSource, /skipButton/u);
@@ -1019,10 +1099,11 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
   assert.match(setupDialogSource, /<input[^>]*id='enhanceAudioToggle'[^>]*type='checkbox'[^>]*aria-labelledby='enhanceAudioLabel'/u);
   assert.match(setupDialogSource, /enhanceAudioEnabled/u);
   assert.match(setupDialogSource, /chrome\.webview\.postMessage\('cancel'\)/u);
-  assert.doesNotMatch(setupDialogSource, /OnEvent\("Escape"/u);
+  assert.doesNotMatch(setupDialogSource, /dialog\.Gui\.OnEvent\("Escape"/u);
+  assert.match(setupDialogSource, /if \(dropdownOpen\) closeDropdown\(\);\s+else cancelButton\.click\(\)/u);
   assert.doesNotMatch(setupDialogSource, /InstallEscHotkey\(dialogHwnd/u);
   assert.doesNotMatch(setupDialogSource, /Такой темы нет/u);
-  assert.match(setupDialogSource, /Укажите тему/u);
+  assert.match(setupDialogSource, /return this\.SetupResult\("", enhanceAudioEnabled\)/u);
   assert.doesNotMatch(setupDialogSource, /Выберите существующую тему или запустите распознавание/u);
   assert.match(setupDialogSource, /ResolveTopicCategory\(topic\)/u);
   assert.match(setupDialogSource, /HotstringEditor\.CreateCategoryResult\(topic\)/u);
@@ -1035,7 +1116,7 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
   assert.match(appUtilSource, /CryptBinaryToStringW/u);
   assert.match(appUtilSource, /"data:" mimeType ";base64,"/u);
   assert.doesNotMatch(setupDialogSource, /FileUri|UriPathEncode/u);
-  assert.match(setupDialogSource, /<div class='media-preview'><img src='/u);
+  assert.match(setupDialogSource, /previewHtml := "<img src='" previewUri/u);
   assert.match(setupDialogSource, /placeholder='Введите или выберите тему'/u);
   assert.match(
     setupDialogSource,
@@ -1048,7 +1129,8 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
     /setup := TranscriptionSetupDialog\.Prompt\(fileName, this\.DefaultTranscriptionSetup\(\), sourcePath, contextNote\)/u,
   );
   assert.match(jobsSource, /NotificationCenter\.Show\("Расшифровка отложена"/u);
-  assert.match(jobsSource, /NotificationCenter\.Show\("Распознавание без параметров"/u);
+  assert.doesNotMatch(jobsSource, /NotificationCenter\.Show\("Распознавание без параметров"/u);
+  assert.match(jobsSource, /if !autoSetup\s+try NotificationCenter\.Show\("Добавление медиа"/u);
   assert.match(jobsSource, /cancelled:\s*true/u);
   assert.match(setupDialogSource, /setupSkipped:\s*true/u);
   assert.match(dashboardSource, /case "newJobFromFile":[\s\S]*?return DashboardBridge\.QueueNewJobFromFile\(\)/u);
@@ -1117,7 +1199,7 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
     /static Init\(\)[\s\S]*?InstallIfPossible\(\)[\s\S]*?VSCodeExtensionSettings\.ScheduleSyncToProfiles\(\)/u,
   );
   assert.match(
-    fs.readFileSync(path.resolve(__dirname, "../resources/vscode/install-profile-extension.ps1"), "utf8"),
+    vscodeSettingsSource,
     /typemate\.speakerLabelHighlightEnabled[\s\S]*typemate\.staffSpeakerLabelColor[\s\S]*typemate\.respondentSpeakerLabelColor/u,
   );
   assert.match(vscodeSettingsSource, /SyncToProfiles\(\)[\s\S]*?CancelScheduledSync\(\)/u);
@@ -1251,7 +1333,7 @@ test("media transcription setup feeds dynamic Sona prompt", () => {
     assert.doesNotMatch(finalizeBody, /Export\w+ToDesktop\(|TypeMateNotificationShow\(/u);
     assert.match(jobsSource, /if imported(?:\s*\{)?\s+this\.NotifyCompletedTranscription\(job\)/u);
     const notifyStart = jobsSource.indexOf("static NotifyCompletedTranscription(job)");
-    const notifyEnd = jobsSource.indexOf("static PolishPendingTranscriptsAfterSageReady(", notifyStart);
+    const notifyEnd = jobsSource.indexOf("static WaitForSageServerReady(", notifyStart);
     assert.ok(notifyStart >= 0 && notifyEnd > notifyStart);
     assert.doesNotMatch(jobsSource.slice(notifyStart, notifyEnd), /Export|FileCopy|A_Desktop/u);
     assert.match(jobsSource, /static ExportJobToDesktop[\s\S]*?SyncSubtitleSidecarForMedia\(job, mediaPath, subtitlePath, true\)/u);
@@ -2246,7 +2328,8 @@ test("TypeMate status bar shows pipeline stage progress without filename", () =>
 });
 
 test("TypeMate status indicator uses one clickable block", () => {
-  assert.equal(api.formatTypeMateAppStatusText(), "TypeMate ●");
+  assert.equal(api.formatTypeMateAppStatusText(true), "TypeMate ●");
+  assert.match(api.formatTypeMateAppStatusText(false), /Запустить TypeMate/u);
   assert.match(api.formatTypeMateAppStatusTooltip(true), /запущен/u);
   assert.match(api.formatTypeMateAppStatusTooltip(false), /не запущен/u);
 });
@@ -2379,11 +2462,90 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run
   });
 });
 
+test("Sage batches resume at the next cue and never publish a partial response", (t) => {
+  const ahk = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-sage-resume-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const script = path.join(folder, "resume.ahk");
+  const source = readJobManagerSource();
+  const start = source.indexOf("    static polishCheckpointInterval");
+  const end = source.indexOf("    static WritePolishSentenceProgress(", start);
+  assert.ok(start >= 0 && end > start);
+  const methods = source.slice(start, end);
+  fs.writeFileSync(script, "\uFEFF" + String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.resolve(__dirname, "../includes/vscode_extension_setup.ahk")}
+class AppPaths {
+    static UserDataDir() => A_ScriptDir
+    static UserDataFile(name) => A_ScriptDir "\" name
+}
+class Job {
+    static polishActiveToken := 1
+    static calls := []
+    static running := true
+    static broken := false
+    static PolishSourceRevision(job) => "same"
+    static ShouldAbortPolishRun(job, token) => this.running && this.calls.Length = 1
+    static IsPolishPauseRequested(job) => true
+    static SavePolishCheckpoint(job, revision, done, total, corrected, rows, force := false) {
+        job.saved := {sourceRevision: revision, done: done, total: total, corrected: corrected.Clone(), reviewRows: rows.Clone()}
+    }
+    static WritePolishPausedProgress(*) => true
+    static WritePolishSentenceProgress(*) => true
+    static IsSubtitleGapPlaceholderText(text) => false
+    static CleanupTranscriptText(text) => text
+    static PolishReviewChange(timeLine, before, after) => {before: before, after: after}
+${methods}
+}
+TypeMateSageApplyToTexts(batch, &applied, &rows, *) {
+    Job.calls.Push(batch.Clone())
+    output := []
+    for text in batch {
+        output.Push(text "!")
+        rows.Push({kind: "auto", before: text, after: text "!"})
+    }
+    applied := batch.Length
+    return Job.broken ? [] : output
+}
+setting := VSCodeExtensionSettings.NumberSetting("sageBatchSize")
+for pair in [["bad", setting.default], ["0", setting.min], ["99", setting.max], ["6", 6]] {
+    IniWrite(pair[1], VSCodeExtensionSettings.SettingsPath(), VSCodeExtensionSettings.section, setting.id)
+    if VSCodeExtensionSettings.ReadNumber(setting) != pair[2] || VSCodeExtensionSettings.ReadNumber(setting) != pair[2]
+        ExitApp(5)
+}
+records := [], state := {}, paused := false, changes := [], suggestions := []
+loop 11
+    records.Push({text: "Слово " A_Index})
+Job.ApplyRussianGrammarToSubtitleRecords(records, &changes, &suggestions, true, state, &paused)
+if !paused || state.saved.done != 6 || records[1].text != "Слово 1" || Job.calls.Length != 1
+    ExitApp(1)
+Job.running := false
+Job.broken := true
+failed := false
+try Job.ApplyRussianGrammarToSubtitleRecords(records, &changes, &suggestions, true, state, &paused, state.saved)
+catch
+    failed := true
+if !failed || state.saved.done != 6 || records[1].text != "Слово 1"
+    ExitApp(2)
+Job.broken := false
+Job.ApplyRussianGrammarToSubtitleRecords(records, &changes, &suggestions, true, state, &paused, state.saved)
+if paused || Job.calls[3][1] != "Слово 7" || Job.calls[3].Length != 4 || Job.calls[4].Length != 1 || changes.Length != 11
+    ExitApp(3)
+for i, record in records
+    if record.text != "Слово " i "!" || changes[i].after != record.text
+        ExitApp(4)
+ExitApp(0)
+`, "utf8");
+  const run = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { windowsHide: true, timeout: 10000, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
 test("media dashboard actions use one job list and robust job process controls", () => {
   const dashboardCore = readDashboardCore();
   const dashboardSource = readDashboardSources();
   const jobsSource = readJobManagerSource();
-  const appControllerSource = readAppControllerSource();
   const vlcSettingsSource = fs.readFileSync(path.resolve(__dirname, "../includes/vlc_behavior_settings.ahk"), "utf8");
   const shellSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_shell.ahk"), "utf8");
 
@@ -2469,16 +2631,12 @@ test("media dashboard actions use one job list and robust job process controls",
   assert.match(jobsSource, /Do not auto-promote a newly added job/u);
   assert.match(jobsSource, /SetJobResumePartial\(job\.id, true\)/u);
   assert.match(dashboardSource, /case "resumeJob":/u);
-  assert.match(dashboardSource, /clamp\(240px, 22vw, 300px\)/u);
   assert.match(dashboardSource, /--warning-card-bg/u);
   assert.match(dashboardSource, /\.job-card-more\[open\]/u);
-  assert.match(dashboardSource, /function jobDeleteButton\(/u);
-  assert.match(dashboardSource, /data-action="deleteJob"/u);
   assert.match(dashboardSource, /--icon-glyph-size/u);
-  assert.match(dashboardSource, /\.job-trash-icon \{[\s\S]*?var\(--icon-glyph-size\)/u);
   assert.match(dashboardSource, /function patchJobCard\(/u);
   assert.match(dashboardSource, /sameStructure/u);
-  assert.match(dashboardSource, /openMenus/u);
+  assert.match(dashboardSource, /openMenu\.contains\(document\.activeElement\)/u);
   assert.match(dashboardSource, /job-card-more/u);
   assert.match(dashboardSource, /openJobTranscriptionPrompt/u);
   assert.match(dashboardSource, /forceJobSubtitleToVlc/u);
@@ -2530,7 +2688,6 @@ test("media dashboard actions use one job list and robust job process controls",
     const polishBody = jobsSource.slice(polishStart, polishEnd);
     assert.doesNotMatch(polishBody, /Правила и чистка/u);
   }
-  assert.doesNotMatch(dashboardSource, /function jobCardMoreMenu[\s\S]*?jobActionButton\('deleteJob'/u);
   assert.match(dashboardSource, /function jobCardBadgesHtml\(/u);
   {
     const badgesStart = dashboardSource.indexOf("function jobCardBadgesHtml");
@@ -2639,13 +2796,6 @@ test("media dashboard actions use one job list and robust job process controls",
   assert.match(jobsSource, /'"isRunning":' \(this\.IsJobRunning\(job\.id\) \? "true" : "false"\)/u);
   assert.match(jobsSource, /static StopJob\(jobId\) \{[\s\S]*?StopJobTranscription\(job\)/u);
   assert.doesNotMatch(jobsSource, /StopJobSpeakerDiarization/u);
-  assert.match(
-    jobsSource,
-    /static StopJobTranscription\(job\) \{[\s\S]*?ShouldScanExistingTranscriptionPids\(job, pids\)[\s\S]*?FindExistingTranscriptionPids\(job\)[\s\S]*?SetJobTranscriptionPid\(job\.id, 0\)/u,
-  );
-  assert.match(jobsSource, /static ShouldScanExistingTranscriptionPids\(job/u);
-  assert.match(jobsSource, /static ShouldScanExistingMediaPreparationPids\(job/u);
-  assert.match(jobsSource, /static FindExistingTranscriptionPids\(job\)/u);
   assert.doesNotMatch(jobsSource, /sherpa-onnx-offline-speaker-diarization\.exe/u);
   assert.match(jobsSource, /static DeleteJobDirectory\(jobDir\)/u);
   assert.match(jobsSource, /\.deleting-/u);
@@ -2663,27 +2813,10 @@ test("media dashboard actions use one job list and robust job process controls",
   assert.match(jobsSource, /SourceMatchesStoredMedia/u);
   assert.doesNotMatch(jobsSource, /sourceSubtitleOwned|sourceSubtitleFingerprint/u);
   assert.match(jobsSource, /IsSubtitleSidecarOwned/u);
-  assert.match(jobsSource, /ResumePendingGrammarPolish/u);
-  assert.match(
-    jobsSource,
-    /static ResumePendingGrammarPolish\(\) \{[\s\S]*?Manual polish only[\s\S]*?return false\s*\}/u,
-  );
-  assert.match(jobsSource, /ScheduleAutoPolishJob/u);
-  assert.match(jobsSource, /RunScheduledAutoPolish/u);
-  {
-    const pipelineStart = jobsSource.indexOf("static RunPostTranscriptionPipeline");
-    const pipelineEnd = jobsSource.indexOf("static PolishPendingTranscriptsAfterSageReady", pipelineStart);
-    assert.ok(pipelineStart >= 0 && pipelineEnd > pipelineStart);
-    const pipelineBody = jobsSource.slice(pipelineStart, pipelineEnd);
-    assert.match(pipelineBody, /FinalizePipelinePlayback\(job\)/u);
-    assert.match(pipelineBody, /Manual polish only/u);
-    assert.doesNotMatch(pipelineBody, /ScheduleAutoPolishJob/u);
-  }
   assert.match(
     jobsSource,
     /static IsJobAutocompleteReady\(job\) \{\s*if !IsObject\(job\)\s*return false\s*;[^\r\n]*\s*return this\.SubtitlePathForJob\(job\) != ""\s*\}/u,
   );
-  assert.match(jobsSource, /Manual polish only/u);
   assert.match(jobsSource, /WriteVSCodeSubtitleReloadRequest\(subtitlePath, polished\)/u);
   assert.match(jobsSource, /if \(source = "auto"\)/u);
   assert.match(jobsSource, /WritePolishSentenceProgress/u);
@@ -2713,7 +2846,7 @@ test("media dashboard actions use one job list and robust job process controls",
   assert.match(jobsSource, /ShouldAbortPolishRun/u);
   assert.match(jobsSource, /SavePolishCheckpoint\(job, sourceRevision, index, total, corrected, sageReviewRows\)/u);
   assert.match(jobsSource, /SavePolishCheckpoint\(job, sourceRevision, index - 1, total, corrected, sageReviewRows, true\)/u);
-  assert.match(jobsSource, /Mod\(done, 10\) != 0/u);
+  assert.match(jobsSource, /Mod\(done, this\.polishCheckpointInterval\) != 0/u);
   assert.match(jobsSource, /LoadPolishCheckpoint/u);
   assert.match(jobsSource, /polish_paused/u);
   assert.match(jobsSource, /TypeMateSageEnsureServerRunning/u);
@@ -2733,7 +2866,7 @@ test("media dashboard actions use one job list and robust job process controls",
   const sageSetupSource = fs.readFileSync(path.join(dashboardIncludesDir, "sage_setup.ahk"), "utf8");
   assert.match(jobsSource, /reviewCount > 0/u);
   assert.match(jobsSource, /предложений модели/u);
-  assert.match(sageSetupSource, /if \(texts\.Length > 1\)/u);
+  assert.match(sageSetupSource, /jsonLines\.Length != texts\.Length/u);
   assert.match(sageSetupSource, /ApplyToTextsInternal/u);
   assert.match(sageSetupSource, /cancelCallback/u);
   assert.match(sageSetupSource, /static EnsureServerRunning\(timeoutMs := 120000, cancelCallback := ""\)/u);
@@ -2742,7 +2875,7 @@ test("media dashboard actions use one job list and robust job process controls",
   assert.match(sageSetupSource, /pingReadyUntilTick/u);
   assert.match(dashboardSource, /action = "pausePolishJob" && DashboardBridge\.dashboardActionPending/u);
   assert.match(jobsSource, /WaitForSageServerReady/u);
-  assert.match(jobsSource, /TypeMateSageApplyToTexts\(\[texts\[index\]\], &oneApplied, &oneRows, "", "", false\)/u);
+  assert.match(jobsSource, /TypeMateSageApplyToTexts\(batch, &batchApplied, &batchRows, "", "", false\)/u);
   assert.match(dashboardSource, /jobProgressBarWidth/u);
   assert.match(dashboardSource, /job\.polishRunning/u);
   assert.match(dashboardSource, /job\.polishPaused/u);
@@ -2799,6 +2932,13 @@ test("a ready recording offers Sage from the menu and only shows a status during
   const [primary, menu] = jobCardActions(job, "example", kind).split("<details");
   assert.match(primary, /data-action="continueTranscriptWork".*Продолжить расшифровку/u);
   assert.match(menu, /data-action="openJobInVSCode"/u);
+  assert.match(menu, /data-action="enhanceJobAudio"/u);
+  const enhancing = { ...job, enhancingPlayback: true };
+  assert.notEqual(jobCardActionKey(job, kind), jobCardActionKey(enhancing, kind));
+  assert.match(jobCardActions(enhancing, "example", kind), /data-action="enhanceJobAudio"[^>]*disabled/u);
+  const enhanced = { ...job, enhancedPlaybackPath: "clean.mp4" };
+  assert.notEqual(jobCardActionKey(enhancing, kind), jobCardActionKey(enhanced, kind));
+  assert.doesNotMatch(jobCardActions(enhanced, "example", kind), /data-action="enhanceJobAudio"/u);
   assert.doesNotMatch(primary, /polishJobSubtitle/u);
   assert.doesNotMatch(primary, /openJobSubtitle/u);
   assert.match(menu, /data-action="polishJobSubtitle".*Проверить автосубтитры с ИИ/u);
@@ -3032,6 +3172,7 @@ ExitApp(0)
     try {
       fs.writeFileSync(harnessPath, harness, "utf8");
       const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        windowsHide: true,
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
@@ -3091,11 +3232,16 @@ Fail(message) {
 }
 
 rules := [
+    { connector: "где", kind: "subordinate" },
     { connector: "когда", kind: "subordinate" },
+    { connector: "будто", kind: "subordinate" },
+    { connector: "как будто", kind: "subordinate" },
     { connector: "что", kind: "subordinate" },
+    { connector: "если", kind: "subordinate" },
     { connector: "чтобы", kind: "subordinate" },
     { connector: "кто", kind: "correlative" },
     { connector: "который", kind: "relative" },
+    { connector: "которого", kind: "relative" },
     { connector: "котором", kind: "relative" },
     { connector: "а", kind: "coordinate" },
     { connector: "но", kind: "coordinate" },
@@ -3103,12 +3249,26 @@ rules := [
     { connector: "по-видимому", kind: "sentence_intro" },
     { connector: "к примеру", kind: "example_intro" },
     { connector: "например", kind: "example_intro" },
+    { connector: "наоборот", kind: "contrast_intro" },
     { connector: "как", kind: "indirect_question" },
     { connector: "сколько", kind: "indirect_question" },
     { connector: "пожалуйста", kind: "polite_request" }
 ]
 context := { punctuationCommaRules: rules }
 cases := [
+    { input: "То есть для него это наоборот в плюсе было?", expected: "То есть для него это, наоборот, в плюсе было?" },
+    { input: "Нет, это, наоборот очень хорошо.", expected: "Нет, это, наоборот, очень хорошо." },
+    { input: "Мне наоборот, не нравится.", expected: "Мне, наоборот, не нравится." },
+    { input: "Я наоборот активен.", expected: "Я, наоборот, активен." },
+    { input: "Мне, наоборот, удобно.", expected: "Мне, наоборот, удобно." },
+    { input: "Если вы ее наоборот наденете, она будет мешать.", expected: "Если вы ее наоборот наденете, она будет мешать." },
+    { input: "Линза может быть наоборот надетой.", expected: "Линза может быть наоборот надетой." },
+    { input: "Прочитайте это наоборот.", expected: "Прочитайте это наоборот." },
+    { input: "Читать это наоборот проще.", expected: "Читать это наоборот проще." },
+    { input: "А у нас все наоборот.", expected: "А у нас все наоборот." },
+    { input: "Брат помогал сестре, и наоборот.", expected: "Брат помогал сестре, и наоборот." },
+    { input: "Наоборот. Он сделал это наоборот специально.", expected: "Наоборот. Он сделал это наоборот специально." },
+    { input: "Он сказал «это наоборот хорошо».", expected: "Он сказал «это наоборот хорошо»." },
     { input: "Модератор: Помните, по-моему говорили об этом.", expected: "Модератор: Помните, по-моему, говорили об этом." },
     { input: "Помнишь, по-моему обсуждали это.", expected: "Помнишь, по-моему, обсуждали это." },
     { input: "Помните, по-моему, говорили об этом.", expected: "Помните, по-моему, говорили об этом." },
@@ -3133,14 +3293,25 @@ cases := [
     { input: "Я вернулся к примеру из учебника.", expected: "Я вернулся к примеру из учебника." },
     { input: "Я к примеру из учебника вернулся.", expected: "Я к примеру из учебника вернулся." },
     { input: "Я, к примеру сказать, давно это слышал.", expected: "Я, к примеру сказать, давно это слышал." },
+    { input: "Он говорил как будто он знает ответ.", expected: "Он говорил, как будто он знает ответ." },
+    { input: "Он говорил будто он знает ответ.", expected: "Он говорил, будто он знает ответ." },
+    { input: "Я как будто знаю ответ.", expected: "Я как будто знаю ответ." },
     { input: "Вы помните как это было?", expected: "Вы помните, как это было?" },
     { input: "Спросите сколько стоят линзы.", expected: "Спросите, сколько стоят линзы." },
     { input: "Я знаю как свои пять пальцев этот район.", expected: "Я знаю как свои пять пальцев этот район." },
     { input: "Я помню как вчера.", expected: "Я помню как вчера." },
+    { input: "Я думаю что если ты придешь, то мы успеем.", expected: "Я думаю, что если ты придешь, то мы успеем." },
+    { input: "Я думаю, что, если ты придешь, мы успеем.", expected: "Я думаю, что, если ты придешь, мы успеем." },
+    { input: "Это решение, после которого мы уехали.", expected: "Это решение, после которого мы уехали." },
+    { input: "Смотря где вы живете.", expected: "Смотря где вы живете." },
+    { input: "Это важно, особенно когда вы покупаете.", expected: "Это важно, особенно когда вы покупаете." },
     { input: "Я думал когда же он придет.", expected: "Я думал, когда же он придет." },
     { input: "Я думал а когда же он придет.", expected: "Я думал, а когда же он придет." },
     { input: "Я думал, но когда он придет.", expected: "Я думал, но когда он придет." },
     { input: "Это дом в котором мы жили.", expected: "Это дом в котором мы жили." },
+    { input: "Знакомый которого я видел.", expected: "Знакомый, которого я видел." },
+    { input: "Это канал, посредством которого мы общаемся.", expected: "Это канал, посредством которого мы общаемся." },
+    { input: "Это дом, около которого мы живем.", expected: "Это дом, около которого мы живем." },
     { input: "Я думаю он когда сможет прийти.", expected: "Я думаю он когда сможет прийти." },
     { input: "Я знаю то что он придет.", expected: "Я знаю то, что он придет." },
     { input: "Я видел тот который пришел.", expected: "Я видел тот, который пришел." },
@@ -3184,12 +3355,16 @@ if (JobManager.ApplyBuiltInPunctuationCommaRules(introInput, { punctuationCommaR
     Fail("Disabled introductory comma rules changed the transcript.")
 builtInIntroRules := []
 for rule in JobManager.BuiltInPunctuationCommaRules() {
-    if (rule.kind = "sentence_intro" || rule.kind = "recalled_opinion_intro")
+    if (rule.kind = "sentence_intro" || rule.kind = "recalled_opinion_intro" || rule.kind = "contrast_intro")
         builtInIntroRules.Push(rule)
 }
 if (JobManager.ApplyBuiltInPunctuationCommaRules(introInput, { punctuationCommaRules: builtInIntroRules })
     != "Модератор: Помните, по-моему, говорили об этом.")
     Fail("Built-in introductory comma rules are not registered.")
+if (JobManager.ApplyBuiltInPunctuationCommaRules("Это наоборот в минусе.", { punctuationCommaRules: builtInIntroRules })
+    != "Это, наоборот, в минусе."
+    || JobManager.ApplyBuiltInPunctuationCommaRules("Это наоборот в минусе.", { punctuationCommaRules: [] }) != "Это наоборот в минусе.")
+    Fail("The contrast rule should respect the punctuation settings.")
 
 boundaryCases := [
     { left: "Я думаю", right: "Что реклама ярче.", gap: "100", expected: "Я думаю," },
@@ -3199,6 +3374,11 @@ boundaryCases := [
     { left: "Я помню", right: "Как мы туда ездили?", gap: "100", expected: "Я помню" },
     { left: "Я помню", right: "как мы туда ездили.", gap: "620", expected: "Я помню" },
     { left: "Я, к примеру", right: "недавно там был.", gap: "100", expected: "Я, к примеру," },
+    { left: "Для него это", right: "наоборот в плюсе было?", gap: "100", expected: "Для него это,", expectedRight: "наоборот, в плюсе было?" },
+    { left: "Это,", right: "наоборот хорошо.", gap: "100", expected: "Это,", expectedRight: "наоборот, хорошо." },
+    { left: "Мне наоборот", right: "нравится.", gap: "100", expected: "Мне, наоборот," },
+    { left: "Это", right: "наоборот хорошо.", gap: "800", expected: "Это" },
+    { left: "Если вы ее наоборот", right: "наденете", gap: "100", expected: "Если вы ее наоборот" },
     { left: "Я к", right: "примеру недавно там был.", gap: "100", expected: "Я, к", expectedRight: "примеру, недавно там был." },
     { left: "Вы помните", right: "— как мы туда ездили?", gap: "100", expected: "Вы помните" },
     { left: "То, что они стараются", right: "чтобы больше людей", gap: "000", expected: "То, что они стараются," },
@@ -3245,6 +3425,24 @@ job := { dir: A_ScriptDir, mediaBaseName: "synthetic", polishContext: {
     hotstringStyleRules: [], transcriptStyleRules: [], hotstringCanonicalSet: Map()
 } }
 job.polishContext.punctuationCommaRules := JobManager.BuiltInPunctuationCommaRules()
+for pair in [
+    ["Не знаю че там внутри.", "Не знаю, что там внутри."],
+    ["Знаете чё я заметил?", "Знаете, что я заметил?"],
+    ["А че за энергетик?", "А что за энергетик?"]
+] {
+    actual := JobManager.CleanSonaText(pair[1], job.polishContext)
+    if !(actual == pair[2]) || !(JobManager.CleanSonaText(actual, job.polishContext) == actual)
+        Fail("Question expansion and punctuation: " actual)
+}
+for pair in [
+    ["Мы изменили дизайн чтоб было удобнее.", "Мы изменили дизайн, чтобы было удобнее."],
+    ["Не то чтоб я согласился.", "Не то чтобы я согласился."],
+    ["Я пришёл не чтоб спорить, а чтоб договориться.", "Я пришёл не чтобы спорить, а чтобы договориться."]
+] {
+    actual := JobManager.CleanSonaText(pair[1], job.polishContext)
+    if !(actual == pair[2])
+        Fail("Short conjunction must reach the purpose clause rules: " actual)
+}
 FileAppend("[00:00:00.000 --> 00:00:01.000] Я думаю" Chr(10)
     . "[00:00:01.100 --> 00:00:02.000] Что так удобнее." Chr(10)
     . "[00:00:05.000 --> 00:00:06.000] Проверили договор," Chr(10)
@@ -3290,6 +3488,7 @@ ExitApp(0)
     try {
       fs.writeFileSync(harnessPath, harness, "utf8");
       const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        windowsHide: true,
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
@@ -3328,6 +3527,7 @@ test(
 
 #Include ${includes}\app_util.ahk
 #Include ${includes}\jobs.ahk
+#Include ${includes}\app_paths.ahk
 
 Expect(actual, expected, label) {
     if (actual = expected)
@@ -3336,12 +3536,20 @@ Expect(actual, expected, label) {
     ExitApp(1)
 }
 
+Fail(message) {
+    FileAppend(message, "*", "UTF-8")
+    ExitApp(1)
+}
+
+OnError((err, mode) => Fail(err.Message " " err.Extra " " err.Stack))
 ; Loaded lists can still contain old and custom rules, including comma-only rules.
 patterns := JobManager.TranscriptFillerPatterns([
     "ага", "угу", "ну да", "нет", "эм", { phrase: "да", commaMid: true, word: false }
 ])
 numbers := "три пятнадцать три двадцать три двадцать пять"
 Expect(JobManager.RemoveTranscriptDuplicateRepeats(numbers), numbers, "spoken number sequence")
+for value in ["Код AB120 AB120.", "По 120 по 120.", "На сто на сто.", "Минус минус пять."]
+    Expect(JobManager.RemoveTranscriptDuplicateRepeats(value), value, "preserve quantities and codes")
 Expect(JobManager.RemoveTranscriptDuplicateRepeats("это удобно это удобно"), "это удобно", "ordinary duplicate phrase")
 context := {
     fillerPatterns: patterns, autocorrectRules: [], punctuationCommaRules: [],
@@ -3349,7 +3557,9 @@ context := {
     hotstringCanonicalSet: Map()
 }
 for reply in ["Да.", "Нет.", "Ага.", "Угу.", "Хорошо.", "Понятно."] {
-    Expect(JobManager.CleanSonaText(reply, context), reply, "standalone reply")
+    expected := reply = "Угу." || reply = "Ага." ? "" : reply
+    Expect(JobManager.CleanSonaText(reply, context), expected, "standalone reply with enabled filler rules")
+    Expect(JobManager.RemoveTranscriptFillersFromList(reply, []), reply, "standalone reply without rules")
     record := { timeLine: "00:00:02,000 --> 00:00:11,000", text: reply }
     kept := JobManager.FilterHallucinatedSubtitleRecords([record], &removed)
     Expect(kept.Length, 1, "reply with a long interval")
@@ -3367,11 +3577,152 @@ for reply in ["Да.", "Нет.", "Ага.", "Угу.", "Хорошо.", "Пон
         Expect(kept[1].timeLine, copies[1].timeLine, "reply timecode")
     }
 }
-Expect(JobManager.CleanSonaText("Респондент: Ага, я понял.", context), "Респондент: Ага, я понял.", "speaker and reply")
+for pair in [
+    ["Да-да-да. Если мы успеем, то сможем приехать завтра. Да-да, да, уже после обеда.", 1],
+    ["Мы согласны мы согласны мы согласны мы согласны мы согласны. Уточним дату чуть позже на встрече.", 0],
+    ["Так так так так так так так так так так. Уточним дату чуть позже на встрече.", 0]
+] {
+    record := { timeLine: "00:00:01,000 --> 00:00:07,000", text: pair[1] }
+    kept := JobManager.FilterHallucinatedSubtitleRecords([record], &removed)
+    Expect(kept.Length, pair[2], "overlapping repetition coverage")
+    Expect(removed, 1 - pair[2], "repetition removal count")
+    if kept.Length
+        Expect(kept[1].text, pair[1], "preserve the words between separate acknowledgements")
+}
+Expect(JobManager.CleanSonaText("Респондент: Ага, я понял.", context), "Респондент: Я понял.", "speaker and reply")
 Expect(JobManager.CleanSonaText("Я, да, видел.", context), "Я, да, видел.", "comma-delimited reply")
 Expect(JobManager.CleanSonaText("Эм, нет, мы не поедем.", context), "Нет, мы не поедем.", "filler and negation")
 Expect(JobManager.CleanSonaText("Мы, ага, работаем здесь.", context), "Мы работаем здесь.", "parenthetical hesitation")
-Expect(JobManager.CleanSonaText("Угу. Вот этот вариант.", context), "Угу. Вот этот вариант.", "answer and pointing gesture")
+Expect(JobManager.CleanSonaText("Угу. Вот этот вариант.", context), "Вот этот вариант.", "keep the pointing gesture")
+for pair in [
+    ["Угу. Потому что это ж кратковременный эффект.", "Потому что это же кратковременный эффект."],
+    ["Угу. 18+ — просто молодежь.", "18+ — просто молодежь."],
+    ["Улучшаем настроение. Угу, игривое, угу.", "Улучшаем настроение. Игривое."],
+    ["Ага, игривое, угу.", "Игривое."],
+    ["В основе джаз, угу, альтернатива и техно.", "В основе джаз, альтернатива и техно."],
+    ["Мы, угу, ага, пробовали.", "Мы пробовали."],
+    ["Когда дети заняты, угу, мы гуляем.", "Когда дети заняты, мы гуляем."],
+    ["Ответили «так, угу, точно».", "Ответили «так, угу, точно»."],
+    ["Ага, угу. Мы уже решили.", "Мы уже решили."],
+    ["Угу, я ж не знал.", "Я же не знал."],
+    ["Да, угу, хорошо.", "Да, хорошо."],
+    ["Всё ясно? Да, угу, ага, люди ж это видят.", "Всё ясно? Да, люди же это видят."],
+    ["Да, ага, как же!", "Да, ага, как же!"],
+    ["Он ответил «да, угу, понятно».", "Он ответил «да, угу, понятно»."],
+    ["Если б я знал, я б пришёл.", "Если бы я знал, я бы пришёл."],
+    ["Угу? Ага!", ""],
+    ["Угу-угу. Да. Ага-ага.", "Да."],
+    ["неважно 19 века. Угу.", "неважно XIX века."],
+    ["Продолжим? Ага. Сейчас другие вопросы. Угу", "Продолжим? Сейчас другие вопросы."],
+    ["Учатся угу", "Учатся"],
+    ["Угу, именно когда серые будни, угу, угу.", "Именно когда серые будни."],
+    ["«Угу» — это слово. Угу.", "«Угу» — это слово."],
+    ["подойдет" Chr(34) ". Угу, угу, понял.", "подойдет" Chr(34) ". Понял."],
+    ["Он сказал " Chr(34) "угу" Chr(34) ". Угу.", "Он сказал " Chr(34) "угу" Chr(34) "."],
+    ["Ага, я говорил «ну, угу, точно».", "Я говорил «ну, угу, точно»."],
+    ["Слово угу. Ага.", "Слово угу."],
+    ["В вагоне Ольга и подруга Ага-Хана.", "В вагоне Ольга и подруга Ага-Хана."],
+    ["Ага, как же!", "Ага, как же!"],
+    ["Он сказал «угу».", "Он сказал «угу»."],
+    ["Буква ж, группа Б, код 6 б.", "Буква ж, группа Б, код 6 б."]
+] {
+    cleaned := JobManager.CleanSonaText(pair[1], context)
+    Expect(cleaned, pair[2], "spoken particles and acknowledgements")
+    Expect(JobManager.CleanSonaText(cleaned, context), cleaned, "repeated cleanup")
+}
+Expect(JobManager.RemoveTranscriptFillersFromList("Угу. Я понял.", ["эм"]), "Угу. Я понял.", "disabled acknowledgement rule")
+Expect(JobManager.RemoveTranscriptFillersFromList("Я, угу, думаю, ага, что да.", ["эм"]),
+    "Я, угу, думаю, ага, что да.", "disabled acknowledgements in the middle")
+Expect(JobManager.RemoveTranscriptFillersFromList("Ага. Угу.", ["угу"]), "Ага.", "independent acknowledgement rules")
+Expect(JobManager.RemoveTranscriptFillersFromList("Угу, я, угу, работаю, угу.", [{phrase:"угу", commaMid:true, word:false}]),
+    "Угу, я работаю, угу.", "mid-comma option only")
+for pair in [
+    ["В четырнадцатом веке и в XXI-м веке.", "В XIV веке и в XXI веке."],
+    ["Это поэт — 19 века.", "Это поэт — XIX века."],
+    ["В течение 19 века.", "В течение XIX века."],
+    ["К концу девятнадцатого столетия.", "К концу XIX столетия."],
+    ["В двадцать первом веке.", "В XXI веке."],
+    ["В начале 2-го века.", "В начале II века."],
+    ["С 18-го века до 20-го века.", "С XVIII века до XX века."],
+    ["В 19-20 веках.", "В XIX–XX веках."],
+    ["На рубеже 19 и 20 веков.", "На рубеже XIX и XX веков."],
+    ["В конце 19 — начале 20 века.", "В конце XIX — начале XX века."],
+    ["С 18 по 19 век.", "С XVIII по XIX век."],
+    ["150-ти летие компании.", "150-летие компании."],
+    ["На рубеже XVIII—ХIХ веков.", "На рубеже XVIII–XIX веков."],
+    ["В 10-20-х годах ХХ-го века.", "В 10–20-х годах XX века."],
+    ["В 90-ых годах, в 2008-м году, в 2021-м.", "В 90-х годах, в 2008 году, в 2021-м."],
+    ["До 25-го февраля 2020-го года.", "До 25 февраля 2020 года."],
+    ["В 3-м квартале 2025 года.", "В III квартале 2025 года."],
+    ["Дети от 14-ти лет, 30-тиградусная жара.", "Дети от 14 лет, 30-градусная жара."]
+] {
+    normalized := JobManager.CleanSonaText(pair[1], context)
+    Expect(normalized, pair[2], "transcript number")
+    Expect(JobManager.CleanSonaText(normalized, context), normalized, "reprocessing numbers")
+}
+for value in ["2 века назад.", "Прошло 3 века.", "Спустя 19 веков.", "В течение 2-3 веков.", "1/2 века.", "3,5 века.",
+    "Первый раз за два столетия.", "Не первый век.", "Разрез века.", "В 19 лет.", "На 45-м квартале.",
+    "В 3-м квартале города.", "5-го числа.", "С 10-го по 14-е.", "Код A19 века.", "В 2025-м.", "XXI век."]
+    Expect(JobManager.NormalizeTranscriptNumbers(value), value, "keep durations, addresses, codes and ordinary numbers")
+for pair in [["Поэт 19", "века.", "Поэт XIX"], ["Спустя 2", "века.", "Спустя 2"], ["Код 19.", "Века.", "Код 19."]] {
+    cues := [{timeLine:"00:00:01,000 --> 00:00:02,000", text:pair[1]}, {timeLine:"00:00:02,020 --> 00:00:03,000", text:pair[2]}]
+    JobManager.ApplyReliableSubtitleBoundaryCommas(cues, context)
+    Expect(cues[1].text, pair[3], "century split over adjacent cues")
+    Expect(cues[2].text, pair[2], "century noun stays in its own cue")
+}
+record := JobManager.PolishSrtBlock(["1", "02:18:20,500 --> 02:18:23,940", "неважно 19", "века. Угу."], &changed, &removed, context)
+Expect(record.text, "неважно XIX века.", "polish multiline cue")
+Expect(record.timeLine, "02:18:20,500 --> 02:18:23,940", "retain timecode")
+Expect(changed && !removed, true, "keep content next to an acknowledgement")
+record := JobManager.PolishSrtBlock(["2", "02:18:24,000 --> 02:18:25,000", "Ага. Угу."], &changed, &removed, context)
+Expect(removed && changed && record = "", true, "omit an empty reaction cue")
+for pair in [
+    ["бренд может Показать, что действительно понимает вас.", "бренд может показать, что действительно понимает вас."],
+    ["Можно Понять, что за продукт.", "Можно понять, что за продукт."],
+    ["Он мог бы Объяснить и Показать.", "Он мог бы объяснить и показать."],
+    ["Чтобы Расслабиться, надо Отдохнуть.", "Чтобы расслабиться, надо отдохнуть."],
+    ["Мы не будем Обсуждать это.", "Мы не будем обсуждать это."],
+    ["Они хотят Помочь.", "Они хотят помочь."],
+    ["Нужно Найти ответ.", "Нужно найти ответ."],
+    ["Можно Стать лучше и Открыть дело.", "Можно стать лучше и открыть дело."],
+    ["Я вас попрошу Разделить эти упаковки.", "Я вас попрошу разделить эти упаковки."]
+] {
+    actual := JobManager.CleanSonaText(pair[1], context)
+    if !(actual == pair[2]) || !(JobManager.CleanSonaText(actual, context) == actual)
+        Fail("Unexpected infinitive case: " pair[1] " -> " actual)
+}
+for value in ["Показать пример?", "Он может. Показать вам?", "Может, Показать?", "Он может «Показать».",
+    "Песня «Он может Показать больше».", "Это может Сеть.", "Он может Пять раз.", "Это может Мать.",
+    "Мне нужна Печать.", "Это может Память.", "Он может ПОКАЗАТЬ пример.", "Он может Показать.рф",
+    "Это может Настя.", "Может Москва?", "Может Gorilla?", "Нужно Открыть-файл.", "Я нажал Показать.",
+    "Это может Кровать.", "Он может Показать42.", "Может ПоказатьТекст.", "И Выбрать можно?"] {
+    actual := JobManager.CleanSonaText(value, context)
+    if !(actual == value)
+        Fail("Unexpected change of case: " value " -> " actual)
+}
+for pair in [
+    ["бренд может", "Показать, что это важно.", "показать, что это важно."],
+    ["В фильме «Он может", "Показать пример»", "Показать пример»"],
+    ["важно сделать следующий шаг и", "Выбрать свое дело.", "выбрать свое дело."],
+    ["Он может.", "Показать пример?", "Показать пример?"],
+    ["Решили взять Настю и", "Алю.", "Алю."]
+] {
+    cues := [{timeLine:"00:00:01,000 --> 00:00:02,000", text:pair[1]}, {timeLine:"00:00:02,020 --> 00:00:03,000", text:pair[2]}]
+    prepared := JobManager.PrepareSubtitleRecordsForPlayback(cues, context, false)
+    if !(prepared[1].text == pair[1]) || !(prepared[2].text == pair[3]) || !(prepared[2].timeLine == cues[2].timeLine)
+        Fail("Unexpected case across cues: " pair[1] " / " prepared[2].text)
+}
+context.hotstringCanonicalSet["показать"] := true
+if !(JobManager.CleanSonaText("Бренд может Показать.", context) == "Бренд может Показать.")
+    Fail("Changed protected dictionary name")
+context.hotstringCanonicalSet.Delete("показать")
+for scenario in [["00:00:03,400", false, ""], ["00:00:02,020", true, ""], ["00:00:02,020", false, ":"]] {
+    cues := [{timeLine:"00:00:01,000 --> 00:00:02,000", text:"Он может", boundary:{separator:scenario[3], tail:"может"}},
+        {timeLine:scenario[1] " --> 00:00:05,000", text:"Показать пример?", boundary:{startsSpeakerTurn:scenario[2]}}]
+    JobManager.ApplyReliableSubtitleBoundaryCommas(cues, context)
+    if !(cues[2].text == "Показать пример?")
+        Fail("Verb crossed a sentence or turn boundary")
+}
 Expect(JobManager.CleanSonaText("Вот эти вот линзы удобные.", context), "Вот эти линзы удобные.", "duplicate demonstrative")
 Expect(JobManager.CleanSonaText("Вот так вот.", context), "Вот так вот.", "standalone emphatic reply")
 Expect(JobManager.CleanSonaText("Я вот на этих выходных был дома.", context),
@@ -3383,14 +3734,201 @@ Expect(JobManager.CleanSonaText("Мы не согласны, мы не согл�
 Expect(JobManager.CleanSonaText("Мы не согласны мы не согласны.", context),
     "Мы не согласны.", "verbatim ASR duplicate without a separator")
 Expect(JobManager.CleanSonaText("Я бы хотел... Можно позже?", context), "Я бы хотел… Можно позже?", "ellipsis")
+context.fillerPatterns := JobManager.TranscriptFillerPatterns(JobManager.DefaultTranscriptFillerPhrases())
+; Exercise the same upgrade as an existing Transcriber profile, in the temporary harness.
+DirCreate(AppPaths.UserDataDir())
+fillerFile := JobManager.TranscriptFillerPhrasesPath()
+custom := "; my list" Chr(13) Chr(10) "как бы" Chr(9) "[m]" Chr(13) Chr(10) "прям скажем"
+FileAppend("прям" Chr(13) Chr(10) custom, fillerFile, "UTF-8")
+stored := context.Clone()
+stored.fillerPatterns := JobManager.TranscriptFillerPatterns()
+if !(FileRead(fillerFile, "UTF-8") == custom)
+    Fail("Retiring the old particle rule changed other settings")
+if !(JobManager.CleanSonaText("Я, прям, устал.", stored) == "Я прямо устал.")
+    Fail("Legacy profile still drops the particle")
+JobManager.WriteTranscriptFillerPhrases([{phrase:"прям", commaMid:true, word:false}])
+if !(JobManager.RemoveTranscriptFillers("Я, прям, устал.") == "Я устал.")
+    Fail("A custom comma-only filler must still work")
+
+context.russianHyphenatedRules := JobManager.RussianHyphenatedWordRules()
+for pair in [
+    ["Че там? Ну чё ещё?", "Что там? Что ещё?"],
+    ["Чё происходит? Че вы имеете в виду?", "Что происходит? Что вы имеете в виду?"],
+    ["На что похоже? Похоже на че? Чё нибудь знакомое?", "На что похоже? Похоже на что? Что-нибудь знакомое?"],
+    ["Чё-то знакомое. Купил че-нибудь или чё-либо ещё?", "Что-то знакомое. Купил что-нибудь или что-либо ещё?"],
+    ["Че они там делают? Я не помню, че я пью.", "Что они там делают? Я не помню, что я пью."],
+    ["А че хорошего? Чё вы выбрали?", "А что хорошего? Что вы выбрали?"],
+    ["Респондент: Чё ты хочешь?", "Респондент: Что ты хочешь?"],
+    ["А че это за бренд? Ты чё, серьёзно?", "А что это за бренд? Ты что, серьёзно?"],
+    ["Кто че пьет, кто чё хочет.", "Кто что пьет, кто что хочет."],
+    ["Знаете че, если чё, спросите.", "Знаете что, если что, спросите."],
+    ["Чё? ЧЁ ДЕЛАТЬ?", "Что? ЧТО ДЕЛАТЬ?"],
+    ["Не знаю, че сказать. А чё бы ты выбрал?", "Не знаю, что сказать. А что бы ты выбрал?"],
+    ["И че? Че Гевара. А че было дальше?", "И что? Че Гевара. А что было дальше?"],
+    ["Слово «че» и вопрос «Чё там?». А че у нас?", "Слово «че» и вопрос «Чё там?». А что у нас?"],
+    ["Я понимаю, что вроде как цель была, чтоб солнечные очки носить, да?",
+        "Я понимаю, что вроде как цель была, чтобы солнечные очки носить, да?"],
+    ["Чтоб это прям получилось.", "Чтобы это прямо получилось."],
+    ["ЧТОБ ВСЁ БЫЛО ПРЯМ ОТЛИЧНО.", "ЧТОБЫ ВСЁ БЫЛО ПРЯМО ОТЛИЧНО."],
+    ["Прям хороший продукт, мне прям понравилось.", "Прямо хороший продукт, мне прямо понравилось."],
+    ["Я, прям, устал. Прям, очень сильно.", "Я прямо устал. Прямо очень сильно."],
+    ["Прям-таки удивительно. Это прям таки чудо.", "Прямо-таки удивительно. Это прямо-таки чудо."],
+    ["Мне прям… Ну, чтоб наверняка.", "Мне прямо… Чтобы наверняка."],
+    ["Он был прям со мной, я прям удивилась.", "Он был прям со мной, я прямо удивилась."],
+    ["Слово «чтоб» я прям запомнил.", "Слово «чтоб» я прямо запомнил."]
+] {
+    actual := JobManager.CleanSonaText(pair[1], context)
+    if !(actual == pair[2]) || !(JobManager.CleanSonaText(actual, context) == actual)
+        Fail("Unstable or incorrect expansion: " pair[1] " -> " actual)
+}
+for value in ["Что бы мне надеть?", "Он был прям и честен.", "Он честен и прям.",
+    "Че Гевара был врачом.", "Это портрет Че Гевары.", "Я читал про че гевару.",
+    "Эрнесто Че. На ЧЕ по футболу.", "Показывали на Че.", "Я смотрю телеканал Че.",
+    "Буква че там лишняя.", "Че ты молчишь?", "Чё ты смеёшься?", "С чего бы?",
+    "Мне для че-то нужно. Чё-то не хватает.", "Без чё-нибудь нового.", "Из-за чё? Насчет че там говорили?",
+    "Че-то.рф, че-то_1, x-че-нибудь, че-нибудь-другое.",
+    "Чем ещё? Вечер, чек, печенье.", "Че-Гевара. ЧЕ-2024. Код че_2.",
+    "Сайт че.рф, почта че@example.org и адрес example.org/че?а=1.",
+    "Путь прям.", "Он всегда прям.", "Угол прям, как и раньше.", "Он прям в своих суждениях.",
+    "Человек упрям. Прямой путь прямо к дому.", "Она сказала «прям». Слово чтоб.",
+    "Адрес прям.рф или сайт/чтоб. Код А-прям и чтоб_2."] {
+    actual := JobManager.CleanSonaText(value, context)
+    if !(actual == value)
+        Fail("Expansion changed a grammatical form, literal or identifier: " value " -> " actual)
+}
+Expect(JobManager.RemoveTranscriptFillersFromList("Ну да, ну я понял.", ["угу"]),
+    "Ну да, ну я понял.", "disabling the hesitation keeps it intact")
+Expect(JobManager.RemoveTranscriptFillersFromList("Ну я, ну, понял, ну.", [{phrase:"ну", commaMid:true, word:false}]),
+    "Ну я понял, ну.", "respect the comma-only rule")
+record := JobManager.PolishSrtBlock(["1", "00:00:01,000 --> 00:00:02,000", "ну"], &changed, &removed, context)
+if !removed || !changed || IsObject(record)
+    Fail("A hesitation alone should not leave an empty cue")
+for pair in [["Кофе, чай, угу, угу,", "сок.", "Кофе, чай,"], ["Мы, угу,", "обсудили.", "Мы"],
+    ["Кофе, чай, ну,", "сок.", "Кофе, чай,"], ["Мы, ну,", "обсудили.", "Мы"],
+    ["Да, ну", "это нелогично.", "Да,"]] {
+    first := JobManager.PolishSrtBlock(["1", "00:00:01,000 --> 00:00:02,000", pair[1]], &changed, &removed, context)
+    JobManager.ApplyReliableSubtitleBoundaryCommas([first, {timeLine:"00:00:02,000 --> 00:00:03,000", text:pair[2]}], context)
+    Expect(first.text, pair[3], "list and hesitation commas at the end of a cue")
+}
+for pair in [
+    ["Поэтому доска уже", "ну понадобилась мне.", "понадобилась мне."],
+    ["Я не знаю,", "ну че там внутри.", "что там внутри."],
+    ["Я хотел", "ну чтоб всё получилось.", "чтобы всё получилось."],
+    ["Мне", "ну прям понравилось.", "прямо понравилось."],
+    ["Нужна доска.", "ну понадобилась мне.", "Понадобилась мне."],
+    ["Я видел", "ну Настю.", "Настю."],
+    ["Продолжим", "Респондент: Ну я готов.", "Респондент: Я готов."]
+] {
+    first := JobManager.PolishSrtBlock(["1", "00:00:01,000 --> 00:00:02,000", pair[1]], &changed, &removed, context)
+    second := JobManager.PolishSrtBlock(["2", "00:00:02,310 --> 00:00:04,000", pair[2]], &changed, &removed, context)
+    result := JobManager.PrepareSubtitleRecordsForPlayback([first, second], context, false)
+    if !(result[2].text == pair[3])
+        Fail("Case after a pause at a subtitle boundary: " result[2].text " (expected " pair[3] ")")
+}
+for pair in [
+    ["Поэтому я прям", "услышал это.", "Поэтому я прямо"],
+    ["Че", "за бренд?", "Что"],
+    ["А если чё,", "мы позвоним.", "А если что,"],
+    ["Че", "Гевара.", "Че"],
+    ["Че", "Респондент: там?", "Че"],
+    ["Он был прям", "и честен.", "Он был прям"],
+    ["Он прям", "Респондент: совсем другой.", "Он прям"],
+    ["Идите прям,", "потом налево.", "Идите прямо,"]
+] {
+    first := JobManager.PolishSrtBlock(["1", "00:00:01,000 --> 00:00:02,000", pair[1]], &changed, &removed, context)
+    second := JobManager.PolishSrtBlock(["2", "00:00:02,100 --> 00:00:04,000", pair[2]], &changed, &removed, context)
+    result := JobManager.PrepareSubtitleRecordsForPlayback([first, second], context, false)
+    if !(result[1].text == pair[3]) || !(result[2].text == pair[2])
+        Fail("Expansion across subtitle boundary: " result[1].text " / " result[2].text)
+}
+for pair in [
+    ["Как заметили вообще, ну я сижу, смотрю в доску, ничего не вижу.",
+        "Как заметили вообще, я сижу, смотрю в доску, ничего не вижу."],
+    ["2015, ну да, я помню.", "2015, да, я помню."],
+    ["Я, ну то есть, говорю.", "Я, то есть, говорю."],
+    ["Ну да. Ну нет, ну я не знаю.", "Да. Нет, я не знаю."],
+    ["Не, ну тоже засчитывается.", "Не, тоже засчитывается."],
+    ["Да ну, я этого не знал.", "Да, я этого не знал."],
+    ["Ну, ну я, ну, думаю, ну.", "Я думаю."],
+    ["Угу. Ну-у, игривое, ну, угу.", "Игривое."],
+    ["Респондент: Ну я сижу.", "Респондент: Я сижу."],
+    ["Ну... я зашел в, ну, магазин.", "Я зашел в магазин."],
+    ["Ну я сказал «ну, попробуем». Ну, конечно.", "Я сказал «ну, попробуем». Конечно."],
+    ["Ну я вернусь через минуту.", "Я вернусь через минуту."],
+    ["Э-э, дай подумать.", "Дай подумать."],
+    ["Я, э-э, думаю, что успеем.", "Я думаю, что успеем."],
+    ["Мы, м-м-м, начали.", "Мы начали."],
+    ["Мы зашли в, эм, магазин.", "Мы зашли в магазин."],
+    ["Я, это самое, думаю, что пора.", "Я думаю, что пора."],
+    ["Я думаю, что, ну, это важно.", "Я думаю, что это важно."],
+    ["Ну, мы начали в мае.", "Мы начали в мае."],
+    ["Хорошо. Ну, скажем так, мы готовы.", "Хорошо. Мы готовы."],
+    ["Верно? Так сказать, это пример.", "Верно? Это пример."],
+    ["Книги и т. д., включая журналы.", "Книги и т. д., включая журналы."],
+    ["Модератор: Ну, мы уже начали.", "Модератор: Мы уже начали."],
+    ["Короче, я согласен.", "Я согласен."],
+    ["Мы мы уже обсуждали это.", "Мы уже обсуждали это."],
+    ["Я хоте… я хотел спросить.", "Я хотел спросить."],
+    ["П-п-потом, во вторник… нет, в среду.", "Потом, во вторник… нет, в среду."]
+] {
+    actual := JobManager.CleanSonaText(pair[1], context)
+    if !(actual == pair[2]) || !(JobManager.CleanSonaText(actual, context) == actual)
+        Fail("Cleanup should be stable: " pair[1] " -> " actual)
+}
+for value in ["Как бы не опоздать?", "Э, ты куда?", "М-м, вкусно!", "Ну и что?", "Ну-ка, покажите.",
+    "Ну и ну!", "Да ну!", "Ну его!", "Мультфильм «Ну, погоди!».", "Слово ну.",
+    "Сайт ну.рф и текст/ну. Не меняем слово внутри минуты.",
+    "М-м-м, вкусно!", "Как бы, например, не опоздать?", "Это самое важное.",
+    "Это крепление типа крючка.", "Вот ваш договор.", "Значит, вы согласны?", "Текст короче на треть.",
+    "Короче, чем ожидалось.", "Нет, нет, нет!", "Очень-очень важно.", "Я сказал «ну».", "Э-класс.", "Что?!"] {
+    actual := JobManager.CleanSonaText(value, context)
+    if !(actual == value)
+        Fail("Meaningful speech changed: " value " -> " actual)
+}
+context.hotstringStyleRules := []
+for canonical in ["Flash", "up", "Flash Up", "Red Bull"] {
+    for form in JobManager.TranscriptVariantsFromHotstring("", canonical, Map())
+        context.hotstringStyleRules.Push(JobManager.TranscriptStyleRule(canonical, form))
+}
+for value in ["флэш ап", "Флеш-Ап", "Flash Up", "флешап"] {
+    actual := JobManager.ApplyTranscriptStyle(value ", редбул и Flash Up.", context)
+    if !(actual == "Flash Up, Red Bull и Flash Up.")
+        Fail("Partial brand override: " actual)
+}
+for order in [["Wolt", "Volt"], ["Volt", "Wolt"]] {
+    rules := []
+    seen := Map()
+    for name in order
+        JobManager.AddTranscriptStyleRule(rules, seen, name, "[вВ]олт")
+    context.hotstringStyleRules := rules
+    if !(JobManager.ApplyTranscriptStyle("Волт и волт.", context) == "Волт и волт.")
+        Fail("Ambiguous variant should stay unchanged")
+    JobManager.AddTranscriptStyleRule(rules, seen, "Wolt", "волт", true)
+    if !(JobManager.ApplyTranscriptStyle("волт", context) == "Wolt")
+        Fail("Manual variant must resolve a tie")
+}
+for scenario in [["00:00:02,400", false, "Up, пожалуйста."], ["00:00:05,000", false, "ап, пожалуйста."],
+    ["00:00:02,400", true, "ап, пожалуйста."]] {
+    records := [{ timeLine: "00:00:00,100 --> 00:00:01,000", text: "Там Flash" },
+        { timeLine: scenario[1] " --> 00:00:06,300", text: "ап, пожалуйста.", boundary: { startsSpeakerTurn: scenario[2] } }]
+    JobManager.RestoreNamesAcrossCues(records, Map("flash ап", "Flash Up"))
+    if !(records[2].text == scenario[3]) || !(records[1].text == "Там Flash")
+        Fail("Name across subtitle boundary: " records[2].text)
+}
 Expect(JobManager.FilterHallucinatedSubtitleRecords([{ timeLine: "00:00:00,000 --> 00:00:09,000", text: "Хм." }]).Length,
     0, "existing noise cleanup")
 ExitApp(0)
 `;
 
     try {
+      fs.mkdirSync(path.join(directory, "resources"));
+      fs.copyFileSync(
+        path.resolve(__dirname, "../resources/russian_word_forms.txt"),
+        path.join(directory, "resources", "russian_word_forms.txt"),
+      );
       fs.writeFileSync(harnessPath, harness, "utf8");
       const result = childProcess.spawnSync(ahkExe, ["/ErrorStdOut", harnessPath], {
+        windowsHide: true,
         cwd: directory,
         encoding: "utf8",
         timeout: 30_000,
@@ -3462,33 +4000,102 @@ test("google window uses dashboard shell bounds and keeps its own topmost behavi
   assert.match(googleSource, /static Preload\(\*\)/u);
   assert.match(googleSource, /PrimeHomePage\(\*\)/u);
   assert.match(googleSource, /PrimeLayoutWhileHidden\(\)/u);
-  assert.match(
-    googleSource,
-    /SWP_HIDEWINDOW[\s\S]*SetVisibleBounds\(guiHwnd, bounds, hiddenFlags\)[\s\S]*Gui\.Show\("Maximize"\)/u,
-  );
-  assert.match(googleSource, /SetTimer\(ObjBindMethod\(this, "SyncWebViewBounds"\), -1\)/u);
-  assert.doesNotMatch(googleSource, /ApplyHiddenShellStyles|PrepareHiddenLayout/u);
+  assert.match(googleSource, /SWP_HIDEWINDOW[\s\S]*SetVisibleBounds\(guiHwnd, bounds, hiddenFlags\)/u);
+  assert.match(googleSource, /PositionHidden\(guiHwnd, bounds\)[\s\S]*Gui\.Show\("Maximize"\)[\s\S]*this\.FocusWebView\(\)/u);
+  assert.doesNotMatch(googleSource, /SetTimer\(.*PrimeHomePage|ApplyHiddenShellStyles|PrepareHiddenLayout/u);
   assert.match(appLaunchSource, /GoogleWindow\.Preload/u);
   assert.match(dashboardSource, /static ApplyShellWindowStyles\(hwnd\)/u);
 });
 
-test("google window click-to-copy injects document script and writes clipboard", () => {
+test("Google accepts an answer only from the current navigation and protects newer clipboard content", () => {
   const googleSource = fs.readFileSync(path.join(dashboardIncludesDir, "google_window.ahk"), "utf8");
 
-  assert.match(googleSource, /AddScriptToExecuteOnDocumentCreated\(this\.ClickToCopyScript\(\)\)/u);
+  assert.match(googleSource, /AddScriptToExecuteOnDocumentCreated\(this\.SearchScript\(\)\)/u);
   assert.match(googleSource, /WebMessageReceived\(ObjBindMethod\(this, "OnWebMessage"\)\)/u);
-  assert.match(googleSource, /IsWebMessageEnabled := true/u);
-  assert.match(googleSource, /static OnWebMessage\(sender, args\)/u);
-  assert.match(googleSource, /InStr\(message, "copy\|"\) != 1/u);
-  assert.match(googleSource, /A_Clipboard := text/u);
-  assert.match(googleSource, /static ClickToCopyScript\(\)/u);
-  assert.match(googleSource, /chrome\.webview\.postMessage\('copy\|' \+ encodeURIComponent\(text\)\)/u);
-  assert.match(googleSource, /caretRangeFromPoint|caretPositionFromPoint/u);
-  assert.match(googleSource, /#searchform/u);
-  assert.match(googleSource, /#gb/u);
-  assert.match(googleSource, /isModifierBypass|event\.ctrlKey/u);
-  assert.match(googleSource, /didDrag/u);
-  assert.match(googleSource, /getSelection\(\)/u);
+  assert.match(googleSource, /AreHostObjectsAllowed := false/u);
+  assert.match(googleSource, /!this\.isVisible \|\| !this\.IsSearchPage\(args\.Source\)/u);
+  assert.match(googleSource, /Hide\(finishHintSession := false\) \{\s*this\.CancelRequest\(\)/u);
+  assert.match(googleSource, /parts\[2\] != pending\.navId[\s\S]*pending\.clipboard != DllCall\("GetClipboardSequenceNumber"[\s\S]*A_Clipboard := text/u);
+  assert.match(googleSource, /A_Clipboard == text[\s\S]*NotificationCenter\.Show\(title, text, "success"[\s\S]*if NotificationSettings\.TaskSoundsEnabled\(\)\s+try TaskNotificationSound\.Play\(AppPaths\.TaskSoundPath\("clipboard-copy"\)\)/u);
+  const empty = googleSource.slice(googleSource.indexOf("static NothingCopied"), googleSource.indexOf("static OnWebMessage"));
+  assert.match(empty, /NotificationCenter\.Show\("Ничего не скопировано"/u);
+  assert.doesNotMatch(empty, /PlaySound|TaskSound|A_Clipboard :=/u);
+  // Browser selection is allowed on failure. Mouse handlers and scripted copies are not.
+  assert.doesNotMatch(googleSource, /ClickToCopyScript|caretRangeFromPoint|postMessage\('copy\||execCommand\(|clipboard\.write|addEventListener\('(?:copy|click|mouse|pointer)/iu);
+});
+
+test("Google tracks a replacement document only for the same query and rejects stale clipboard replies", (t) => {
+  const ahk = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  if (process.platform !== "win32" || !fs.existsSync(ahk)) return t.skip("AutoHotkey is required");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-google-nav-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "google.ahk");
+  const google = fs.readFileSync(path.join(dashboardIncludesDir, "google_window.ahk"), "utf8");
+  const fixture = String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${path.join(dashboardIncludesDir, "dashboard.ahk")}
+${google.replace("#Include <WebView2>", "#Include " + path.resolve(__dirname, "../lib/WebView2.ahk"))}
+OnError((err, *) => ExitApp(99))
+GoogleWindow.window := {Gui: {Title: ""}, Navigate: (self, url) => url}
+GoogleWindow.isVisible := true
+StartRequest(ai := true) {
+    GoogleWindow.Submit("Алия + Сан & Ко", ai)
+    url := GoogleWindow.request.url
+    GoogleWindow.OnNavigationStarting(0, {NavigationId: 41, Uri: url})
+    return url
+}
+Navigate(url, user := false, id := 42) {
+    GoogleWindow.OnNavigationStarting(0, {NavigationId: id, Uri: url, IsUserInitiated: user})
+}
+Reply(url, text) {
+    GoogleWindow.OnWebMessage({Source: url}, {Source: url, TryGetWebMessageAsString: (self) => text})
+}
+first := StartRequest()
+next := StrReplace(first, "%20", "+") "&source=test&"
+Navigate(next)
+if !GoogleWindow.request || GoogleWindow.request.navId != 42
+    ExitApp(1)
+Reply(first, "empty|41|missing")
+if !GoogleWindow.request
+    ExitApp(2)
+GoogleWindow.request.clipboard := -1
+Reply(next, "answer|42|Тест")
+if GoogleWindow.request || !InStr(GoogleWindow.window.Gui.Title, "Буфер уже изменился")
+    ExitApp(3)
+for target in [next "&q=other", next "&udm=50", next "&tbm=isch", StrReplace(next, "udm=50", "udm=2")
+    , StrReplace(next, "%2B", "+"), "https://www.google.com/search?q=other", "https://www.google.com/"] {
+    StartRequest()
+    Navigate(target)
+    if GoogleWindow.request
+        ExitApp(4)
+}
+StartRequest()
+Navigate(next, true)
+if GoogleWindow.request
+    ExitApp(5)
+StartRequest()
+Navigate(next)
+Navigate("https://www.google.com/sorry/index", false, 42)
+if GoogleWindow.request || !InStr(GoogleWindow.window.Gui.Title, "проверку")
+    ExitApp(6)
+StartRequest(false)
+Navigate(next)
+if GoogleWindow.request
+    ExitApp(7)
+StartRequest()
+Reply("https://www.google.com/search?q=other&udm=50", "empty|41|ambiguous")
+if GoogleWindow.request || !InStr(GoogleWindow.window.Gui.Title, "Страница изменилась")
+    ExitApp(8)
+url := StartRequest()
+Reply(url, "empty|41|selected")
+if GoogleWindow.request || !InStr(GoogleWindow.window.Gui.Title, "Ничего не скопировано") || !InStr(GoogleWindow.window.Gui.Title, "Ctrl+C")
+    ExitApp(9)
+ExitApp(0)
+`;
+  fs.writeFileSync(script, "\uFEFF" + fixture, "utf8");
+  const run = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { windowsHide: true, timeout: 10000, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
 test("google hint search hotkey opens google search for the visible inline completion", () => {
@@ -3612,6 +4219,47 @@ test("whitespace visualizer hides single spaces and counts runs of two or more",
   assert.doesNotMatch(settingsCssSource, /\.space-visual-space-run\.is-pair/u);
 });
 
+test("a long subtitle preview survives the normal watchdog and only delivers a current result", {
+  skip: process.platform !== "win32" || !fs.existsSync(path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe")),
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typemate-preview-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, "preview.ahk");
+  fs.writeFileSync(script, String.raw`#Requires AutoHotkey v2
+#NoTrayIcon
+#Warn VarUnset, Off
+#Include ${dashboardIncludesDir}\dashboard_bridge.ahk
+class Dashboard {
+    static newJobFromFilePending := false
+    static delay := 0
+    static Run(bridge, action, arg) {
+        bridge.dashboardActionStartedTick := A_TickCount - Dashboard.delay
+        bridge.WatchDashboardActionTimeout()
+        return {ok: true, message: "table"}
+    }
+}
+class AppErrorHandler {
+    static Report(*) => 0
+}
+DashboardBridge.DefineProp("ExecuteDashboardAction", {Call: Dashboard.Run.Bind(Dashboard)})
+DashboardBridge.DefineProp("PostSettingsActionResult", {Call: (bridge, result) => FileAppend("waiting ", "*")})
+DashboardBridge.DefineProp("FinishDashboardActionResult", {Call: (bridge, result, action) => FileAppend(result.ok ? result.message : "timeout", "*")})
+for elapsed in [35000, 700000] {
+    Dashboard.delay := elapsed
+    DashboardBridge.QueueDashboardAction("previewSubtitlePreparation", "test")
+    SetTimer(DashboardBridge.dashboardActionCallback, 0)
+    DashboardBridge.RunQueuedDashboardAction()
+    if DashboardBridge.dashboardActionPending
+        ExitApp(1)
+}
+ExitApp(0)
+`, "utf8");
+  const ahk = path.join(process.env.ProgramFiles || "C:\\Program Files", "AutoHotkey", "v2", "AutoHotkey64.exe");
+  const result = childProcess.spawnSync(ahk, ["/ErrorStdOut", script], { cwd: dir, windowsHide: true, timeout: 8000, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+  assert.equal(result.stdout, "waiting tabletimeout");
+});
+
 test("hotstring group sync removes lines without Array.Sort", () => {
   const editorSource = fs.readFileSync(path.join(dashboardIncludesDir, "hotstring_editor.ahk"), "utf8");
   const bridgeSource = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_bridge.ahk"), "utf8");
@@ -3635,4 +4283,54 @@ test("hotstring edit lookup scopes entry ids by category", () => {
   );
   assert.match(hotstringsSource, /formatHotstringAbbrList\(entry\.abbrs \|\| \[entry\.abbr\]\)/u);
   assert.match(hotstringsSource, /parseHotstringAbbrList\(row\.dataset\.abbrs/u);
+});
+
+test("recording menus stay inside the viewport and leave their toggle available", () => {
+  const source = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_jobs.ahk"), "utf8");
+  const from = source.indexOf("function jobMenuPlacement(");
+  const to = source.indexOf("function positionJobMenu(", from);
+  const place = new Function(source.slice(from, to) + "\nreturn jobMenuPlacement;")();
+  const scenarios = [
+    { viewport: [1440, 845], anchor: [960, 305], menu: [310, 410] },
+    { viewport: [900, 640], anchor: [790, 300], menu: [310, 430] },
+    { viewport: [860, 600], anchor: [805, 550], menu: [310, 430] },
+    { viewport: [430, 325], anchor: [165, 130], menu: [310, 480] },
+  ];
+  for (const { viewport: [w, h], anchor: [left, top], menu: [width, height] } of scenarios) {
+    const anchor = { left, top, right: left + 38, bottom: top + 38 };
+    const rect = place(anchor, width, height, w, h);
+    const right = rect.left + width;
+    const bottom = rect.top + Math.min(height, rect.maxHeight);
+    assert.ok(rect.left >= 0 && right <= w && rect.top >= 0 && bottom <= h && rect.maxHeight > 0);
+    assert.ok(right <= left || rect.left >= anchor.right || bottom <= top || rect.top >= anchor.bottom);
+    if (w >= 860) assert.ok(rect.maxHeight >= height, "no scrolling when the whole menu fits");
+  }
+});
+
+test("destructive job actions are separate, require confirmation and follow the current recording", () => {
+  const jobs = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_jobs.ahk"), "utf8");
+  const settings = fs.readFileSync(path.join(dashboardIncludesDir, "dashboard_script_settings.ahk"), "utf8");
+  const start = settings.indexOf("function settingConfirmation(");
+  const end = settings.indexOf("\n                }", start);
+  const { jobCardActions, jobCardActionKey, settingConfirmation } = new Function("escapeHtml", [
+    jobs.slice(jobs.indexOf("function jobCardMoreMenu("), jobs.indexOf("function jobCardPreviewHtml(")),
+    jobs.slice(jobs.indexOf("function jobActionButton("), jobs.indexOf("function findJob(")),
+    settings.slice(start, end) + "}",
+    "return { jobCardActions, jobCardActionKey, settingConfirmation };",
+  ].join("\n"))(String);
+  const job = { name: "Тестовая запись", hasSubtitle: true, canDelete: true };
+  for (const kind of ["ready", "queued", "running", "polishing", "polishPaused", "failed", "cancelled", "idle"]) {
+    const [primary, menu] = jobCardActions(job, "one", kind).split("<details");
+    assert.doesNotMatch(primary, /data-action="deleteJob"/u);
+    assert.match(menu, /danger-button[^>]*data-action="deleteJob" data-job-id="one">[^<]+<\/button><\/div><\/details>$/u);
+    const blocked = jobCardActions({ ...job, canDelete: false }, "one", kind);
+    assert.match(blocked, /data-action="deleteJob"[^>]*disabled/u);
+  }
+  const confirm = settingConfirmation("deleteJob", job);
+  assert.equal(confirm.danger, true);
+  assert.ok(confirm.message.includes(job.name));
+  const pending = { ...job, hasSubtitle: false };
+  assert.doesNotMatch(jobCardActions(pending, "one", "running"), /forceJobSubtitleToVlc|exportJobToDesktop/u);
+  assert.notEqual(jobCardActionKey(pending, "running"), jobCardActionKey(job, "running"));
+  assert.notEqual(jobCardActionKey(job, "failed"), jobCardActionKey({ ...job, canResume: true }, "failed"));
 });

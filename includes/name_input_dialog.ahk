@@ -1,5 +1,5 @@
 class NameInputDialog {
-    static shell := ""
+    static shell := {}
 
     static OnShellMessage(message) {
         if IsObject(this.activePromptState) && this.activePromptState.result = ""
@@ -29,7 +29,7 @@ class NameInputDialog {
             referenceHwnd := WinExist("A")
             html := this.Html(index, currentName, suggestions)
             script := this.Script(this.SuggestionsJson(suggestions))
-            dialog := this.shell := this.ReuseDialog(this.shell, html, "", script,
+            dialog := this.ReuseDialog(this.shell, html, "", script,
                 ObjBindMethod(this, "OnShellMessage"), ObjBindMethod(this, "CancelShell"))
             dialog.Gui.Title := "Изменение имени участника №" index
             dialogHwnd := dialog.Hwnd
@@ -42,6 +42,9 @@ class NameInputDialog {
                 return this.FallbackPrompt(index, currentName)
             }
             focusMonitor := this.StartFocusLossMonitor(dialogHwnd, state)
+            ; The editable field and personal names are ready before the large reference list.
+            if state.HasOwnProp("needsNames")
+                try dialog.PostWebMessageAsJson(NamesManager.GivenNamesJson())
 
             lastSeq := state.layoutSeq
             while (state.result = "" && IsObject(dialog)) {
@@ -49,7 +52,7 @@ class NameInputDialog {
                     lastSeq := state.layoutSeq
                     this.ApplyMeasuredWebViewLayout(dialog, state, referenceHwnd)
                 }
-                Sleep(25)
+                this.WaitForEvent()
             }
 
             return state.result = "save" ? state.value : ""
@@ -61,15 +64,7 @@ class NameInputDialog {
             if (IsObject(this.activePromptState) && ObjPtr(this.activePromptState) = ObjPtr(state))
                 this.activePromptState := ""
             restoreEditorHwnd := this.CaptureEditorFocusTarget(dialogHwnd, referenceHwnd)
-            try {
-                if IsObject(dialog) {
-                    try this.HideDialog(dialog)
-                    if !state.revealed && state.result = "" {
-                        this.DestroyDialog(dialog)
-                        this.shell := ""
-                    }
-                }
-            }
+            this.ReleaseDialog(dialog, state)
             this.RestoreEditorFocus(restoreEditorHwnd)
         }
     }
@@ -90,6 +85,8 @@ class NameInputDialog {
         parts := StrSplit(message, "|", , 2)
         action := parts.Length >= 1 ? parts[1] : ""
         switch action {
+            case "loadNames":
+                state.needsNames := true
             case "save":
                 state.value := parts.Length >= 2 ? NamesManager.CleanNameInput(this.UrlDecode(parts[2])) : ""
                 state.result := "save"
@@ -196,7 +193,7 @@ class NameInputDialog {
         script := "
         (
         const suggestions = __SUGGESTIONS__;
-        const referenceIndex = indexReferenceNames(__GIVEN_NAMES__);
+        const store = window.parent;
         const input = document.getElementById('nameInput');
         const form = document.getElementById('form');
         const saveButton = document.getElementById('saveButton');
@@ -207,11 +204,17 @@ class NameInputDialog {
         }
 
         function findInlineSuggestion(value) {
-            return participantNameCompletions(value, suggestions, referenceIndex)[0] || '';
+            return participantNameCompletions(value, suggestions, store.referenceIndex || new Map())[0] || '';
         }
 
         filterParticipantNameInput(input);
-        attachInlineInputCompletion(input, findInlineSuggestion, { hint: inlineHint, arrowRight: true });
+        const refreshHint = attachInlineInputCompletion(input, findInlineSuggestion, { hint: inlineHint, arrowRight: true });
+        chrome.webview.addEventListener('message', function (event) {
+            if (typeof event.data !== 'string') return;
+            store.referenceIndex = indexReferenceNames(event.data);
+            refreshHint();
+        });
+        if (!store.referenceIndex) chrome.webview.postMessage('loadNames');
         input.addEventListener('input', syncSaveButton);
         form.addEventListener('submit', function (event) {
             event.preventDefault();
@@ -229,25 +232,12 @@ class NameInputDialog {
                 chrome.webview.postMessage('cancel');
             }
         }, true);
-        let didInitialFocus = false;
         syncSaveButton();
-
-        function focusInput() {
-            if (didInitialFocus) {
-                return;
-            }
-            didInitialFocus = true;
-            input.focus();
-            input.select();
-        }
-
-        requestAnimationFrame(function () {
-            focusInput();
-        });
+        input.focus();
+        input.select();
         )"
-        script := StrReplace(script, "__GIVEN_NAMES__", NamesManager.GivenNamesJson())
         return UiWebView.InlineCompletionScript() . this.InputScript()
-            . StrReplace(script, "__SUGGESTIONS__", suggestionsJson)
+            . StrReplace(script, "__SUGGESTIONS__", StrReplace(suggestionsJson, "<", "\u003c"))
             . UiWebView.ObserveDialogHeightScript()
     }
 
@@ -291,52 +281,143 @@ class NameInputDialog {
         }
     }
 
-    static ReuseDialog(dialog, html, css, script, onMessage, cancel) {
-        static sequence := 0
-        prefix := ++sequence "|"
-        script := "const postDialogMessage = value => chrome.webview.postMessage('" prefix "' + value);`n"
-            . StrReplace(script, "chrome.webview.postMessage(", "postDialogMessage(")
-        if IsObject(dialog) {
-            try {
-                dialog.dialogMessages.prefix := prefix
-                dialog.NavigateToString(Format(WebViewToo.Template.Framework, html, css, script))
-                return dialog
-            } catch {
+    ; A single idle renderer serves the local forms. Never put a visible or
+    ; half-loaded dialog back into circulation. Nested prompts get their own host.
+    static idleHost := ""
+
+    static PrepareHost(*) {
+        if IsObject(this.idleHost) || !Dashboard.HasWindow()
+            return
+        try {
+            dialog := this.CreateHost()
+            if IsObject(this.idleHost)
                 this.DestroyDialog(dialog)
-            }
+            else
+                this.idleHost := dialog
         }
+    }
+
+    static CreateHost(page := "", prefix := "", onMessage := "", cancel := "") {
         WebViewToo.DllPath := AppPaths.WebView2LoaderDll()
         environment := 0
         try environment := Dashboard.HasWindow() ? Dashboard.window.Environment : 0
-        dialog := WebViewToo(html, css, script, false, environment, 4500)
-        try dialog.DefaultBackgroundColor := "111318"
-        dialog.Gui.BackColor := "111318"
-        dialog.Opt("-DPIScale +AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
-        this.ApplyWindowChrome(dialog.Hwnd)
-        ; The previous document may still send a resize or draft while navigation starts.
-        messages := {prefix: prefix}
-        dialog.dialogMessages := messages
-        dialog.WebMessageReceived(ObjBindMethod(this, "DispatchDialogMessage", messages, onMessage))
-        dialog.Gui.OnEvent("Close", cancel)
-        dialog.Gui.OnEvent("Escape", cancel)
-        return dialog
+        host := "
+        (
+        const frame = document.querySelector('iframe');
+        chrome.webview.addEventListener('message', ({data}) => {
+            if (typeof data?.page === 'string') frame.srcdoc = data.page;
+            else frame.contentWindow.dispatchEvent(new MessageEvent('message', {data}));
+        });
+        chrome.webview.postMessage('host-ready');
+        )"
+        dialog := WebViewToo("<iframe title='TypeMate' srcdoc='" this.HtmlEscape(page) "'></iframe>",
+            "body{margin:0;background:#111318}iframe{display:block;border:none;width:100%;height:100vh}", host, false, environment, 4500)
+        try {
+            ; No caption, taskbar entry or activation while the empty host is idle.
+            dialog.Opt("-DPIScale +ToolWindow -Caption -Resize -MinimizeBox -MaximizeBox")
+            try dialog.DefaultBackgroundColor := "111318"
+            dialog.Gui.BackColor := "111318"
+            messages := {prefix: prefix, ready: false, receive: onMessage, cancel: cancel}
+            dialog.dialogMessages := messages
+            dialog.WebMessageReceived(ObjBindMethod(this, "DispatchDialogMessage", messages))
+            close := (*) => IsObject(messages.cancel) && messages.cancel.Call()
+            dialog.Gui.OnEvent("Close", close)
+            dialog.Gui.OnEvent("Escape", close)
+            return dialog
+        } catch as err {
+            this.DestroyDialog(dialog)
+            throw err
+        }
     }
 
-    static DispatchDialogMessage(messages, onMessage, sender, args) {
+    static ReuseDialog(shell, html, css, script, onMessage, cancel) {
+        static sequence := 0
+        prefix := ++sequence "|"
+        ; A fresh document resets input, undo, timers and handlers. A late event
+        ; from the previous document cannot submit or resize the next one.
+        script := "((chrome) => {`n" script "`n})({webview: {"
+            . "postMessage: value => parent.chrome.webview.postMessage('" prefix "' + value),"
+            . "addEventListener: (type, callback) => window.addEventListener(type, callback)}});"
+        page := Format(WebViewToo.Template.Framework, html, css, script)
+        dialog := this.idleHost
+        this.idleHost := ""
+        if IsObject(dialog) {
+            try {
+                if !dialog.dialogMessages.ready
+                    throw Error("WebView is not ready")
+                dialog.dialogMessages.prefix := prefix
+                dialog.dialogMessages.receive := onMessage
+                dialog.dialogMessages.cancel := cancel
+                dialog.PostWebMessageAsJson('{"page":"' AppUtil.JsonEscape(page) '"}')
+            } catch {
+                this.DestroyDialog(dialog)
+                dialog := ""
+            }
+        }
+        if !IsObject(dialog)
+            dialog := this.CreateHost(page, prefix, onMessage, cancel)
+        try {
+            dialog.layoutCache := shell
+            if !dialog.HasOwnProp("hasCaption") {
+                previousDelay := A_WinDelay
+                SetWinDelay(-1)
+                try {
+                    dialog.Opt("+AlwaysOnTop +SysMenu +Caption -ToolWindow -MinimizeBox -MaximizeBox -Resize +Border")
+                    this.ApplyWindowChrome(dialog.Hwnd)
+                    dialog.hasCaption := true
+                } finally SetWinDelay(previousDelay)
+            }
+            return dialog
+        } catch as err {
+            this.DestroyDialog(dialog)
+            throw err
+        }
+    }
+
+    static ReleaseDialog(dialog, state) {
+        if !IsObject(dialog)
+            return
+        messages := dialog.dialogMessages
+        messages.prefix := ""
+        messages.receive := ""
+        messages.cancel := ""
+        this.HideDialog(dialog)
+        if state.revealed && !IsObject(this.idleHost) && !DllCall("IsWindowVisible", "Ptr", dialog.Hwnd) {
+            try {
+                dialog.PostWebMessageAsJson('{"page":""}')
+                this.idleHost := dialog
+                return
+            }
+        }
+        this.DestroyDialog(dialog)
+    }
+
+    static DispatchDialogMessage(messages, sender, args) {
         try message := args.TryGetWebMessageAsString()
         catch
             return
+        if (message = "host-ready") {
+            messages.ready := true
+            return
+        }
         prefix := messages.prefix
-        if InStr(message, prefix) = 1
-            onMessage.Call(SubStr(message, StrLen(prefix) + 1))
+        if (prefix != "" && InStr(message, prefix) = 1)
+            messages.receive.Call(SubStr(message, StrLen(prefix) + 1))
     }
 
     ; Keep composing the WebView on its target monitor while its first layout settles.
     static ShowPrepared(dialog, width, height, referenceHwnd, state, applyLayout := "") {
         bounds := this.Bounds(width, height, referenceHwnd)
         hwnd := dialog.Hwnd
+        originalHeight := bounds.h
+        cache := dialog.HasOwnProp("layoutCache") ? dialog.layoutCache : ""
+        if IsObject(cache) && cache.HasOwnProp("size") && cache.size.w = bounds.w && cache.size.h = bounds.h
+            bounds.h := cache.size.measured
         cloaked := this.SetCloaked(hwnd, true)
+        previousDelay := A_WinDelay
+        SetWinDelay(-1)
         try {
+            try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 3, "Int*", 1, "UInt", 4)
             x := cloaked ? bounds.x : -32000
             y := cloaked ? bounds.y : -32000
             if (dialog.Gui.BackColor = "000000")
@@ -346,6 +427,10 @@ class NameInputDialog {
             if !this.WaitForInitialLayout(state, applyLayout)
                 return false
 
+            if IsObject(cache) {
+                WinGetClientPos(, , , &measuredHeight, hwnd)
+                cache.size := {w: bounds.w, h: originalHeight, measured: measuredHeight}
+            }
             this.CenterWindow(hwnd, referenceHwnd)
             if cloaked {
                 try DllCall("dwmapi\DwmFlush", "Int")
@@ -357,6 +442,7 @@ class NameInputDialog {
             this.ActivateAndFocus(dialog)
             return true
         } finally {
+            SetWinDelay(previousDelay)
             if !state.HasOwnProp("revealed") || !state.revealed {
                 try dialog.Gui.Hide()
                 if cloaked
@@ -368,6 +454,13 @@ class NameInputDialog {
     static SetCloaked(hwnd, cloaked) {
         try return DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 13, "Int*", !!cloaked, "UInt", 4, "Int") = 0
         return false
+    }
+
+    ; Pump AHK callbacks as soon as a WebView or window event arrives, without
+    ; polling a busy loop. The timeout keeps timers and focus checks responsive.
+    static WaitForEvent() {
+        DllCall("MsgWaitForMultipleObjectsEx", "UInt", 0, "Ptr", 0, "UInt", 25, "UInt", 0x04FF, "UInt", 0)
+        Sleep(-1)
     }
 
     static WaitForInitialLayout(state, applyLayout := "") {
@@ -383,7 +476,7 @@ class NameInputDialog {
             ; Allow the renderer to paint the resized client area before uncloaking.
             if (lastSeq && (!settledSince || A_TickCount - settledSince >= 32))
                 return true
-            Sleep(12)
+            this.WaitForEvent()
         }
         return false
     }
@@ -530,7 +623,7 @@ class NameInputDialog {
         if !hwnd || !DllCall("IsWindow", "Ptr", hwnd)
             return
 
-        try WinSetAlwaysOnTop(0, "ahk_id " hwnd)
+        try DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
     }
 
     static ApplyWindowChrome(hwnd) {
@@ -585,14 +678,6 @@ class NameInputDialog {
             return
 
         try WinSetAlwaysOnTop(1, "ahk_id " hwnd)
-        try DllCall("SetWindowPos"
-            , "Ptr", hwnd
-            , "Ptr", -1 ; HWND_TOPMOST
-            , "Int", 0
-            , "Int", 0
-            , "Int", 0
-            , "Int", 0
-            , "UInt", 0x1 | 0x2 | 0x10 | 0x40) ; NOSIZE | NOMOVE | NOACTIVATE | SHOWWINDOW
         try WinActivate("ahk_id " hwnd)
         try dialog.MoveFocus(0)
     }

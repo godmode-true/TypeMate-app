@@ -15,12 +15,13 @@ if (-not (Test-Path -LiteralPath $CodeCli -PathType Leaf)) { throw "Не най�
 $profile = Get-Content -LiteralPath $ProfilePath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($profile.name -cne "Transcriber") { throw "В комплекте повреждены данные профиля Transcriber. Распакуйте архив заново." }
 $extensionsRoot = if ($ExtensionsDir) { $ExtensionsDir } else { Join-Path $env:USERPROFILE ".vscode\extensions" }
+$vsixId = "typemate.typemate-vscode"
 
 function Get-TranscriberProfileDir {
     $path = Join-Path $UserDataDir "User\globalStorage\storage.json"
     if (-not (Test-Path -LiteralPath $path)) { return "" }
     try { $storage = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json }
-    catch { return "" }
+    catch { throw "Не удалось прочитать список профилей VS Code. Повторите установку. $($_.Exception.Message)" }
     if ($null -eq $storage) { return "" }
     if (-not $storage.PSObject.Properties["userDataProfiles"]) { return "" }
     $entry = $storage.userDataProfiles | Where-Object { $_.name -ceq $profile.name } | Select-Object -First 1
@@ -51,22 +52,83 @@ function Get-ProfileExtensions {
         $id, $version = $Matches[1], $Matches[2]
         $folders = Get-ChildItem -LiteralPath $extensionsRoot -Directory -Filter "$id-$version*" -ErrorAction SilentlyContinue
         $folders = $folders | Where-Object { $_.Name -eq "$id-$version" -or $_.Name -like "$id-$version-*" }
+        $requiredFiles = @("package.json")
+        if ($id -eq $vsixId -and $ExtensionVersion -and [version]$version -eq $ExtensionVersion) {
+            $requiredFiles += @("extension.js", "lib\document-decorations.js", "media\problem-review.js", "dictionaries\ru_RU.bin", "tenge.woff")
+        }
         $installed[$id] = @{
             Version = $version
-            HasFiles = [bool]($folders | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "package.json") -PathType Leaf })
+            HasFiles = [bool]($folders | Where-Object {
+                $folder = $_.FullName
+                -not ($requiredFiles | Where-Object { -not [IO.File]::Exists((Join-Path $folder $_)) })
+            })
         }
     }
     return $installed
 }
 
+function Get-SettingsTokens([string] $Original, [string] $Target) {
+    # Scan JSONC tokens so keys in comments, strings and nested objects are left alone.
+    $tokens = @([regex]::Matches($original, '(?s)//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^{}\[\]:,"/\s]+') |
+        Where-Object { -not $_.Value.StartsWith('/') })
+    if ($tokens.Count -lt 2 -or $tokens[0].Value -ne '{' -or $tokens[-1].Value -ne '}') {
+        throw "В settings.json ожидался объект: $target"
+    }
+    return $tokens
+}
+
+function Write-ProfileFile([string] $Target, [string] $Updated, $Original) {
+    $temporary = "$target.$PID.tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, $updated, [Text.UTF8Encoding]::new($false))
+        if ($null -ne $original) {
+            if ([IO.File]::ReadAllText($target) -cne $original) { throw "VS Code изменил $target. Повторите настройку профиля." }
+            [IO.File]::Replace($temporary, $target, [NullString]::Value)
+        } else { [IO.File]::Move($temporary, $target) }
+    } finally { [IO.File]::Delete($temporary) }
+}
+
 function Initialize-ProfileResource {
     param([string] $FileName, $Value)
     $target = Join-Path $profileDir $FileName
-    if ($profileCreated -or -not (Test-Path -LiteralPath $target)) {
-        $json = ConvertTo-Json -InputObject $Value -Depth 40
-        [System.IO.File]::WriteAllText($target, $json + [Environment]::NewLine,
-            [System.Text.UTF8Encoding]::new($false))
+    $existing = [IO.File]::Exists($target)
+    if ($existing -and -not $profileCreated) { return }
+
+    $original = $null
+    $json = $null
+    if ($existing) {
+        # A running editor can write initial settings before the profile appears in storage.json.
+        $original = [IO.File]::ReadAllText($target)
+        if ($FileName -eq "settings.json" -and $original.Trim()) {
+            $tokens = @(Get-SettingsTokens $original $target)
+            $depth = 0
+            $keys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            for ($i = 0; $i -lt $tokens.Count - 1; $i++) {
+                $token = $tokens[$i].Value
+                if ($token -in '{', '[') { $depth++ }
+                elseif ($token -in '}', ']') { $depth-- }
+                elseif ($depth -eq 1 -and $tokens[$i + 1].Value -eq ':') { [void]$keys.Add($token) }
+            }
+            $missing = @(
+                foreach ($item in $Value.PSObject.Properties) {
+                    $key = ConvertTo-Json -Compress -InputObject $item.Name
+                    if (-not $keys.Contains($key)) {
+                        '    ' + $key + ': ' + (ConvertTo-Json -Compress -Depth 40 -InputObject $item.Value)
+                    }
+                }
+            )
+            if (-not $missing.Count) { return }
+            $newline = [Environment]::NewLine
+            $comma = if ($tokens[1].Value -eq '}') { '' } else { ',' }
+            $json = $original.Insert($tokens[0].Index + 1, $newline + ($missing -join (',' + $newline)) + $comma + $newline)
+        } elseif ($original -notmatch '^\s*(?:\[\s*\])?\s*$') {
+            return
+        }
     }
+    if ($null -eq $json) {
+        $json = (ConvertTo-Json -InputObject $Value -Depth 40) + [Environment]::NewLine
+    }
+    Write-ProfileFile $target $json $original
 }
 
 function Get-TranscriberTopPadding {
@@ -77,10 +139,48 @@ function Get-TranscriberTopPadding {
         # Use the same work-area reserve as the VLC window. Leave room for the workbench chrome.
         $reservedHeight = [Math]::Min(176, [Math]::Floor($height / 2))
         $playerBottom = [Math]::Min($height - $reservedHeight, $height * 0.777 + 15)
-        return [Math]::Max(16, [int][Math]::Floor($playerBottom - 30))
+        # VS Code limits editor.padding.top to 1000 pixels.
+        return [Math]::Min(1000, [Math]::Max(16, [int][Math]::Floor($playerBottom - 30)))
     } catch {
         return 16
     }
+}
+
+function Remove-RetiredTranscriberSettings([string] $Target) {
+    # Managed repairs skip profile initialization. Retire only the old root
+    # defaults, preserving personal values, language overrides and comments.
+    $original = [IO.File]::ReadAllText($Target)
+    $updated = $original
+    foreach ($key in '"editor.inlineSuggest.edits.enabled"', '"inlineChat.lineNaturalLanguageHint"') {
+        if (-not $updated.Contains($key)) { continue }
+        $tokens = @(Get-SettingsTokens $updated $Target)
+        $depth = 1
+        for ($i = 1; $i -lt $tokens.Count - 3; $i++) {
+            $token = $tokens[$i]
+            if ($token.Value -in '{', '[') { $depth++ }
+            elseif ($token.Value -in '}', ']') { $depth-- }
+            if ($depth -ne 1 -or $token.Value -cne $key -or $tokens[$i+1].Value -ne ':' -or
+                $tokens[$i+2].Value -cne 'false' -or $tokens[$i+3].Value -notin ',', '}') { continue }
+
+            $hasComma = $tokens[$i+3].Value -eq ','
+            if ($hasComma) { $updated = $updated.Remove($tokens[$i+3].Index, 1) }
+            $start = $token.Index
+            $end = $tokens[$i+2].Index + $tokens[$i+2].Length
+            $lineStart = $updated.LastIndexOf([char]10, $start) + 1
+            $lineEnd = $updated.IndexOf([char]10, $end)
+            if ($lineEnd -ge 0 -and -not $updated.Substring($lineStart, $start - $lineStart).Trim() -and
+                -not $updated.Substring($end, $lineEnd - $end).Trim()) {
+                $start = $lineStart
+                $end = $lineEnd + 1
+            }
+            $updated = $updated.Remove($start, $end - $start)
+            if (-not $hasComma -and $tokens[$i-1].Value -eq ',') {
+                $updated = $updated.Remove($tokens[$i-1].Index, 1)
+            }
+            break
+        }
+    }
+    if ($updated -cne $original) { Write-ProfileFile $Target $updated $original }
 }
 
 function Set-CodeSetting {
@@ -90,12 +190,7 @@ function Set-CodeSetting {
     $existing = [IO.File]::Exists($target)
     $original = if ($existing) { [IO.File]::ReadAllText($target) } else { '{}' }
     $serialized = ConvertTo-Json -InputObject $Value -Compress
-    # Scan JSONC tokens so keys in comments, strings and nested objects are left alone.
-    $tokens = @([regex]::Matches($original, '(?s)//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^{}\[\]:,"/\s]+') |
-        Where-Object { -not $_.Value.StartsWith('/') })
-    if ($tokens.Count -lt 2 -or $tokens[0].Value -ne '{' -or $tokens[-1].Value -ne '}') {
-        throw "В settings.json ожидался объект: $target"
-    }
+    $tokens = @(Get-SettingsTokens $original $target)
     $property = '"' + $Key + '"'
     $depth = 0
     $setting = $null
@@ -118,20 +213,8 @@ function Set-CodeSetting {
         $newLine = [Environment]::NewLine
         $updated = $original.Insert($at, "$newLine    ${property}: $serialized$comma$newLine")
     }
-    $temporary = "$target.$PID.startup.tmp"
-    try {
-        [IO.File]::WriteAllText($temporary, $updated, [Text.UTF8Encoding]::new($false))
-        if ($existing) {
-            if ([IO.File]::ReadAllText($target) -cne $original) {
-                throw "VS Code изменил $target во время настройки. Повторите запуск TypeMate."
-            }
-            [IO.File]::Replace($temporary, $target, [NullString]::Value)
-        } else {
-            [IO.File]::Move($temporary, $target)
-        }
-    } finally {
-        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
-    }
+    if (-not $existing) { $original = $null }
+    Write-ProfileFile $target $updated $original
 }
 
 function Update-TranscriberTypingGuards {
@@ -161,14 +244,7 @@ function Update-TranscriberTypingGuards {
     # Put the managed rules first so assignments the user made later can still win.
     $updated = $open.Value + (@('', $startMarker, $bindings, $endMarker, '') -join $newline) + $tail
     if ($updated -ceq $text) { return }
-    $temporary = "$target.$PID.tmp"
-    try {
-        [IO.File]::WriteAllText($temporary, $updated, [Text.UTF8Encoding]::new($false))
-        if ([IO.File]::ReadAllText($target) -cne $text) { throw "VS Code изменил keybindings.json во время установки. Запустите установку ещё раз." }
-        [IO.File]::Replace($temporary, $target, [NullString]::Value)
-    } finally {
-        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
-    }
+    Write-ProfileFile $target $updated $text
 }
 
 $profileDir = Get-TranscriberProfileDir
@@ -198,13 +274,13 @@ Initialize-ProfileResource -FileName "keybindings.json" -Value $profile.keybindi
 if ($profile.PSObject.Properties["typingGuards"]) { Update-TranscriberTypingGuards }
 $userSettings = Join-Path $UserDataDir "User\settings.json"
 $transcriberSettings = Join-Path $profileDir "settings.json"
+if (-not $profileCreated) { Remove-RetiredTranscriberSettings $transcriberSettings }
 if ($configureProfileDefaults) {
     Set-CodeSetting -Target $userSettings -Key "window.newWindowDimensions" -Value "maximized"
     Set-CodeSetting -Target $transcriberSettings -Key "editor.padding.top" -Value $padding -ReplaceValue '^700$'
 }
 
 $current = Get-ProfileExtensions
-$vsixId = "typemate.typemate-vscode"
 $installed = $current[$vsixId]
 if (-not $ManagedRepair -or -not $installed -or -not $installed.HasFiles -or
     ($ExtensionVersion -and [version]$installed.Version -lt $ExtensionVersion)) {
@@ -240,10 +316,12 @@ if ($configureProfileDefaults) {
     Set-CodeSetting -Target $userSettings -Key "window.newWindowProfile" -Value $profile.name -ReplaceValue '^(?:"(?:\\.|[^"\\])*"|null)$'
 }
 
-foreach ($id in @("noorashuvo.simple-coding-time-tracker", "alexandretoubiana.vscode-world-clock", "taptic.live-word-count")) {
-    if ($working.ContainsKey($id)) {
-        Invoke-CodeCli -Arguments @("--uninstall-extension", $id) | Write-Host
-        $current.Remove($id)
+if (-not $ManagedRepair) {
+    foreach ($id in @("noorashuvo.simple-coding-time-tracker", "alexandretoubiana.vscode-world-clock", "taptic.live-word-count")) {
+        if ($working.ContainsKey($id)) {
+            Invoke-CodeCli -Arguments @("--uninstall-extension", $id) | Write-Host
+            $current.Remove($id)
+        }
     }
 }
 

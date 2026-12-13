@@ -146,9 +146,6 @@ class AppPaths {
     static UserDataFile(name) => this.UserDataDir() "\\" name
     static HotstringsCatalogPath() => this.UserDataFile("catalog.txt")
 }
-class HotstringGuard {
-    static LoadAbbreviations() => true
-}
 class DashboardBridge {
     static result := ""
     static PostHotstringEditorResult(json) => this.result := json
@@ -177,6 +174,18 @@ try {
         throw Error("Multiple entries without a category were rejected")
     if !InStr(HotstringEditor.AddDashboardEntry("cars", "explicittm", "Car", ""), '"ok":true')
         throw Error("The explicit category was ignored")
+    FileAppend(HotstringEditor.BootstrapJson(), AppPaths.UserDataFile("before.json"), "UTF-8-RAW")
+    Sleep(30)
+    result := HotstringEditor.AddDashboardEntry("cars", "aatm", "Earlier", "")
+    FileAppend(result, AppPaths.UserDataFile("after.json"), "UTF-8-RAW")
+    for item in HotstringEditor.BootstrapEntries() {
+        if item.abbr = "aatm" {
+            if !InStr(HotstringEditor.UpdateDashboardEntry("cars", item.id, "zztm", "Renamed", ""), '"ok":true')
+                throw Error("Unable to rename an abbreviation after the list changed")
+            break
+        }
+    }
+    FileAppend(HotstringEditor.BootstrapJson(), AppPaths.UserDataFile("renamed.json"), "UTF-8-RAW")
     ExitApp(0)
 } catch as err {
     FileAppend(err.Message Chr(10) err.Stack, "**", "UTF-8")
@@ -196,8 +205,25 @@ try {
         ].join("\r\n"), "utf16le");
         fs.writeFileSync(path.join(overrides, "legacy.ahk"), "::eldertm::Existing\n", "utf8");
       }
-      const result = spawnSync(ahkExe, ["/ErrorStdOut", script, mode], { cwd: scratch, encoding: "utf8", timeout: 20_000 });
+      const result = spawnSync(ahkExe, ["/ErrorStdOut", script, mode], { windowsHide: true, cwd: scratch, encoding: "utf8", timeout: 20_000 });
       assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+      const entries = (file) => {
+        const data = JSON.parse(fs.readFileSync(path.join(dataDir, file), "utf8"));
+        assert.equal(data.ok, true, data.message);
+        return Object.fromEntries((data.categoryEntries || data.searchEntries).map((entry) => [entry.abbr, entry]));
+      };
+      const before = entries("before.json");
+      const after = entries("after.json");
+      const renamed = entries("renamed.json");
+      assert.match(before.firsttm.addedAt, /^\d{17}$/u);
+      assert.equal(before.secondtm.addedAt, before.thirdtm.addedAt);
+      if (mode !== "new") assert.equal(before.eldertm.addedAt, undefined);
+      assert.notEqual(after.explicittm.id, before.explicittm.id);
+      assert.equal(after.explicittm.addedAt, before.explicittm.addedAt);
+      assert.ok(after.aatm.addedAt > after.explicittm.addedAt);
+      assert.equal(renamed.zztm.addedAt, after.aatm.addedAt);
+      assert.equal(renamed.aatm, undefined);
+      assert.equal(renamed.explicittm.replacement, "Car");
       const misc = fs.readFileSync(path.join(overrides, mode === "new" ? "typemate_misc.ahk" : "legacy.ahk"), "utf8");
       assert.ok(misc.includes("::firsttm::Saved | +"));
       for (const shortcut of ["secondtm", "thirdtm"]) assert.ok(misc.includes(`:${shortcut}::Saved`));
@@ -421,10 +447,11 @@ test("transient TypeMate dialogs restore VS Code focus after foreground close", 
     /static ActivateEditorWindow\(editorHwnd\)[\s\S]*?WinActivate\("ahk_id " editorHwnd\)[\s\S]*?SetForegroundWindow/u,
   );
 
+  assert.match(nameDialog, /static ReleaseDialog\(dialog, state\)[\s\S]*?this\.HideDialog\(dialog\)/u);
   for (const source of quickDialogs) {
     assert.match(
       source,
-      /CaptureEditorFocusTarget\(dialogHwnd, referenceHwnd\)[\s\S]*?HideDialog\(dialog\)[\s\S]*?RestoreEditorFocus\(restoreEditorHwnd\)/u,
+      /CaptureEditorFocusTarget\(dialogHwnd, referenceHwnd\)[\s\S]*?ReleaseDialog\(dialog, state\)[\s\S]*?RestoreEditorFocus\(restoreEditorHwnd\)/u,
     );
   }
 });

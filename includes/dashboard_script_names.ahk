@@ -3,83 +3,6 @@ class DashboardScriptNames {
     static Part() {
         return "
         (
-                function isNamesFeatureEnabled() {
-                    return !!namesFeatureEnabled;
-                }
-
-                function namesDisabledMessage() {
-                    return 'Раздел «Участники» выключен.';
-                }
-
-                function namesFeatureAnnounceMessage(enabled) {
-                    return enabled ? 'Участники включены.' : namesDisabledMessage();
-                }
-
-                function syncNamesPanelInteractivity(enabled) {
-                    if (!namesPanel) {
-                        return;
-                    }
-
-                    var disabled = !enabled;
-                    Array.prototype.slice.call(namesPanel.querySelectorAll('button, input, select, textarea')).forEach(function (element) {
-                        if (element.closest('.feature-control') || element.classList.contains('feature-toggle')) {
-                            return;
-                        }
-                        element.disabled = disabled;
-                        if (disabled) {
-                            element.setAttribute('aria-disabled', 'true');
-                        } else {
-                            element.removeAttribute('aria-disabled');
-                        }
-                    });
-                }
-
-                function syncNamesFeatureState(enabled, announce) {
-                    enabled = !!enabled;
-                    namesFeatureEnabled = enabled;
-
-                    featureToggles.forEach(function (input) {
-                        if (input.dataset.feature !== 'names') {
-                            return;
-                        }
-                        input.checked = enabled;
-                    });
-
-                    featureStateLabels.forEach(function (label) {
-                        if (label.dataset.featureState !== 'names') {
-                            return;
-                        }
-                        label.textContent = enabled ? 'Включено' : 'Выключено';
-                        label.classList.toggle('is-on', enabled);
-                    });
-
-                    featureStatusDots.forEach(function (indicator) {
-                        if (indicator.dataset.featureIndicator !== 'names') {
-                            return;
-                        }
-                        indicator.classList.toggle('is-off', !enabled);
-                    });
-
-                    tabs.forEach(function (tab) {
-                        if (tab.dataset.panel === 'namesPanel') {
-                            tab.classList.toggle('is-feature-disabled', !enabled);
-                        }
-                    });
-
-                    if (namesPanel) {
-                        namesPanel.classList.toggle('is-feature-disabled', !enabled);
-                        namesPanel.dataset.featureEnabled = enabled ? 'true' : 'false';
-                    }
-
-                    syncNamesPanelInteractivity(enabled);
-
-                    if (announce) {
-                        setNamesMessage(namesFeatureAnnounceMessage(enabled), !enabled);
-                    }
-
-                    scheduleQuickActionsRefresh();
-                }
-
                 function normalizeNameText(value) {
                     var text = String(value || '').trim().replace(/\s+/g, ' ');
                     return text ? text.charAt(0).toLocaleUpperCase('ru-RU') + text.slice(1) : '';
@@ -217,7 +140,7 @@ class DashboardScriptNames {
                 function nameResultRowHtml(entry) {
                     const name = escapeHtml(entry.name);
                     const actions = entry.personal ? nameResultViewActionsHtml()
-                        : '<button class="hotstring-action name-result-add" type="button" aria-label="Добавить в личный словарь">В личные</button>';
+                        : '<button class="hotstring-action name-result-add" type="button" aria-label="В личные — добавить имя «' + name + '»">В личные</button>';
                     return '<article class="hotstring-result-row name-dictionary-result-row ui-card" data-name="' + name + '">'
                         + '<div class="hotstring-result-abbr" data-tooltip="' + name + '">' + name + '</div>'
                         + '<div class="hotstring-result-actions">' + actions + '</div>'
@@ -243,6 +166,7 @@ class DashboardScriptNames {
                     if (actions) {
                         actions.innerHTML = nameResultViewActionsHtml();
                     }
+                    delete row.dataset.refreshPending;
                     row.classList.remove('is-editing');
                 }
 
@@ -253,7 +177,8 @@ class DashboardScriptNames {
 
                     var activeRow = activeNameResultEditRow();
                     if (activeRow && activeRow !== row) {
-                        cancelNameResultRowEdit(activeRow);
+                        if (activeRow.dataset.refreshPending) row.dataset.refreshPending = true;
+                        restoreNameResultRowView(activeRow, activeRow.dataset.name);
                     }
 
                     var name = row.dataset.name || '';
@@ -264,7 +189,7 @@ class DashboardScriptNames {
                     }
 
                     delete abbr.dataset.tooltip;
-                    abbr.innerHTML = '<input class="name-result-edit-input" type="text" maxlength="80" autocomplete="off" spellcheck="false" value="' + escapeHtml(name) + '">';
+                    abbr.innerHTML = '<input class="name-result-edit-input" type="text" maxlength="80" aria-label="Изменить имя «' + escapeHtml(name) + '»" autocomplete="off" spellcheck="false" value="' + escapeHtml(name) + '">';
                     actions.innerHTML = nameResultEditActionsHtml();
                     row.classList.add('is-editing');
                     var input = abbr.querySelector('.name-result-edit-input');
@@ -277,16 +202,29 @@ class DashboardScriptNames {
                     }
                 }
 
-                function cancelNameResultRowEdit(row) {
-                    restoreNameResultRowView(row, row ? row.dataset.name : '');
+                function cancelNameResultRowEdit(row, returnFocus = false) {
+                    if (!row) return;
+                    const name = row.dataset.name;
+                    const list = row.parentElement;
+                    if (row.dataset.refreshPending) {
+                        refreshNameResults();
+                        row = Array.from(list.querySelectorAll('.name-dictionary-result-row')).find(item => item.dataset.name === name);
+                    } else {
+                        restoreNameResultRowView(row, name);
+                    }
+                    if (returnFocus) {
+                        setNamesMessage('', false);
+                        const fallback = list === nameCollectionModalList ? nameCollectionModalSearch : nameCollectionSearch;
+                        (row?.querySelector('.name-result-edit') || fallback)?.focus({ preventScroll: true });
+                    }
                 }
 
-                function cancelActiveNameResultRowEdit() {
+                function cancelActiveNameResultRowEdit(returnFocus = true) {
                     var row = activeNameResultEditRow();
                     if (!row) {
                         return false;
                     }
-                    cancelNameResultRowEdit(row);
+                    cancelNameResultRowEdit(row, returnFocus);
                     return true;
                 }
 
@@ -298,15 +236,10 @@ class DashboardScriptNames {
                     renameNameInCollection(row.dataset.name || '', input ? input.value : '');
                 }
 
-                function hideNameCollectionForm() {
-                    cancelActiveNameResultRowEdit();
-                }
-
                 function renderNameSearchResults() {
                     refreshDashboardSearchPanel('namesPanel');
                     if (!nameGlobalResults) return;
 
-                    cancelActiveNameResultRowEdit();
                     const query = nameCollectionSearchQuery();
                     if (!query) {
                         nameGlobalResults.innerHTML = '';
@@ -328,11 +261,11 @@ class DashboardScriptNames {
                 function renderNameCollectionModal(resetScroll = false) {
                     if (!nameCollectionModalList) return;
 
-                    cancelActiveNameResultRowEdit();
                     const dictionary = nameDictionary();
                     const description = document.getElementById('nameCollectionModalDescription');
-                    description.textContent = nameCountLabel(dictionary.personal.length) + ' в личном списке'
-                        + (dictionary.referenceCount ? ' · ' + nameCountLabel(dictionary.referenceCount) + ' в справочнике' : '');
+                    const referenceOnly = dictionary.names.length - dictionary.personal.length;
+                    description.textContent = 'Личные — ' + dictionary.personal.length.toLocaleString('ru-RU')
+                        + (dictionary.referenceCount ? ' · Только в справочнике — ' + referenceOnly.toLocaleString('ru-RU') : '');
                     nameCollectionModalCount.textContent = nameCountLabel(dictionary.names.length);
                     nameCollectionModalSearch.placeholder = 'Поиск по именам и вариантам написания';
 
@@ -364,25 +297,30 @@ class DashboardScriptNames {
                     scheduleQuickActionsRefresh();
                 }
 
-                function syncNameCollectionState(collection) {
+                function syncNameCollectionState(collection, preserveDraft) {
                     if (!Array.isArray(collection)) {
                         return;
                     }
                     nameCollectionNames = collection.map(function (entry) {
                         return normalizeNameText(entry && entry.name || entry || '');
                     }).filter(Boolean);
-                    savedNameCollectionNames = nameCollectionNames.slice();
                     invalidateSearchInputSuggestionCache('nameCollectionSearch');
                     invalidateSearchInputSuggestionCache('nameCollectionModalSearch');
-                    renderNameSearchResults();
                     scheduleSearchInputSuggestionsRefresh();
+                    // Keep the live input, selection and IME composition until the edit finishes.
+                    const edit = preserveDraft && activeNameResultEditRow();
+                    if (edit) {
+                        edit.dataset.refreshPending = 'true';
+                        return;
+                    }
+                    refreshNameResults();
+                }
+
+                function refreshNameResults() {
+                    renderNameSearchResults();
                     if (nameCollectionModal && !nameCollectionModal.classList.contains('is-hidden')) {
                         renderNameCollectionModal();
                     }
-                }
-
-                function isNameCollectionDirty() {
-                    return false;
                 }
 
                 function splitIncomingNameDuplicates(incoming) {
@@ -466,11 +404,6 @@ class DashboardScriptNames {
 
                 function addNamesToCollection(rawText, options) {
                     options = options || {};
-                    if (!isNamesFeatureEnabled()) {
-                        setNamesMessage(namesDisabledMessage(), true);
-                        return false;
-                    }
-
                     var incoming = parseNamesFromText(rawText);
                     if (!incoming.length) {
                         if (!options.silent) {
@@ -484,30 +417,19 @@ class DashboardScriptNames {
                     if (!split.fresh.length) {
                         if (!options.silent) {
                             setNamesMessage('Все указанные имена уже есть в словаре.', true);
-                            if (nameCollectionAddModalMessage) {
-                                nameCollectionAddModalMessage.textContent = 'Совпадающие имена не добавлены.';
-                            }
                         }
                         return false;
                     }
 
                     if (!options.silent) {
-                        if (split.duplicates.length && nameCollectionAddModalMessage) {
-                            nameCollectionAddModalMessage.textContent = 'Пропущено дубликатов: ' + split.duplicates.length + '.';
-                        } else if (nameCollectionAddModalMessage) {
-                            nameCollectionAddModalMessage.textContent = '';
-                        }
-                        setNamesMessage('Добавляю...', false);
+                        const suffix = split.duplicates.length ? ' Пропущено дубликатов — ' + split.duplicates.length + '.' : '';
+                        setNamesMessage('Добавляю...' + suffix, false);
                     }
                     chrome.webview.postMessage('names|addCollection|' + encodeURIComponent(split.fresh.join('\n')));
                     return true;
                 }
 
                 function removeNameFromCollection(name) {
-                    if (!isNamesFeatureEnabled()) {
-                        setNamesMessage(namesDisabledMessage(), true);
-                        return;
-                    }
                     if (!String(name || '').trim()) {
                         return;
                     }
@@ -534,11 +456,6 @@ class DashboardScriptNames {
                 }
 
                 function renameNameInCollection(oldName, newName) {
-                    if (!isNamesFeatureEnabled()) {
-                        setNamesMessage(namesDisabledMessage(), true);
-                        return;
-                    }
-
                     oldName = normalizeNameText(oldName);
                     newName = normalizeNameText(participantNameInputValue(newName));
                     if (!newName) {
@@ -548,7 +465,7 @@ class DashboardScriptNames {
                     if (oldName === newName) {
                         var activeRow = activeNameResultEditRow();
                         if (activeRow && nameKey(activeRow.dataset.name || '') === nameKey(oldName)) {
-                            cancelNameResultRowEdit(activeRow);
+                            cancelNameResultRowEdit(activeRow, true);
                         }
                         return;
                     }
@@ -559,7 +476,7 @@ class DashboardScriptNames {
 
                 function saveParticipantInput(input, options) {
                     options = options || {};
-                    if (!input || !isNamesFeatureEnabled()) {
+                    if (!input) {
                         return;
                     }
                     if (!isRespondentDirty(input)) {
@@ -575,10 +492,6 @@ class DashboardScriptNames {
                 }
 
                 function openNameCollectionAddModal() {
-                    if (!isNamesFeatureEnabled()) {
-                        setNamesMessage(namesDisabledMessage(), true);
-                        return;
-                    }
                     if (!nameCollectionAddModal) {
                         return;
                     }
@@ -587,9 +500,7 @@ class DashboardScriptNames {
                         nameCollectionAddInput.value = '';
                         renderNameCollectionSuggestions();
                     }
-                    if (nameCollectionAddModalMessage) {
-                        nameCollectionAddModalMessage.textContent = '';
-                    }
+                    clearDashboardMessage(nameCollectionAddModalMessage);
                     clearNameDuplicateWarning();
                     showDashboardModal(nameCollectionAddModal, nameCollectionAddInput);
                     scheduleQuickActionsRefresh();
@@ -605,21 +516,15 @@ class DashboardScriptNames {
                 }
 
                 function openNameCollectionModal() {
-                    if (!isNamesFeatureEnabled()) {
-                        setNamesMessage(namesDisabledMessage(), true);
-                        return;
-                    }
                     if (!nameCollectionModal) {
                         return;
                     }
 
-                    hideNameCollectionForm();
+                    cancelActiveNameResultRowEdit(false);
                     if (nameCollectionModalSearch) {
                         nameCollectionModalSearch.value = '';
                     }
-                    if (nameCollectionModalMessage) {
-                        nameCollectionModalMessage.textContent = '';
-                    }
+                    clearDashboardMessage(nameCollectionModalMessage);
                     nameCollectionPage = 0;
                     document.getElementById('nameCollectionOnlyPersonal').checked = false;
                     renderNameCollectionModal();
@@ -636,13 +541,13 @@ class DashboardScriptNames {
                     if (!nameCollectionModal) {
                         return;
                     }
-                    hideNameCollectionForm();
+                    cancelActiveNameResultRowEdit(false);
                     hideDashboardModal(nameCollectionModal);
                     scheduleQuickActionsRefresh();
                 }
 
                 function onNamesResultKeydown(event) {
-                    if (!event.target || !event.target.classList || !event.target.classList.contains('name-result-edit-input')) {
+                    if (event.isComposing || !event.target?.classList.contains('name-result-edit-input')) {
                         return;
                     }
 
@@ -660,7 +565,7 @@ class DashboardScriptNames {
                     if (event.key === 'Escape') {
                         event.preventDefault();
                         event.stopPropagation();
-                        cancelNameResultRowEdit(row);
+                        cancelNameResultRowEdit(row, true);
                     }
                 }
 
@@ -694,7 +599,7 @@ class DashboardScriptNames {
                     if (cancelButton) {
                         var cancelRow = cancelButton.closest('.name-dictionary-result-row');
                         if (cancelRow) {
-                            cancelNameResultRowEdit(cancelRow);
+                            cancelNameResultRowEdit(cancelRow, true);
                         }
                         return;
                     }
@@ -811,7 +716,6 @@ class DashboardScriptNames {
                         input.dataset.saved = value;
                         syncRespondentRow(input);
                     });
-                    savedNameCollectionNames = nameCollectionNames.slice();
                     renderNameSearchResults();
                 }
 
@@ -854,7 +758,7 @@ class DashboardScriptNames {
 
                 function isDashboardProgressMessage(text) {
                     var trimmed = String(text || '').trim();
-                    return /\.\.\.$/.test(trimmed)
+                    return /(?:\.\.\.|…)$/.test(trimmed)
                         || /^(Сохраняю|Добавляю|Удаляю|Создаю|Отправляю|Восстанавливаю)/.test(trimmed);
                 }
 
@@ -864,45 +768,66 @@ class DashboardScriptNames {
                     }
 
                     options = options || {};
-                    var currentTimer = dashboardMessageTimers.get(element);
-                    if (currentTimer) {
-                        clearTimeout(currentTimer);
-                        dashboardMessageTimers.delete(element);
+                    var cancel = dashboardMessageTimers.get(element);
+                    if (cancel) {
+                        cancel();
                     }
 
                     var nextText = text || '';
                     var nextIsError = !!isError;
-                    if (nextText
-                        && element.textContent === nextText
-                        && element.classList.contains('is-error') === nextIsError
-                        && !options.force) {
-                        return;
+                    var progress = !nextIsError && isDashboardProgressMessage(nextText);
+                    // Repeated confirmations renew their lifetime without re-announcing the same text.
+                    if (element.textContent !== nextText || options.force) {
+                        element.textContent = nextText;
                     }
-
-                    element.textContent = nextText;
                     element.classList.toggle('is-error', nextIsError);
-                    // Errors stay until the next message — they used to vanish too fast to read/screenshot.
-                    if (!nextText || nextIsError || options.skipAutoClear || isDashboardProgressMessage(nextText)) {
+                    element.classList.toggle('is-progress', progress);
+                    if (!nextText || nextIsError || options.skipAutoClear || progress || options.temporary === false) {
                         return;
                     }
 
-                    if (options.temporary === false) {
-                        return;
-                    }
-
-                    var timeoutMs = typeof options.timeoutMs === 'number'
+                    var remaining = typeof options.timeoutMs === 'number'
                         ? options.timeoutMs
-                        : dashboardMessageTimeoutMs;
+                        : Math.min(10000, dashboardMessageTimeoutMs + Math.max(0, nextText.length - 50) * 35);
+                    var timer = null;
+                    var started;
 
-                    dashboardMessageTimers.set(element, setTimeout(function () {
+                    function pause() {
+                        if (timer !== null) {
+                            clearTimeout(timer);
+                            timer = null;
+                            remaining = Math.max(0, remaining - (performance.now() - started));
+                        }
+                    }
+                    function dispose() {
+                        clearTimeout(timer);
+                        element.removeEventListener('pointerenter', pause);
+                        element.removeEventListener('pointerleave', resume);
                         dashboardMessageTimers.delete(element);
-                        element.textContent = '';
-                        element.classList.remove('is-error');
-                    }, timeoutMs));
+                    }
+                    function resume() {
+                        if (timer !== null) {
+                            return;
+                        }
+                        started = performance.now();
+                        timer = setTimeout(function () {
+                            dispose();
+                            element.textContent = '';
+                        }, remaining);
+                    }
+                    dashboardMessageTimers.set(element, dispose);
+                    element.addEventListener('pointerenter', pause);
+                    element.addEventListener('pointerleave', resume);
+                    if (!element.matches(':hover')) {
+                        resume();
+                    }
                 }
 
                 function setNamesMessage(text, isError) {
-                    setDashboardMessage(namesMessage, text, isError);
+                    const modal = activeModalBackdrop();
+                    const target = modal === nameCollectionAddModal ? nameCollectionAddModalMessage
+                        : modal === nameCollectionModal ? nameCollectionModalMessage : namesMessage;
+                    setDashboardMessage(target, text, isError);
                 }
 
                 function bindRespondentControls() {
@@ -1108,7 +1033,7 @@ class DashboardScriptNames {
                         input.placeholder = String(entry.defaultName || '');
                         syncRespondentRow(input);
                     });
-                    syncNameCollectionState(collection);
+                    syncNameCollectionState(collection, preserveDirtyDrafts);
                 }
 
                 function applyNamesResult(data) {
@@ -1120,11 +1045,8 @@ class DashboardScriptNames {
                         return;
                     }
                     var syncOnly = !!data.syncOnly;
-                    applyNames(data.names || [], data.collection || [], data.preserveDrafts !== false);
+                    applyNames(data.names || [], data.collection, !data.ok || data.preserveDrafts !== false);
                     requestNamesHistory();
-                    if (!syncOnly) {
-                        hideNameCollectionForm();
-                    }
                     if (syncOnly) {
                         return;
                     }
@@ -1133,14 +1055,10 @@ class DashboardScriptNames {
                     } else if (!nameCollectionAddModal || nameCollectionAddModal.classList.contains('is-hidden')) {
                         clearNameDuplicateWarning();
                     }
-                    if (data.message) {
-                        setNamesMessage(data.message, !data.ok);
-                    } else {
-                        setNamesMessage('', false);
-                    }
                     if (data.ok && nameCollectionAddModal && !nameCollectionAddModal.classList.contains('is-hidden')) {
                         closeNameCollectionAddModal();
                     }
+                    setNamesMessage(data.message || '', !data.ok);
                 }
 
                 function requestNamesHistory() {
@@ -1194,7 +1112,6 @@ class DashboardScriptNames {
                             button.dataset.version = version.id;
                             button.textContent = action[1];
                             button.setAttribute('aria-label', action[1] + ' · ' + file.textContent + ' · ' + time.textContent);
-                            button.disabled = !isNamesFeatureEnabled();
                             if (focused && focused.dataset.version === version.id && focused.dataset.historyAction === action[0]) {
                                 nextFocus = button;
                             }
@@ -1210,7 +1127,7 @@ class DashboardScriptNames {
 
                 function onNamesHistoryClick(event) {
                     var button = event.target.closest('button[data-history-action]');
-                    if (!button || !isNamesFeatureEnabled()) {
+                    if (!button) {
                         return;
                     }
                     function postAction() {
@@ -1226,11 +1143,6 @@ class DashboardScriptNames {
                 function onNamesActionClick(event) {
                     var button = event.currentTarget;
                     var action = button.dataset.action;
-
-                    if (!isNamesFeatureEnabled()) {
-                        setNamesMessage(namesDisabledMessage(), true);
-                        return;
-                    }
 
                     if (hasDirtyRespondentChanges()) {
                         confirmPendingRespondentChanges(function () {
@@ -1257,9 +1169,9 @@ class DashboardScriptNames {
 
                     if (action === 'import') {
                         openConfirmModal({
-                            title: 'Загрузить назначения из TXT?',
-                            subtitle: 'Первые 12 строк файла зададут имена на карточках.',
-                            message: 'Текущие назначения сохранятся в истории. Словарь пополнится именами из файла.',
+                            title: 'Импортировать участников из TXT?',
+                            subtitle: 'Первые 12 строк задают имена по порядку клавиш. Пустые строки вернут стандартные имена.',
+                            message: 'Назначенные имена попадут в личный словарь. Прежние назначения сохранятся в истории. Строки после двенадцатой пропускаются.',
                             acceptText: 'Выбрать файл',
                             danger: false
                         }, postAction);

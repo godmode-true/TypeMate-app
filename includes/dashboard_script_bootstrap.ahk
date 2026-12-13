@@ -12,6 +12,8 @@ class DashboardScriptBootstrap {
                 var archiveMessage = document.getElementById('archiveMessage');
                 var archiveTabDot = document.getElementById('archiveTabDot');
                 var hotstringGlobalSearch = document.getElementById('hotstringGlobalSearch');
+                var hotstringSort = document.getElementById('hotstringSort');
+                var hotstringCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
                 var hotstringGlobalAddToggle = document.getElementById('hotstringGlobalAddToggle');
                 var hotstringGlobalModal = document.getElementById('hotstringGlobalModal');
                 var hotstringGlobalModalTitle = document.getElementById('hotstringGlobalModalTitle');
@@ -52,18 +54,14 @@ class DashboardScriptBootstrap {
                 var nameCollectionAddToggle = document.getElementById('nameCollectionAddToggle');
                 var nameCollectionOpenButton = document.getElementById('nameCollectionOpenButton');
                 var nameCollectionAddModal = document.getElementById('nameCollectionAddModal');
-                var nameCollectionAddModalTitle = document.getElementById('nameCollectionAddModalTitle');
                 var nameCollectionAddModalMessage = document.getElementById('nameCollectionAddModalMessage');
                 var nameCollectionAddModalClose = document.getElementById('nameCollectionAddModalClose');
                 var nameCollectionAddForm = document.getElementById('nameCollectionAddForm');
                 var nameCollectionAddInput = document.getElementById('nameCollectionAddInput');
                 var nameCollectionDuplicateWarning = document.getElementById('nameCollectionDuplicateWarning');
-                var nameCollectionAddSave = document.getElementById('nameCollectionAddSave');
                 var nameCollectionAddCancel = document.getElementById('nameCollectionAddCancel');
                 var nameCollectionModal = document.getElementById('nameCollectionModal');
-                var nameCollectionModalTitle = document.getElementById('nameCollectionModalTitle');
                 var nameCollectionModalCount = document.getElementById('nameCollectionModalCount');
-                var nameCollectionModalDescription = document.getElementById('nameCollectionModalDescription');
                 var nameCollectionModalMessage = document.getElementById('nameCollectionModalMessage');
                 var nameCollectionModalClose = document.getElementById('nameCollectionModalClose');
                 var nameCollectionModalAddButton = document.getElementById('nameCollectionModalAddButton');
@@ -84,7 +82,6 @@ class DashboardScriptBootstrap {
                         return String(entry && entry.name || entry || '').trim();
                     }).filter(Boolean)
                     : [];
-                var savedNameCollectionNames = nameCollectionNames.slice();
                 var hotkeyRows = Array.prototype.slice.call(document.querySelectorAll('#hotkeyList .hotkey-row'));
                 var hotkeyGroups = Array.prototype.slice.call(document.querySelectorAll('.hotkey-group'));
                 var hotkeyList = document.getElementById('hotkeyList');
@@ -97,12 +94,8 @@ class DashboardScriptBootstrap {
                 var vscodeSettingsSearch = document.getElementById('vscodeSettingsSearch');
                 var vscodeSettingsEmpty = document.getElementById('vscodeSettingsEmpty');
                 var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
-                var featureToggles = Array.prototype.slice.call(document.querySelectorAll('.feature-toggle[data-feature]'));
-                var featureStateLabels = Array.prototype.slice.call(document.querySelectorAll('[data-feature-state]'));
-                var featureStatusDots = Array.prototype.slice.call(document.querySelectorAll('[data-feature-indicator]'));
                 var panels = Array.prototype.slice.call(document.querySelectorAll('.panel'));
                 var dashboardContent = document.getElementById('dashboardContent');
-                var hotstringsPanel = document.getElementById('hotstringsPanel');
                 var globalProgress = document.getElementById('globalProgress');
                 var globalProgressTitle = document.getElementById('globalProgressTitle');
                 var globalProgressText = document.getElementById('globalProgressText');
@@ -220,7 +213,6 @@ class DashboardScriptBootstrap {
                 var hotstringModal = document.getElementById('hotstringModal');
                 var hotstringModalTitle = document.getElementById('hotstringModalTitle');
                 var hotstringModalCount = document.getElementById('hotstringModalCount');
-                var hotstringModalDescription = document.getElementById('hotstringModalDescription');
                 var hotstringModalMessage = document.getElementById('hotstringModalMessage');
                 var hotstringModalClose = document.getElementById('hotstringModalClose');
                 var hotstringSearch = document.getElementById('hotstringSearch');
@@ -265,28 +257,17 @@ class DashboardScriptBootstrap {
                 var currentHotstringEntries = [];
                 var currentHotstringEditable = false;
                 var currentHotstringCategories = [];
-                var currentHotstringTotalCount = 0;
                 var currentHotstringConflictGroups = [];
                 var currentHotstringSearchEntries = [];
                 var currentHotstringSearchIndex = [];
                 var hotstringCategoryCache = {};
                 var hotstringBootstrapData = readHotstringBootstrapData();
-                var hotstringsFeatureToggle = featureToggles.find(function (input) {
-                    return input.dataset.feature === 'hotstrings';
-                });
-                var hotstringsFeatureEnabled = !hotstringsFeatureToggle || hotstringsFeatureToggle.checked;
-                var namesPanel = document.getElementById('namesPanel');
-                var namesFeatureToggle = featureToggles.find(function (input) {
-                    return input.dataset.feature === 'names';
-                });
-                var namesFeatureEnabled = !namesFeatureToggle || namesFeatureToggle.checked;
-                var hotstringDashboardSearchTimer = 0;
                 var hotstringDuplicateWarningTimer = 0;
                 var hotstringDuplicateWarningDelayMs = 500;
                 var currentHotstringGlobalEditEntry = null;
                 var currentHotstringEditGroup = null;
                 var currentHotstringDisplayEntries = [];
-                var pendingHotstringGlobalAction = null;
+                var pendingHotstringDeleteRow = null;
                 var dashboardMessageTimers = new WeakMap();
                 var dashboardMessageTimeoutMs = 3000;
                 var vscodeTextSyncTimers = {};
@@ -319,7 +300,6 @@ class DashboardScriptBootstrap {
                 var textFileSearchContextAfter = 7000;
                 var textFileSeekTimer = 0;
                 var textFileSeekBackSeconds = 0.5;
-                var speakerPreviewStopAt = 0;
                 var capturingRow = null;
                 var captureStartedAt = 0;
                 var dashboardSelectRefreshTimer = 0;

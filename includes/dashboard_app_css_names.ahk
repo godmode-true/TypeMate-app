@@ -3,29 +3,11 @@ class DashboardAppCssNames {
     static Part() {
         return "
         (
-                #namesPanel,
-                .name-collection-modal,
-                .name-collection-results {
-                    --names-dictionary-result-grid: minmax(0, 1fr) var(--hotstring-actions-content-width);
-                }
-
                 #namesPanel {
                     --names-columns: 3;
                     --names-grid-gap: var(--space-3);
                     --names-card-padding: var(--space-3);
                     --names-row-block-size: calc(var(--control-height) + var(--names-card-padding) * 2);
-                }
-
-                .names-history {
-                    padding: var(--space-3);
-                    border: 1px solid var(--line-control);
-                    border-radius: var(--radius-card);
-                    background: var(--panel-2);
-                }
-
-                .names-history summary {
-                    cursor: pointer;
-                    font-weight: 600;
                 }
 
                 .names-history-list {
@@ -66,81 +48,37 @@ class DashboardAppCssNames {
                     gap: var(--space-2);
                 }
 
-                #namesPanel.is-feature-disabled .feature-state {
-                    color: var(--danger-text);
+                #namesPanel .page-heading {
+                    flex-basis: 248px;
                 }
 
-                #namesPanel.is-feature-disabled .feature-toggle:not(:checked) + .feature-switch-track {
-                    border-color: rgba(255, 102, 102, .55);
-                    background: rgba(255, 102, 102, .14);
-                }
-
-                #namesPanel.is-feature-disabled .feature-toggle:not(:checked) + .feature-switch-track .feature-switch-thumb {
-                    background: var(--danger-text);
-                }
-
-                #namesPanel.is-feature-disabled .feature-control {
-                    border-color: rgba(255, 102, 102, .55);
-                }
-
-                #namesPanel.is-feature-disabled .feature-control:hover {
-                    border-color: rgba(255, 102, 102, .72);
-                }
-
-                #namesPanel.is-feature-disabled .feature-control:focus-within {
-                    border-color: rgba(255, 102, 102, .55);
-                    box-shadow: 0 0 0 3px rgba(255, 102, 102, .14);
-                }
-
-                #namesPanel.is-feature-disabled .feature-control,
-                #namesPanel.is-feature-disabled .feature-control * {
-                    cursor: pointer;
-                }
-
-                #namesPanel.is-feature-disabled .respondent-workflow,
-                #namesPanel.is-feature-disabled .names-dashboard,
-                #namesPanel.is-feature-disabled .page-actions > :not(.feature-control),
-                #namesPanel.is-feature-disabled .page-heading > p {
-                    cursor: not-allowed;
-                    opacity: var(--feature-disabled-opacity);
-                    filter: saturate(var(--feature-disabled-saturate));
-                }
-
-                #namesPanel.is-feature-disabled .respondent-workflow *,
-                #namesPanel.is-feature-disabled .names-dashboard *,
-                #namesPanel.is-feature-disabled .page-actions > :not(.feature-control) * {
-                    cursor: not-allowed;
-                }
-
-                #namesPanel.is-feature-disabled .page-title-row,
-                #namesPanel.is-feature-disabled .page-title-row * {
-                    cursor: default;
-                }
-
-                #namesPanel.is-feature-disabled .page-title-row .section-message.settings-message:not(:empty) {
-                    opacity: 1;
-                    filter: none;
-                    cursor: default;
-                }
-
-                #namesPanel.is-feature-disabled .page-actions > .primary-button:disabled {
-                    opacity: .45;
-                    filter: none;
-                    cursor: not-allowed;
-                    border-color: var(--line-control);
-                    background: var(--panel-2);
-                    color: var(--muted);
-                    box-shadow: none;
-                }
-
-                #namesPanel.is-feature-disabled .search-input-shell {
-                    opacity: 1;
-                    filter: none;
+                #namesPanel .page-actions {
+                    display: grid;
+                    grid-template-columns: repeat(4, max-content);
                 }
 
                 #namesPanel .page-actions > button {
                     white-space: nowrap;
-                    flex-shrink: 0;
+                }
+
+                @media (max-width: 1160px) {
+                    #namesPanel .page-actions {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                        width: 100%;
+                    }
+                }
+
+                @media (max-width: 520px) {
+                    #namesPanel .page-actions > button {
+                        padding-inline: var(--space-1);
+                        gap: var(--space-1);
+                    }
+                }
+
+                @media (max-width: 374px) {
+                    #namesPanel .page-actions {
+                        grid-template-columns: 1fr;
+                    }
                 }
 
                 #namesPanel .respondent-workflow > .names-reset-all {
@@ -152,38 +90,34 @@ class DashboardAppCssNames {
 
                 .respondent-workflow {
                     display: grid;
-                    gap: var(--section-gap);
+                    grid-template-rows: auto auto auto 1fr;
+                    align-items: start;
+                    gap: var(--page-gap);
                 }
 
-                .names-dashboard {
-                    margin-bottom: 0;
+                .respondent-workflow > .names-history {
+                    align-self: end;
                 }
 
                 .names-collection-search {
-                    min-width: 0;
-                    width: 100%;
+                    grid-column: 1 / -1;
                 }
 
                 .name-dictionary-results-header,
                 .name-dictionary-result-row {
-                    grid-template-columns: var(--names-dictionary-result-grid);
+                    grid-template-columns: minmax(0, 1fr) auto;
                 }
 
-                .name-dictionary-results-header > :last-child {
-                    text-align: right;
-                }
-
-                .name-dictionary-results-header > :last-child,
                 .name-dictionary-result-row .hotstring-result-actions {
-                    justify-self: end;
+                    width: auto;
+                    justify-content: flex-end;
                 }
 
                 .name-dictionary-result-row.is-hidden {
                     display: none;
                 }
 
-                .name-collection-add-form,
-                .name-collection-form {
+                .name-collection-add-form {
                     display: grid;
                     gap: var(--space-3);
                 }
@@ -192,29 +126,10 @@ class DashboardAppCssNames {
                     grid-template-columns: minmax(0, 1fr);
                 }
 
-                .name-collection-add-field,
-                .name-collection-form-field {
+                .name-collection-add-field {
                     min-width: 0;
                     display: grid;
                     gap: var(--field-gap);
-                }
-
-                .name-collection-form-field input {
-                    width: 100%;
-                    min-width: 0;
-                    border: 1px solid var(--line);
-                    border-radius: var(--radius-control);
-                    padding: var(--space-2) var(--space-3);
-                    background: var(--surface-input);
-                    color: var(--text);
-                    font: var(--control-font-size)/1.45 var(--font);
-                    outline: none;
-                }
-
-                .name-collection-form-actions {
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: var(--space-2);
                 }
 
                 .name-dictionary-result-row.is-editing {
@@ -274,22 +189,6 @@ class DashboardAppCssNames {
                     color: var(--danger-text);
                     outline: none;
                     box-shadow: var(--focus-ring);
-                }
-
-                .name-collection-results:has(.name-dictionary-result-row) {
-                    width: 100%;
-                    max-width: none;
-                    max-height: min(54vh, 520px);
-                    overflow-y: auto;
-                    overflow-x: hidden;
-                    scrollbar-gutter: auto;
-                    padding-right: 0;
-                }
-
-                .name-collection-results > :is(.name-dictionary-results-header, .name-dictionary-result-row, .hotstring-global-results-header, .hotstring-result-row, .hotstring-empty, .hotstring-results-title) {
-                    width: 100%;
-                    max-width: none;
-                    box-sizing: border-box;
                 }
 
                 .names-action {

@@ -48,11 +48,11 @@ function parseRequires(source) {
   for (const pattern of patterns) {
     let match;
     while ((match = pattern.exec(source)) !== null) {
-      if (match[1] && match[1].includes("{")) {
+      if (pattern === patterns[0]) {
         match[1].split(",").forEach((part) => {
           const trimmed = part.trim();
           if (!trimmed) return;
-          const alias = trimmed.split(/\s+as\s+/u);
+          const alias = trimmed.split(/\s*:\s*/u);
           names.add((alias[1] || alias[0]).trim());
         });
       } else if (match[1]) {
@@ -90,7 +90,7 @@ function findSuspiciousCalls(filePath) {
   const imported = parseRequires(source);
   const allowed = new Set([...local, ...imported, ...BUILTINS, ...METHOD_NAMES]);
   const suspicious = new Set();
-  const callRe = /\b([A-Z_a-z][\w$]*)\s*\(/g;
+  const callRe = /(?<![.\w$])([A-Z_a-z][\w$]*)\s*\(/g;
   let match;
   while ((match = callRe.exec(source)) !== null) {
     const name = match[1];

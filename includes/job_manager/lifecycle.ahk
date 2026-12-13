@@ -18,21 +18,24 @@
         this.EnsureTranscriptAutocorrectRulesFile()
         this.LoadActiveJob()
         this.ReclaimStalePolishLocks()
-        adopted := this.AdoptAnyExistingMediaPreparation()
-        if !adopted
-            adopted := this.AdoptAnyExistingTranscription()
-        if !adopted
-            this.RecoverInterruptedTranscriptions()
+        ; If Windows cannot identify workers, keep the existing queue intact.
+        ; Loading the editor and the active transcript is still safe.
+        recoveryReady := false
+        try {
+            adopted := this.AdoptAnyExistingMediaPreparation() || this.AdoptAnyExistingTranscription()
+            if !adopted
+                this.RecoverInterruptedTranscriptions()
+            recoveryReady := !adopted
+        } catch as err {
+            AppErrorHandler.Report("JobManager.RecoverWorkers", err)
+        }
         SetTimer(() => JobManager.RecoverPipelinePlaybackFinalization(), -750)
         activeJob := this.ActiveJob()
         if this.IsJobAutocompleteReady(activeJob) {
             this.SyncSubtitleSidecars(activeJob)
         }
         this.PublishState()
-        if adopted
-            return
-
-        if IsObject(this.NextTranscriptionJob())
+        if recoveryReady && IsObject(this.NextTranscriptionJob())
             SetTimer(() => JobManager.StartNextTranscriptionIfNeeded(), -2500)
     }
 
@@ -73,15 +76,9 @@
             if (existingJobId != "") {
                 existingJob := this.JobById(existingJobId)
                 if IsObject(existingJob) && this.SourceMatchesStoredMedia(existingJob, sourcePath) {
-                    ; Silent reuse only for fully automatic intake. Manual «Добавить медиа»
-                    ; / context-menu must not skip the setup dialog when the user expects a
-                    ; fresh transcription after a failed or incomplete delete.
-                    if autoSetup {
-                        this.SetActiveJob(existingJobId)
-                        if this.SubtitlePathForJob(existingJob) = "" && this.ShouldAutoStartJob(existingJob)
-                            this.StartTranscription(existingJobId)
-                        return { ok: true, message: "Этот файл уже есть в списке. Карточка выбрана." }
-                    }
+                    ; A repeated shortcut must never restart a job or change the active transcript.
+                    if autoSetup
+                        return { ok: true, message: "Уже в списке записей — " fileName }
 
                     recreateMessage := "Эта запись уже есть в списке. Если начать заново, TypeMate заменит карточку и подготовит новые автосубтитры. Прежний рабочий TXT сохранится отдельным файлом."
                     recreate := ThemedDialog.Confirm(
@@ -99,6 +96,8 @@
 
                     replacementJobId := existingJobId
                 } else {
+                    if autoSetup
+                        return { ok: false, message: "Файл изменился. Добавьте его через «Добавить медиа» в панели TypeMate." }
                     createNew := ThemedDialog.Confirm(
                         "Файл изменился",
                         "Этот путь уже есть в списке записей, но содержимое файла другое.`n`nСоздать новую запись или открыть существующую?",
@@ -112,12 +111,12 @@
                 }
             }
 
+            previousJob := replacementJobId != "" ? existingJob : ""
             if autoSetup
                 setup := TranscriptionSetupDialog.SkippedSetupResult()
             else {
-                subtitleAttrs := FileExist(sourceDir "\" nameNoExt ".srt")
-                if (subtitleAttrs != "" && !InStr(subtitleAttrs, "D"))
-                    contextNote .= (contextNote != "" ? "`n" : "") "Рядом есть одноимённый SRT. TypeMate возьмёт подсказки из него."
+                if (this.SiblingSubtitlePath(sourceDir, nameNoExt, previousJob) != "")
+                    contextNote .= (contextNote != "" ? "`n" : "") TranscriptionSetupDialog.siblingNote
                 setup := TranscriptionSetupDialog.Prompt(fileName, this.DefaultTranscriptionSetup(), sourcePath, contextNote)
                 if !IsObject(setup) {
                     try NotificationCenter.Show("Расшифровка отложена",
@@ -126,11 +125,8 @@
                 }
             }
 
-            if (setup.HasOwnProp("setupSkipped") && setup.setupSkipped)
-                try NotificationCenter.Show("Распознавание без параметров",
-                    "Без темы.", "info")
-
-            try NotificationCenter.Show("Добавление медиа", "Копирую файл: " fileName, "info", 2500)
+            if !autoSetup
+                try NotificationCenter.Show("Добавление медиа", "Копирую файл: " fileName, "info", 2500)
 
             jobId := this.MakeJobId(nameNoExt)
             jobDir := this.JobDir(jobId)
@@ -142,7 +138,6 @@
             if !FileExist(mediaPath)
                 return { ok: false, message: "Не удалось скопировать медиафайл." }
 
-            previousJob := replacementJobId != "" ? existingJob : ""
             copiedSubtitle := this.CopySiblingSubtitle(sourceDir, nameNoExt, jobDir, previousJob)
             sourceSignature := this.FileSignatureForPath(sourcePath)
 
@@ -195,9 +190,8 @@
                 }
             }
 
-            message := copiedSubtitle
-                ? "Файл добавлен. TypeMate подключил найденные рядом субтитры."
-                    : "Файл добавлен. Распознавание запущено в фоне."
+            message := copiedSubtitle ? "Подключены готовые субтитры — " fileName
+                : (occupantId != "" && occupantId != jobId ? "Добавлено в очередь — " : "Запускаю распознавание — ") fileName
             return { ok: true, message: message }
         } catch as err {
             return { ok: false, message: "Не удалось добавить запись. " err.Message }

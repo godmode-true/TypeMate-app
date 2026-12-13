@@ -2,6 +2,9 @@ const fs = require("fs");
 const path = require("path");
 const childProcess = require("child_process");
 const vscode = require("vscode");
+const { RIGHT_STATUS_PRIORITY } = require("./status-bar-order");
+const { shouldScanDocument } = require("./problem-shared");
+const { canExportFinishedTranscript } = require("./typemate-job-actions");
 const { contributes } = require("../package.json");
 const { registerBackgroundTasksStatusBar, updateBackgroundTasksStatusBar } = require("./background-tasks");
 const {
@@ -30,9 +33,20 @@ const WORKBENCH_NAV_ALIAS_COMMANDS = {
   profiles: "workbench.profiles.actions.manageProfiles",
   commands: "workbench.action.showCommands",
 };
+const WORKBENCH_NAV_ICONS = new Map([
+  ["workbench.view.explorer", "$(files)"],
+  ["workbench.view.search", "$(search)"],
+  ["workbench.actions.view.problems", "$(warning)"],
+  ["workbench.action.toggleSidebarVisibility", "$(layout-sidebar-left)"],
+  ["workbench.action.showCommands", "$(chevron-right)"],
+  ["workbench.action.openSettings", "$(settings-gear)"],
+  ["workbench.action.openGlobalKeybindings", "$(keyboard)"],
+  ["workbench.view.extensions", "$(extensions)"],
+  ["workbench.profiles.actions.manageProfiles", "$(account)"],
+]);
 const TYPEMATE_STATUS_BAR_PRIORITY = 99999;
 const WORKBENCH_NAV_STATUS_BAR_PRIORITY = 100000;
-const WORKBENCH_NAV_STATUS_BAR_TEXT = "$(gear)";
+const WORKBENCH_NAV_STATUS_BAR_TEXT = "$(menu)";
 const WORKBENCH_NAV_STATUS_BAR_TOOLTIP = "Разделы и команды VS Code";
 
 let statusBarConfig = {
@@ -40,6 +54,7 @@ let statusBarConfig = {
   registerProblemStatusBars: () => {},
   updateProblemStatusBars: () => {},
   shouldHideTypeMateAuxiliaryStatus: () => false,
+  showDictionaryMenu: () => {},
   readParticipantNames: () => [],
   participantNameStatusEntries: () => [],
   participantStatusBarPriority: 99998,
@@ -75,14 +90,15 @@ let participantNamesStatusBar = null;
 let transcriptMediaStatusBar = null;
 let transcriptMediaStatusRevision = 0;
 let typeMateStatusTimer = null;
-let lastStatusBarJob = null;
+let statusBarRevision = 0;
+let displayedJobAction = null;
 
 function configureTypeMateStatusBar(config = {}) {
   statusBarConfig = { ...statusBarConfig, ...config };
 }
 
 function createStatusBarItem(context, options) {
-  const item = vscode.window.createStatusBarItem(options.alignment, options.priority);
+  const item = vscode.window.createStatusBarItem(options.id, options.alignment, options.priority);
   item.name = options.name;
   if (options.command) {
     item.command = options.command;
@@ -101,26 +117,46 @@ function showStatusBarItem(item, options) {
 
 function registerTypeMateStatusBar(context) {
   typeMateWorkbenchNavStatusBar = createStatusBarItem(context, {
+    id: "typemate.workbenchNavigation",
     alignment: vscode.StatusBarAlignment.Left,
     priority: WORKBENCH_NAV_STATUS_BAR_PRIORITY,
-    name: "TypeMate Workbench Navigation",
+    name: "TypeMate · Навигация VS Code",
     command: "typemate.showWorkbenchNavMenu",
   });
+  typeMateWorkbenchNavStatusBar.accessibilityInformation = {
+    role: "button",
+    label: WORKBENCH_NAV_STATUS_BAR_TOOLTIP,
+  };
   typeMateStatusBar = createStatusBarItem(context, {
+    id: "typemate.connection",
     alignment: vscode.StatusBarAlignment.Left,
     priority: TYPEMATE_STATUS_BAR_PRIORITY,
     name: "TypeMate",
     command: "typemate.openCurrentJobActions",
   });
   participantNamesStatusBar = createStatusBarItem(context, {
+    id: "typemate.participantNames",
     alignment: vscode.StatusBarAlignment.Left,
     priority: statusBarConfig.participantStatusBarPriority,
-    name: "TypeMate Respondent Names",
+    name: "TypeMate · Имена участников",
     command: "typemate.showParticipantNamesActions",
   });
-  transcriptMediaStatusBar = createStatusBarItem(context, {
+  const dictionary = createStatusBarItem(context, {
+    id: "typemate.dictionary",
     alignment: vscode.StatusBarAlignment.Right,
-    priority: 100,
+    priority: RIGHT_STATUS_PRIORITY.dictionary,
+    name: "Словарь и автозамены",
+    command: "typemate.showDictionaryMenu",
+  });
+  dictionary.accessibilityInformation = { label: "Открыть словарь и автозамены", role: "button" };
+  showStatusBarItem(dictionary, {
+    text: "$(book)",
+    tooltip: "Словарь и автозамены · найти, исправить или удалить",
+  });
+  transcriptMediaStatusBar = createStatusBarItem(context, {
+    id: "typemate.transcriptMedia",
+    alignment: vscode.StatusBarAlignment.Right,
+    priority: RIGHT_STATUS_PRIORITY.transcriptMedia,
     name: "Открыть запись в VLC",
     command: "typemate.openTranscriptMediaInVlc",
   });
@@ -129,6 +165,7 @@ function registerTypeMateStatusBar(context) {
       transcriptMediaStatusBar?.hide();
       void updateTranscriptMediaStatus();
     }),
+    vscode.commands.registerCommand("typemate.showDictionaryMenu", statusBarConfig.showDictionaryMenu),
     vscode.commands.registerCommand("typemate.openTranscriptMediaInVlc", openTranscriptMediaInVlc),
   );
   registerBackgroundTasksStatusBar(context);
@@ -242,7 +279,9 @@ async function showWorkbenchNavMenu() {
       group = item.group || "";
       rows.push({ label: group, kind: vscode.QuickPickItemKind.Separator });
     }
-    rows.push({ label: item.label, description: item.tooltip, target: item.target });
+    const icon = WORKBENCH_NAV_ICONS.get(resolveWorkbenchNavCommandId(item.target));
+    const label = icon && !item.label.startsWith("$(") ? `${icon} ${item.label}` : item.label;
+    rows.push({ label, description: item.tooltip, target: item.target });
   }
   const picked = await vscode.window.showQuickPick(rows, {
     title: "Навигация VS Code",
@@ -263,17 +302,16 @@ function updateParticipantNamesStatusBar() {
     return;
   }
   const entries = statusBarConfig.participantNameStatusEntries(statusBarConfig.readParticipantNames());
-  if (!entries.length) {
-    participantNamesStatusBar.hide();
-    return;
-  }
+  const summary = entries.length ? `Назначено имён — ${entries.length}` : "Стандартные имена";
+  participantNamesStatusBar.accessibilityInformation = {
+    label: `Имена участников. ${summary}. Открыть меню.`,
+    role: "button",
+  };
   showStatusBarItem(participantNamesStatusBar, {
-    text: `$(organization) ${entries.length}`,
+    text: entries.length ? `$(organization) ${entries.length}` : "$(organization)",
     tooltip: [
-      "TypeMate: участники",
-      "Нажмите, чтобы открыть назначения и словарь имён.",
-      "",
-      ...entries.map((entry) => `${entry.key}: ${entry.name}`),
+      "Имена участников · открыть меню",
+      ...(entries.length ? entries.map((entry) => `${entry.key}: ${entry.name}`) : [summary]),
     ].join("\n"),
     color: new vscode.ThemeColor("statusBar.foreground"),
   });
@@ -357,9 +395,12 @@ async function updateTranscriptMediaStatus() {
     return;
   }
   const otherMediaOpen = hasExactVlcMediaIdentity(status);
+  const action = otherMediaOpen ? "Открыть связанную запись в VLC" : "Открыть запись в VLC";
+  const detail = target.paths.length === 1 ? path.basename(target.paths[0]) : "Выбрать запись для открытой расшифровки";
+  transcriptMediaStatusBar.accessibilityInformation = { label: action, role: "button" };
   showStatusBarItem(transcriptMediaStatusBar, {
-    text: otherMediaOpen ? "$(link) Открыть связанную запись" : "$(play) Открыть запись в VLC",
-    tooltip: target.paths.length === 1 ? path.basename(target.paths[0]) : "Выбрать запись для открытой расшифровки",
+    text: otherMediaOpen ? "$(link) Запись в VLC" : "$(play) VLC",
+    tooltip: action + "\n" + detail,
   });
 }
 
@@ -400,16 +441,7 @@ async function openTranscriptMediaInVlc(request) {
   }
   try {
     const args = seekOnOpen ? [...command.args, "--media-start-second=" + startSecond.toFixed(3)] : command.args;
-    await new Promise((resolve, reject) => {
-      const child = childProcess.spawn(command.file, [...args, path.normalize(mediaPath)], {
-        cwd: command.cwd || path.dirname(command.file), detached: true, stdio: "ignore", windowsHide: true,
-      });
-      child.once("error", reject);
-      child.once("spawn", () => {
-        child.unref();
-        resolve();
-      });
-    });
+    await launchTypeMateProcess(command, [...args, path.normalize(mediaPath)]);
     return true;
   } catch (error) {
     vscode.window.showErrorMessage(`Не удалось открыть запись в VLC: ${error.message}`);
@@ -421,27 +453,25 @@ async function updateTypeMateStatusBarAsync() {
   if (!typeMateStatusBar) {
     return;
   }
+  const revision = ++statusBarRevision;
   const appRunning = await statusBarConfig.isTypeMateAppRunning();
+  if (revision !== statusBarRevision) return;
+  const vlcStatus = appRunning
+    ? await statusBarConfig.readVlcStatus(vscode.workspace.getConfiguration("typemate"))
+    : null;
+  if (revision !== statusBarRevision) return;
   const state = statusBarConfig.readTypeMateState();
   const backgroundJobs = updateBackgroundTasksStatusBar(state, appRunning);
-  showTypeMateAppStatus(appRunning);
-  if (!appRunning) {
-    lastStatusBarJob = null;
-    return;
-  }
-  const config = vscode.workspace.getConfiguration("typemate");
-  const vlcStatus = await statusBarConfig.readVlcStatus(config);
-  const job =
-    typeof statusBarConfig.resolveStatusBarDisplayJob === "function"
-      ? statusBarConfig.resolveStatusBarDisplayJob(state, vlcStatus)
-      : statusBarConfig.getRunningJob(state) ||
-        statusBarConfig.resolveStatusBarJob(state, vlcStatus) ||
-        statusBarConfig.getActiveStateJob(state);
+  const job = appRunning ? resolveDisplayJob(state, vlcStatus) : null;
+  const primary = job && statusBarConfig.resolveStatusBarPrimaryJobAction(job);
+  displayedJobAction = primary ? { jobId: job.id, action: primary.action } : null;
+  typeMateStatusBar.accessibilityInformation = primary
+    ? { label: `TypeMate. ${primary.label}. ${statusBarConfig.jobDisplayName(job)}`, role: "button" }
+    : undefined;
   if (!job) {
-    lastStatusBarJob = null;
+    showTypeMateAppStatus(appRunning);
     return;
   }
-  lastStatusBarJob = job;
   const status = String(job.status || "");
   const hasSubtitle = statusBarConfig.hasJobSubtitle(job);
   const autocompleteReady = statusBarConfig.isAutocompleteReadyJob(job);
@@ -454,14 +484,13 @@ async function updateTypeMateStatusBarAsync() {
       ? statusBarConfig.isJobPolishInProgress(job)
       : !polishPaused &&
         (job.polishRunning === true || String(job.progressPhase || "") === "polish_text");
-  if (!typeMateStatusBar) {
+  const tooltip = statusBarConfig.statusBarTooltip(job, { hasSubtitle, autocompleteReady });
+  if (backgroundJobs.has(job.id) || (autocompleteReady && !polishPaused && !polishing)) {
+    showTypeMateAppStatus(true, tooltip);
     return;
   }
-  typeMateStatusBar.tooltip = statusBarConfig.statusBarTooltip(job, { hasSubtitle, autocompleteReady });
+  typeMateStatusBar.tooltip = tooltip;
   typeMateStatusBar.backgroundColor = undefined;
-  if (backgroundJobs.has(job.id)) {
-    return;
-  }
   // Optional Sage polish may still run after hints are already available.
   if (polishPaused) {
     typeMateStatusBar.text = statusBarConfig.statusBarProgressText(job);
@@ -473,9 +502,6 @@ async function updateTypeMateStatusBarAsync() {
     typeMateStatusBar.text = statusBarConfig.statusBarProgressText(job);
     typeMateStatusBar.color = new vscode.ThemeColor("charts.yellow");
     typeMateStatusBar.show();
-    return;
-  }
-  if (autocompleteReady) {
     return;
   }
   if (hasSubtitle) {
@@ -503,33 +529,38 @@ async function updateTypeMateStatusBarAsync() {
     typeMateStatusBar.show();
     return;
   }
-  showTypeMateAppStatus(true);
+  showTypeMateAppStatus(true, tooltip);
 }
 
-function showTypeMateAppStatus(isRunning) {
+function showTypeMateAppStatus(isRunning, tooltip) {
   if (!typeMateStatusBar) {
     return;
   }
-  typeMateStatusBar.text = statusBarConfig.formatTypeMateAppStatusText();
-  typeMateStatusBar.tooltip = statusBarConfig.formatTypeMateAppStatusTooltip(isRunning);
+  typeMateStatusBar.text = statusBarConfig.formatTypeMateAppStatusText(isRunning, displayedJobAction?.action);
+  typeMateStatusBar.tooltip = tooltip ?? statusBarConfig.formatTypeMateAppStatusTooltip(isRunning);
   typeMateStatusBar.color = new vscode.ThemeColor(isRunning ? "charts.green" : "charts.red");
   typeMateStatusBar.backgroundColor = undefined;
   typeMateStatusBar.show();
 }
 
 async function handleOpenCurrentJobActions() {
+  const displayed = displayedJobAction;
   const appRunning =
     statusBarConfig.getCachedTypeMateAppRunning() === true || (await statusBarConfig.isTypeMateAppRunning());
   if (!appRunning) {
     await launchTypeMateAppFromStatusBar();
     return;
   }
-  const job = (await resolveCurrentStatusJob()) || lastStatusBarJob;
-  const primary =
-    typeof statusBarConfig.resolveStatusBarPrimaryJobAction === "function"
-      ? statusBarConfig.resolveStatusBarPrimaryJobAction(job)
-      : null;
-  if (primary && job && job.id) {
+  const vlcStatus = await statusBarConfig.readVlcStatus(vscode.workspace.getConfiguration("typemate"));
+  const job = resolveDisplayJob(statusBarConfig.readTypeMateState(), vlcStatus);
+  const primary = job && statusBarConfig.resolveStatusBarPrimaryJobAction(job);
+  if (primary && job.id) {
+    // A click on Pause must never resume a task or stop another recording.
+    if (displayed?.jobId !== job.id || displayed.action !== primary.action) {
+      vscode.window.setStatusBarMessage("TypeMate: задача изменилась. Проверьте действие в строке состояния.", 2500);
+      void updateTypeMateStatusBarAsync();
+      return;
+    }
     const sent = statusBarConfig.requestTypeMateJobAction(primary.action, job.id);
     if (!sent) {
       vscode.window.showWarningMessage("TypeMate: не удалось отправить действие в программу.");
@@ -540,47 +571,70 @@ async function handleOpenCurrentJobActions() {
     return;
   }
   const items = [];
+  const document = vscode.window.activeTextEditor?.document;
+  const separator = vscode.QuickPickItemKind.Separator;
+  if (shouldScanDocument(document)) {
+    items.push({
+      label: "$(checklist) Вычитка текста…",
+      description: "Замечания и пропуски",
+      run: () => vscode.commands.executeCommand("typemate.showProblemStatusMenu"),
+    });
+  }
+  if (canExportFinishedTranscript(document)) {
+    items.push({
+      label: "$(tasklist) Проверка перед сдачей…",
+      run: () => vscode.commands.executeCommand("typemate.showTranscriptPreflight"),
+    });
+  }
   if (job) {
+    const files = [];
     const subtitlePath = String(job.subtitlePath || "");
     const logPath = jobLogPath(job);
     const mediaPath = String(job.mediaPath || "");
     const jobDir = String(job.dir || "");
     if (subtitlePath && pathExists(subtitlePath)) {
-      items.push({
+      files.push({
         label: "$(file-text) Открыть субтитры SRT",
         run: () => openTextDocument(subtitlePath),
       });
     }
-    if (logPath) {
-      items.push({
+    if (pathExists(logPath)) {
+      files.push({
         label: "$(output) Открыть журнал распознавания",
-        description: pathExists(logPath) ? "" : "Журнал ещё не создан",
-        run: () => openTextDocument(logPath, true),
+        run: () => openTextDocument(logPath),
       });
     }
     if (mediaPath && pathExists(mediaPath)) {
-      items.push({
-        label: "$(device-camera-video) Открыть запись",
+      files.push({
+        label: "$(play-circle) Открыть запись",
         description: statusBarConfig.fileNameFromPath(mediaPath),
         run: () => openExternalPath(mediaPath),
       });
     }
     if (jobDir && pathExists(jobDir)) {
-      items.push({
+      files.push({
         label: "$(folder-opened) Открыть папку",
         description: statusBarConfig.jobDisplayName(job),
         run: () => openExternalPath(jobDir),
       });
     }
+    if (files.length) {
+      items.push({ label: statusBarConfig.jobDisplayName(job) || "Запись", kind: separator }, ...files);
+    }
   }
+  items.push({ label: "Программа", kind: separator });
   items.push({
-    label: "$(debug-stop) Закрыть TypeMate",
+    label: "$(settings-gear) Настройки расширения",
+    run: () => vscode.commands.executeCommand("workbench.action.openSettings", "@ext:typemate.typemate-vscode"),
+  });
+  items.push({
+    label: "$(close) Закрыть TypeMate",
     run: () => stopTypeMateAppFromStatusBar(),
   });
   const picked = await vscode.window.showQuickPick(items, {
-    placeHolder: job
-      ? `${statusBarConfig.jobDisplayName(job) || "Файл"}: действие TypeMate`
-      : "TypeMate: действия",
+    title: "TypeMate",
+    placeHolder: "Выберите действие",
+    matchOnDescription: true,
   });
   if (picked && typeof picked.run === "function") {
     await picked.run();
@@ -599,6 +653,19 @@ async function stopTypeMateAppFromStatusBar() {
   return true;
 }
 
+function launchTypeMateProcess(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = childProcess.spawn(command.file, args, {
+      cwd: command.cwd || path.dirname(command.file), detached: true, stdio: "ignore", windowsHide: true,
+    });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 async function launchTypeMateAppFromStatusBar() {
   const command = await statusBarConfig.findTypeMateLaunchCommand();
   if (!command) {
@@ -606,13 +673,7 @@ async function launchTypeMateAppFromStatusBar() {
     return false;
   }
   try {
-    const child = childProcess.spawn(command.file, command.args, {
-      cwd: command.cwd || path.dirname(command.file),
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    child.unref();
+    await launchTypeMateProcess(command, command.args);
     vscode.window.setStatusBarMessage("TypeMate запускается...", 1800);
     setTimeout(() => {
       statusBarConfig.clearTypeMateAppRunningCache();
@@ -625,10 +686,7 @@ async function launchTypeMateAppFromStatusBar() {
   }
 }
 
-async function resolveCurrentStatusJob() {
-  const config = vscode.workspace.getConfiguration("typemate");
-  const state = statusBarConfig.readTypeMateState();
-  const vlcStatus = await statusBarConfig.readVlcStatus(config);
+function resolveDisplayJob(state, vlcStatus) {
   return typeof statusBarConfig.resolveStatusBarDisplayJob === "function"
     ? statusBarConfig.resolveStatusBarDisplayJob(state, vlcStatus)
     : statusBarConfig.getRunningJob(state) ||
@@ -646,12 +704,8 @@ function jobLogPath(job) {
   return job.dir ? path.join(String(job.dir), "transcript.sona.log") : "";
 }
 
-async function openTextDocument(filePath, createIfMissing = false) {
+async function openTextDocument(filePath) {
   try {
-    if (createIfMissing && !pathExists(filePath)) {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, "", "utf8");
-    }
     await vscode.window.showTextDocument(vscode.Uri.file(filePath), { preview: false });
   } catch (error) {
     vscode.window.showWarningMessage(`TypeMate: не удалось открыть файл: ${error.message}`);
@@ -680,7 +734,9 @@ function disposeTypeMateStatusBar() {
   typeMateWorkbenchNavStatusBar = null;
   participantNamesStatusBar = null;
   transcriptMediaStatusBar = null;
-  lastStatusBarJob = null;
+  statusBarRevision++;
+  transcriptMediaStatusRevision++;
+  displayedJobAction = null;
 }
 
 module.exports = {
